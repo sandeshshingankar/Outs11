@@ -1,0 +1,37 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'sandeshshingankar8@gmail.com';
+    }
+
+    // Public listing/ad attachments uploaded under user's own UID prefix
+    match /public/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.size <= 25 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|png|webp)') ||
+          request.resource.contentType.matches('video/(mp4|webm)') ||
+          request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    // Private attachments (chat, disputes, verification, session materials)
+    match /private/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow write: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.size <= 25 * 1024 * 1024;
+    }
+  }
+}

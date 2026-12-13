@@ -1,16 +1,19 @@
 'use client';
 
 import React, { useState } from 'react';
-import { MessageSquarePlus, X, CheckCircle2 } from 'lucide-react';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { CheckCircle2, MessageSquarePlus, X } from 'lucide-react';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { useFirebase } from '@/components/FirebaseProvider';
 import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
+import { useFirebase } from '@/components/FirebaseProvider';
+import { MediaUploader } from '@/components/MediaUploader';
+import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
 
 interface FeedbackWidgetProps {
   openExternal?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideFloatingButton?: boolean;
+  sourceContext?: string;
   onSubmitted?: (message: string) => void;
 }
 
@@ -19,12 +22,14 @@ const FEEDBACK_CATEGORIES = [
   'Payment problem',
   'Safety concern',
   'Feature request',
+  'Smooth experience',
 ] as const;
 
 export function FeedbackWidget({
   openExternal,
   onOpenChange,
   hideFloatingButton = false,
+  sourceContext = 'dashboard',
   onSubmitted,
 }: FeedbackWidgetProps) {
   const { user } = useFirebase();
@@ -32,6 +37,7 @@ export function FeedbackWidget({
   const [category, setCategory] =
     useState<(typeof FEEDBACK_CATEGORIES)[number]>('UI/UX problem');
   const [message, setMessage] = useState('');
+  const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submittedNotice, setSubmittedNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -55,13 +61,21 @@ export function FeedbackWidget({
     try {
       if (user && user.emailVerified) {
         const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+        const cleanFiles = attachments.slice(0, 4);
         try {
-          await addDoc(collection(db, 'feedback'), {
+          const ref = await addDoc(collection(db, 'feedback'), {
             userId: uid,
             category,
-            message: trimmed.slice(0, 500),
+            message: trimmed.slice(0, 800),
+            attachments: cleanFiles,
+            sourceContext: sourceContext.slice(0, 120),
+            status: 'new',
             createdAt: serverTimestamp(),
           });
+          if (cleanFiles.length > 0) {
+            const idToken = await user.getIdToken();
+            await markAttachmentsAttached(cleanFiles, idToken, ref.id);
+          }
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, 'feedback');
         }
@@ -70,7 +84,8 @@ export function FeedbackWidget({
           const existing = JSON.parse(localStorage.getItem('outs11_feedback') || '[]');
           existing.push({
             category,
-            message: trimmed.slice(0, 500),
+            message: trimmed.slice(0, 800),
+            sourceContext,
             createdAt: new Date().toISOString(),
           });
           localStorage.setItem('outs11_feedback', JSON.stringify(existing.slice(-20)));
@@ -81,6 +96,7 @@ export function FeedbackWidget({
 
       setSubmittedNotice(true);
       setMessage('');
+      setAttachments([]);
       onSubmitted?.('Feedback recorded. Thank you!');
       setTimeout(() => {
         setSubmittedNotice(false);
@@ -109,19 +125,19 @@ export function FeedbackWidget({
 
       {isOpen && (
         <div
-          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="feedback-modal-title"
           onClick={() => setOpen(false)}
         >
           <div
-            className="rounded-3xl bg-light-surface-container text-light-on-surface border-2 border-light-outline shadow-xl p-6 max-w-md w-full flex flex-col gap-4"
+            className="rounded-3xl bg-light-surface-container text-light-on-surface border-2 border-light-outline shadow-xl p-6 max-w-lg w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <h3 id="feedback-modal-title" className="font-headline text-[22px] font-bold">
-                Share Feedback
+                Share Feedback or Bug Report
               </h3>
               <button
                 type="button"
@@ -163,15 +179,26 @@ export function FeedbackWidget({
                     rows={3}
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Tell us what happened..."
-                    maxLength={500}
+                    placeholder="Tell us what happened or suggest an improvement..."
+                    maxLength={800}
                     className="rounded-lg border border-light-outline bg-light-surface p-2.5 text-sm font-medium focus:border-brand-purple focus:outline-none"
                   />
                 </label>
 
-                {errorMsg && (
-                  <p className="text-xs font-semibold text-error">{errorMsg}</p>
+                {user && user.emailVerified && (
+                  <MediaUploader
+                    module="feedback"
+                    attachments={attachments}
+                    onChange={setAttachments}
+                    allowedKinds={['image', 'video', 'document']}
+                    visibility="private"
+                    maxFiles={3}
+                    compact
+                    label="Attach Screenshots or Screen Recording (Private)"
+                  />
                 )}
+
+                {errorMsg && <p className="text-xs font-semibold text-error">{errorMsg}</p>}
 
                 <p className="p-2.5 rounded-lg bg-warning-soft text-on-warning-soft text-xs font-bold">
                   Do not include passwords, OTPs, or card numbers.
@@ -190,5 +217,54 @@ export function FeedbackWidget({
         </div>
       )}
     </>
+  );
+}
+
+interface ContextualFeedbackToastProps {
+  visible: boolean;
+  label?: string;
+  onSmooth: () => void;
+  onReportProblem: () => void;
+  onDismiss: () => void;
+}
+
+export function ContextualFeedbackToast({
+  visible,
+  label = 'Completed! How was your experience?',
+  onSmooth,
+  onReportProblem,
+  onDismiss,
+}: ContextualFeedbackToastProps) {
+  if (!visible) return null;
+  return (
+    <div className="fixed top-5 right-5 z-50 w-80 rounded-3xl bg-light-surface-container border border-light-outline shadow-lg p-4 flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm font-bold">{label}</p>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss feedback prompt"
+          className="text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+        >
+          <X className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onSmooth}
+          className="px-3 py-1.5 rounded-full bg-success-soft text-on-success-soft font-bold text-xs cursor-pointer"
+        >
+          Everything was smooth
+        </button>
+        <button
+          type="button"
+          onClick={onReportProblem}
+          className="px-3 py-1.5 rounded-full bg-error-soft text-on-error-soft font-bold text-xs cursor-pointer"
+        >
+          I faced a problem
+        </button>
+      </div>
+    </div>
   );
 }

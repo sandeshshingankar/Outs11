@@ -1,17 +1,21 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
   ArrowUpRight,
   Bookmark,
+  Briefcase,
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
+  ExternalLink,
+  FileCheck2,
   GraduationCap,
   Home,
   ListChecks,
@@ -22,6 +26,8 @@ import {
   PlusCircle,
   ReceiptText,
   Search,
+  Shield,
+  ShieldCheck,
   User,
   Users,
   X,
@@ -33,7 +39,6 @@ import {
   doc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -45,16 +50,30 @@ import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CampusImage } from '@/components/CampusImage';
-import { FeedbackWidget } from '@/components/FeedbackWidget';
+import { CreateActionMode, CreateListingModal } from '@/components/CreateListingModal';
+import { AdCampaignRecord, AdsCampaignModal } from '@/components/AdsCampaignModal';
+import { ListingDetailModal } from '@/components/ListingDetailModal';
+import { TransactionWorkspaceModal } from '@/components/TransactionWorkspaceModal';
+import { MessagesModal } from '@/components/MessagesModal';
+import { ProfileVerificationModal } from '@/components/ProfileVerificationModal';
 import {
+  ContextualFeedbackToast,
+  FeedbackWidget,
+} from '@/components/FeedbackWidget';
+import { formatInrFromPaise } from '@/lib/commission';
+import {
+  ApplicationRecord,
   IMAGE_BY_KEY,
   ImageKey,
   ModuleCategory,
   OpportunityItem,
   SAMPLE_OPPORTUNITIES,
+  TransactionRecord,
 } from '@/lib/marketplace-data';
+import { TransactionState } from '@/lib/transactions';
 
 type FilterTab = 'All' | ModuleCategory;
+type WorkspaceTab = 'discover' | 'my_listings' | 'applications' | 'transactions';
 
 interface SavedEntry {
   listingId: string;
@@ -63,100 +82,29 @@ interface SavedEntry {
   priceLabel: string;
 }
 
-interface ActivityEntry {
-  id: string;
-  listingId: string;
-  title: string;
-  category: ModuleCategory;
-  priceLabel: string;
-  netLabel: string;
-  actionType: string;
-  status: 'active' | 'completed' | 'cancelled';
-  note: string;
-}
-
-interface AdCampaignEntry {
-  id: string;
-  businessName: string;
-  offerText: string;
-  dailyBudgetInr: number;
-  days: number;
-  status: 'active' | 'paused';
-}
-
-type ListingKind =
-  | 'Task Brief'
-  | 'Skill Offer'
-  | 'Peer Tutoring'
-  | 'Rental Item'
-  | 'Partner Request';
-
-const KIND_CONFIG: Record<
-  ListingKind,
-  {
-    category: ModuleCategory;
-    subTag: string;
-    ctaLabel: string;
-    imageKey: ImageKey;
-    feeRate: number;
-    defaultAvail: string;
-    priceUnit: string;
-  }
-> = {
-  'Task Brief': {
-    category: 'Tasks',
-    subTag: 'Student Task',
-    ctaLabel: 'Apply for Task',
-    imageKey: 'coding',
-    feeRate: 0.05,
-    defaultAvail: 'Open • Due in 3 days',
-    priceUnit: '',
-  },
-  'Skill Offer': {
-    category: 'Tasks',
-    subTag: 'Skill Service',
-    ctaLabel: 'Request Service',
-    imageKey: 'video_editing',
-    feeRate: 0.05,
-    defaultAvail: 'Available this week',
-    priceUnit: '',
-  },
-  'Peer Tutoring': {
-    category: 'Learn',
-    subTag: 'Peer Tutoring',
-    ctaLabel: 'Book a Session',
-    imageKey: 'tutoring',
-    feeRate: 0.1,
-    defaultAvail: 'Slots this week • Library or Video',
-    priceUnit: '/hr',
-  },
-  'Rental Item': {
-    category: 'Rent',
-    subTag: 'Rent Pilot',
-    ctaLabel: 'Check Availability',
-    imageKey: 'rent_gear',
-    feeRate: 0,
-    defaultAvail: 'Available • Main Gate pickup',
-    priceUnit: '/day',
-  },
-  'Partner Request': {
-    category: 'Partner',
-    subTag: 'Campus Meetup',
-    ctaLabel: 'View Partner Request',
-    imageKey: 'partner',
-    feeRate: 0,
-    defaultAvail: 'Open • Public library',
-    priceUnit: '',
-  },
-};
-
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
 }
 
+const CREATE_OPTIONS: {
+  mode?: CreateActionMode;
+  isAds?: boolean;
+  label: string;
+  tag: string;
+}[] = [
+  { mode: 'post_task', label: 'Post a Task', tag: 'Tasks' },
+  { mode: 'offer_tutoring', label: 'Offer Peer Tutoring', tag: 'Learn' },
+  { mode: 'request_learn', label: 'Request a Learning Session', tag: 'Learn' },
+  { mode: 'list_rent', label: 'List an Item for Rent', tag: 'Rent' },
+  { mode: 'request_rent', label: 'Request a Rental Item', tag: 'Rent' },
+  { mode: 'find_partner', label: 'Find a Partner', tag: 'Partner' },
+  { isAds: true, label: 'Create an Advertisement', tag: 'OUTS11 Ads' },
+];
+
 export function DashboardView() {
   const searchParams = useSearchParams();
-  const { user, authReady, firstName, signInGoogle, logOut } = useFirebase();
+  const { user, authReady, profile, firstName, isAdmin, isStudentVerified, signInGoogle, logOut } =
+    useFirebase();
 
   const initialModuleParam = searchParams.get('module');
   const initialFilter: FilterTab =
@@ -172,62 +120,277 @@ export function DashboardView() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<string>('Home');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('discover');
   const [currentFilter, setCurrentFilter] = useState<FilterTab>(initialFilter);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Marketplace data
-  const [communityListings, setCommunityListings] = useState<OpportunityItem[]>([]);
+  // Marketplace & user data
+  const [publicListings, setPublicListings] = useState<OpportunityItem[]>([]);
+  const [myListings, setMyListings] = useState<OpportunityItem[]>([]);
   const [savedItems, setSavedItems] = useState<SavedEntry[]>([]);
-  const [activities, setActivities] = useState<ActivityEntry[]>([]);
-  const [adCampaigns, setAdCampaigns] = useState<AdCampaignEntry[]>([]);
+  const [myApplications, setMyApplications] = useState<ApplicationRecord[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [approvedAds, setApprovedAds] = useState<AdCampaignRecord[]>([]);
+  const [myAds, setMyAds] = useState<AdCampaignRecord[]>([]);
 
-  // Dismissible feature nudges
+  // Dismissible nudges
   const [showTeachNudge, setShowTeachNudge] = useState(true);
   const [showRentNudge, setShowRentNudge] = useState(true);
 
-  // Modals & sheets
-  const [detailItem, setDetailItem] = useState<OpportunityItem | null>(null);
-  const [detailNote, setDetailNote] = useState('');
-  const [actionLoading, setActionLoading] = useState(false);
+  // Dropdown & Modals
+  const [createDropdownOpen, setCreateDropdownOpen] = useState(false);
+  const [mobileCreateOpen, setMobileCreateOpen] = useState(false);
+  const createMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [createOpen, setCreateOpen] = useState(initialCreateRent);
-  const [createStep, setCreateStep] = useState<'pick' | 'form'>(
-    initialCreateRent ? 'form' : 'pick'
+  const [createMode, setCreateMode] = useState<CreateActionMode>(
+    initialCreateRent ? 'list_rent' : 'post_task'
   );
-  const [createKind, setCreateKind] = useState<ListingKind>(
-    initialCreateRent ? 'Rental Item' : 'Task Brief'
-  );
-  const [createTitle, setCreateTitle] = useState('');
-  const [createPrice, setCreatePrice] = useState('500');
-  const [createAvail, setCreateAvail] = useState('');
-  const [createDesc, setCreateDesc] = useState('');
-  const [createError, setCreateError] = useState('');
-  const [createSaving, setCreateSaving] = useState(false);
+  const [editingItem, setEditingItem] = useState<OpportunityItem | null>(null);
 
   const [adsOpen, setAdsOpen] = useState(initialAds);
-  const [adBiz, setAdBiz] = useState('');
-  const [adOffer, setAdOffer] = useState('');
-  const [adDays, setAdDays] = useState(3);
-  const [adError, setAdError] = useState('');
-  const [adSaving, setAdSaving] = useState(false);
+  const [detailItem, setDetailItem] = useState<OpportunityItem | null>(null);
+  const [activeTx, setActiveTx] = useState<TransactionRecord | null>(null);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackContext, setFeedbackContext] = useState('dashboard');
   const [quickFeedbackVisible, setQuickFeedbackVisible] = useState(false);
+  const [quickFeedbackLabel, setQuickFeedbackLabel] = useState(
+    'Action completed! How was your experience?'
+  );
   const [quickFeedbackDismissed, setQuickFeedbackDismissed] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 2800);
-  };
+    }, 3000);
+  }, []);
 
-  const triggerQuickFeedback = () => {
-    if (!quickFeedbackDismissed) setQuickFeedbackVisible(true);
-  };
+  const triggerQuickFeedback = useCallback(
+    (label: string, ctx: string) => {
+      if (quickFeedbackDismissed) return;
+      setQuickFeedbackLabel(label);
+      setFeedbackContext(ctx);
+      setQuickFeedbackVisible(true);
+    },
+    [quickFeedbackDismissed]
+  );
 
-  // Load local guest state if unauthenticated
+  const [gatewayMode, setGatewayMode] = useState<{
+    configured: boolean;
+    devMockEnabled: boolean;
+    mode: string;
+  }>({ configured: false, devMockEnabled: false, mode: 'disabled' });
+
+  // Fetch public gateway availability (never exposes secrets)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/payments/razorpay/order')
+      .then((r) => r.json())
+      .then((data: { configured?: boolean; devMockEnabled?: boolean; mode?: string }) => {
+        if (active) {
+          setGatewayMode({
+            configured: Boolean(data.configured),
+            devMockEnabled: Boolean(data.devMockEnabled),
+            mode: data.mode || 'disabled',
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Close topbar + Create dropdown when clicking outside
+  useEffect(() => {
+    const handleDocClick = (e: MouseEvent) => {
+      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) {
+        setCreateDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocClick);
+    return () => document.removeEventListener('mousedown', handleDocClick);
+  }, []);
+
+  const mapListingDoc = useCallback((id: string, data: Record<string, unknown>): OpportunityItem => {
+    const cat = (data.category as ModuleCategory) || 'Tasks';
+    const isDraft = data.status === 'draft';
+    return {
+      id,
+      ownerId: String(data.ownerId || ''),
+      ownerName: String(data.ownerName || 'Student'),
+      cat,
+      listingMode: (data.listingMode as 'offer' | 'request') || 'request',
+      badgeLabel: isDraft ? `Draft • ${cat}` : `Campus • ${cat}`,
+      subTag: String(data.subTag || cat),
+      title: String(data.title || 'Campus Listing'),
+      description: String(data.description || ''),
+      requiredSkills: Array.isArray(data.requiredSkills) ? (data.requiredSkills as string[]) : [],
+      deliverables: data.deliverables ? String(data.deliverables) : undefined,
+      deadline: data.deadline ? String(data.deadline) : undefined,
+      deliveryMethod: (data.deliveryMethod as 'Online' | 'On-Campus' | 'Hybrid') || 'Hybrid',
+      baseAmountPaise: Number(data.baseAmountPaise || 0),
+      customerFeePaise: Number(data.customerFeePaise || 0),
+      providerFeePaise: Number(data.providerFeePaise || 0),
+      customerTotalPaise: Number(data.customerTotalPaise || 0),
+      providerPayoutPaise: Number(data.providerPayoutPaise || 0),
+      platformRevenuePaise: Number(data.platformRevenuePaise || 0),
+      price: String(data.priceLabel || '₹0'),
+      fee: String(data.feeLabel || '₹0 fee'),
+      net: String(data.netLabel || data.priceLabel || '₹0'),
+      avail: String(data.availability || 'Open'),
+      subtitle: `${String(data.availability || 'Open')} • Payout ${String(data.netLabel || data.priceLabel || '₹0')}`,
+      cta: String(data.ctaLabel || 'View Details'),
+      imageKey: (data.imageKey as ImageKey) || 'coding',
+      attachments: Array.isArray(data.attachments) ? data.attachments : [],
+      coverFileId: data.coverFileId ? String(data.coverFileId) : undefined,
+      isPublic: Boolean(data.isPublic),
+      isPaused: Boolean(data.isPaused),
+      status: (data.status as OpportunityItem['status']) || 'open',
+      isSample: false,
+    };
+  }, []);
+
+  const refreshMarketplaceData = useCallback(async () => {
+    if (!authReady) return;
+
+    // 1. Public approved listings (matching firestore.rules exactly)
+    try {
+      const q = query(
+        collection(db, 'listings'),
+        where('isPublic', '==', true),
+        where('moderationStatus', '==', 'approved'),
+        limit(40)
+      );
+      const snap = await getDocs(q);
+      setPublicListings(snap.docs.map((d) => mapListingDoc(d.id, d.data())));
+    } catch {
+      // Sample listings remain visible
+    }
+
+    // 2. Public approved active Sponsored Ads (matching firestore.rules exactly)
+    try {
+      const adsQ = query(
+        collection(db, 'adCampaigns'),
+        where('moderationStatus', '==', 'approved'),
+        where('status', '==', 'active'),
+        limit(12)
+      );
+      const adsSnap = await getDocs(adsQ);
+      setApprovedAds(
+        adsSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AdCampaignRecord, 'id'>),
+        }))
+      );
+    } catch {
+      // ignore if empty
+    }
+
+    if (!user) return;
+    const uid = sanitizeId(user.uid);
+
+    // 3. My Listings & Drafts
+    try {
+      const myQ = query(collection(db, 'listings'), where('ownerId', '==', uid), limit(30));
+      const mySnap = await getDocs(myQ);
+      setMyListings(mySnap.docs.map((d) => mapListingDoc(d.id, d.data())));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'listings');
+    }
+
+    // 4. Saved items (includes where userId == uid per firestore.rules)
+    try {
+      const savedQ = query(
+        collection(db, 'users', uid, 'saved'),
+        where('userId', '==', uid),
+        limit(50)
+      );
+      const savedSnap = await getDocs(savedQ);
+      setSavedItems(
+        savedSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            listingId: d.id,
+            title: data.title,
+            category: data.category,
+            priceLabel: data.priceLabel,
+          };
+        })
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/saved`);
+    }
+
+    // 5. My Applications
+    try {
+      const appQ = query(
+        collection(db, 'applications'),
+        where('applicantId', '==', uid),
+        limit(30)
+      );
+      const appSnap = await getDocs(appQ);
+      setMyApplications(
+        appSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ApplicationRecord, 'id'>),
+        }))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'applications');
+    }
+
+    // 6. My Transactions (both as customer and as provider)
+    try {
+      const txQ = query(
+        collection(db, 'transactions'),
+        where('participantIds', 'array-contains', uid),
+        limit(30)
+      );
+      const txSnap = await getDocs(txQ);
+      setTransactions(
+        txSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<TransactionRecord, 'id'>),
+        }))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'transactions');
+    }
+
+    // 7. My Ad Campaigns
+    try {
+      const myAdsQ = query(
+        collection(db, 'adCampaigns'),
+        where('ownerId', '==', uid),
+        limit(15)
+      );
+      const myAdsSnap = await getDocs(myAdsQ);
+      setMyAds(
+        myAdsSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AdCampaignRecord, 'id'>),
+        }))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'adCampaigns');
+    }
+  }, [authReady, user, mapListingDoc]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void refreshMarketplaceData();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [refreshMarketplaceData]);
+
+  // Guest fallback for saved bookmarks when not signed in
   useEffect(() => {
     if (user) return;
     let active = true;
@@ -236,12 +399,6 @@ export function DashboardView() {
       try {
         const s = localStorage.getItem('outs11_saved');
         if (s) setSavedItems(JSON.parse(s));
-        const a = localStorage.getItem('outs11_activities');
-        if (a) setActivities(JSON.parse(a));
-        const l = localStorage.getItem('outs11_custom_listings');
-        if (l) setCommunityListings(JSON.parse(l));
-        const c = localStorage.getItem('outs11_ads');
-        if (c) setAdCampaigns(JSON.parse(c));
       } catch {
         // ignore
       }
@@ -251,139 +408,9 @@ export function DashboardView() {
     };
   }, [user]);
 
-  // Load Firestore data once authReady
-  useEffect(() => {
-    if (!authReady) return;
-
-    // 1. Public listings (works even before sign-in because isPublic == true)
-    const loadListings = async () => {
-      try {
-        const q = query(
-          collection(db, 'listings'),
-          where('isPublic', '==', true),
-          orderBy('createdAt', 'desc'),
-          limit(24)
-        );
-        const snap = await getDocs(q);
-        const loaded: OpportunityItem[] = snap.docs.map((d) => {
-          const data = d.data();
-          const cat = (data.category as ModuleCategory) || 'Tasks';
-          return {
-            id: d.id,
-            cat,
-            badgeLabel: `Campus • ${cat}`,
-            subTag: data.subTag || cat,
-            title: data.title || 'Campus Listing',
-            description: data.description || '',
-            price: data.priceLabel || '₹0',
-            fee: data.feeLabel || '₹0 fee',
-            net: data.netLabel || data.priceLabel || '₹0',
-            avail: data.availability || 'Open',
-            subtitle: `${data.availability || 'Open'} • Net ${data.netLabel || data.priceLabel}`,
-            cta: data.ctaLabel || 'View Details',
-            imageKey: (data.imageKey as ImageKey) || 'coding',
-            isSample: false,
-            ownerName: data.ownerName || 'Student',
-          };
-        });
-        setCommunityListings(loaded);
-      } catch {
-        // Public index may still be warming or empty; sample listings remain visible
-      }
-    };
-
-    loadListings();
-
-    if (!user) return;
-    const uid = sanitizeId(user.uid);
-
-    // 2. Saved items
-    const loadSaved = async () => {
-      const savedPath = `users/${uid}/saved`;
-      try {
-        const snap = await getDocs(query(collection(db, 'users', uid, 'saved'), limit(50)));
-        const items: SavedEntry[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            listingId: d.id,
-            title: data.title,
-            category: data.category,
-            priceLabel: data.priceLabel,
-          };
-        });
-        setSavedItems(items);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, savedPath);
-      }
-    };
-
-    // 3. Activities
-    const loadActivities = async () => {
-      const actPath = 'activities';
-      try {
-        const q = query(
-          collection(db, 'activities'),
-          where('userId', '==', uid),
-          orderBy('createdAt', 'desc'),
-          limit(30)
-        );
-        const snap = await getDocs(q);
-        const rows: ActivityEntry[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            listingId: data.listingId,
-            title: data.title,
-            category: data.category,
-            priceLabel: data.priceLabel,
-            netLabel: data.netLabel,
-            actionType: data.actionType,
-            status: data.status,
-            note: data.note || '',
-          };
-        });
-        setActivities(rows);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, actPath);
-      }
-    };
-
-    // 4. Ad campaigns
-    const loadCampaigns = async () => {
-      const adPath = 'adCampaigns';
-      try {
-        const q = query(
-          collection(db, 'adCampaigns'),
-          where('ownerId', '==', uid),
-          limit(10)
-        );
-        const snap = await getDocs(q);
-        setAdCampaigns(
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              businessName: data.businessName,
-              offerText: data.offerText,
-              dailyBudgetInr: data.dailyBudgetInr,
-              days: data.days,
-              status: data.status,
-            };
-          })
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, adPath);
-      }
-    };
-
-    loadSaved();
-    loadActivities();
-    loadCampaigns();
-  }, [authReady, user]);
-
   const allOpportunities = useMemo(() => {
-    return [...communityListings, ...SAMPLE_OPPORTUNITIES];
-  }, [communityListings]);
+    return [...publicListings, ...SAMPLE_OPPORTUNITIES];
+  }, [publicListings]);
 
   const filteredOpportunities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -408,7 +435,6 @@ export function DashboardView() {
 
     if (user && user.emailVerified) {
       const uid = sanitizeId(user.uid);
-      const docPath = `users/${uid}/saved/${safeListingId}`;
       const docRef = doc(db, 'users', uid, 'saved', safeListingId);
       try {
         if (alreadySaved) {
@@ -434,15 +460,13 @@ export function DashboardView() {
             ...prev,
           ]);
           showToast('Saved to your list ✓');
-          triggerQuickFeedback();
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, docPath);
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/saved/${safeListingId}`);
       }
       return;
     }
 
-    // Guest localStorage persistence
     setSavedItems((prev) => {
       const next = alreadySaved
         ? prev.filter((s) => s.listingId !== safeListingId)
@@ -463,288 +487,84 @@ export function DashboardView() {
       return next;
     });
     showToast(alreadySaved ? 'Removed from Saved' : 'Saved to your list ✓');
-    if (!alreadySaved) triggerQuickFeedback();
   };
 
-  const handleConfirmOpportunityAction = async () => {
-    if (!detailItem) return;
-    setActionLoading(true);
-    const safeListingId = sanitizeId(detailItem.id);
-    const noteText = detailNote.trim().slice(0, 300);
-
-    if (user && user.emailVerified) {
-      const uid = sanitizeId(user.uid);
-      try {
-        const docRef = await addDoc(collection(db, 'activities'), {
-          userId: uid,
-          listingId: safeListingId,
-          title: detailItem.title.slice(0, 120),
-          category: detailItem.cat,
-          priceLabel: detailItem.price.slice(0, 30),
-          netLabel: detailItem.net.slice(0, 30),
-          actionType: detailItem.cta.slice(0, 40),
-          status: 'active',
-          note: noteText,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        setActivities((prev) => [
-          {
-            id: docRef.id,
-            listingId: safeListingId,
-            title: detailItem.title,
-            category: detailItem.cat,
-            priceLabel: detailItem.price,
-            netLabel: detailItem.net,
-            actionType: detailItem.cta,
-            status: 'active',
-            note: noteText,
-          },
-          ...prev,
-        ]);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, 'activities');
-      }
-    } else {
-      const newAct: ActivityEntry = {
-        id: `local_${Date.now()}`,
-        listingId: safeListingId,
-        title: detailItem.title,
-        category: detailItem.cat,
-        priceLabel: detailItem.price,
-        netLabel: detailItem.net,
-        actionType: detailItem.cta,
-        status: 'active',
-        note: noteText,
-      };
-      setActivities((prev) => {
-        const next = [newAct, ...prev];
-        try {
-          localStorage.setItem('outs11_activities', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
-    }
-
-    setActionLoading(false);
-    setDetailItem(null);
-    setDetailNote('');
-    showToast(`${detailItem.cta} confirmed ✓`);
-    triggerQuickFeedback();
-  };
-
-  const handleActivityStatus = async (
-    act: ActivityEntry,
-    nextStatus: 'completed' | 'cancelled'
-  ) => {
-    if (act.status !== 'active') return;
-    if (user && user.emailVerified && !act.id.startsWith('local_')) {
-      const docPath = `activities/${act.id}`;
-      try {
-        await updateDoc(doc(db, 'activities', act.id), {
-          status: nextStatus,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, docPath);
-      }
-    }
-    setActivities((prev) => {
-      const next = prev.map((a) => (a.id === act.id ? { ...a, status: nextStatus } : a));
-      if (!user) {
-        try {
-          localStorage.setItem('outs11_activities', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-      }
-      return next;
-    });
-    showToast(
-      nextStatus === 'cancelled'
-        ? 'Cancelled with ₹0 cancellation fee'
-        : 'Marked as completed ✓'
-    );
-  };
-
-  // Live Fee Calculation for Create Listing
-  const parsedPriceNum = Math.max(0, Number(createPrice) || 0);
-  const cfg = KIND_CONFIG[createKind];
-  const isFreePartner = createKind === 'Partner Request';
-  const feeAmount = isFreePartner ? 0 : Math.round(parsedPriceNum * cfg.feeRate);
-  const netAmount = Math.max(0, parsedPriceNum - feeAmount);
-  const computedPriceLabel = isFreePartner
-    ? 'Free'
-    : `₹${parsedPriceNum.toLocaleString('en-IN')}${cfg.priceUnit}`;
-  const computedFeeLabel = isFreePartner
-    ? 'No fee'
-    : feeAmount === 0
-      ? '₹0 hidden fees'
-      : `₹${feeAmount.toLocaleString('en-IN')} platform fee`;
-  const computedNetLabel = isFreePartner
-    ? 'Campus Meetup'
-    : `₹${netAmount.toLocaleString('en-IN')}${cfg.priceUnit}`;
-
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedTitle = createTitle.trim();
-    if (trimmedTitle.length < 2) {
-      setCreateError('Please enter a clear listing title (at least 2 characters).');
+  const openCreateWithAction = (opt: { mode?: CreateActionMode; isAds?: boolean }) => {
+    setCreateDropdownOpen(false);
+    setMobileCreateOpen(false);
+    if (opt.isAds) {
+      setAdsOpen(true);
       return;
     }
-    setCreateError('');
-    setCreateSaving(true);
+    if (opt.mode) {
+      setEditingItem(null);
+      setCreateMode(opt.mode);
+      setCreateOpen(true);
+    }
+  };
 
-    const availabilityText = (createAvail.trim() || cfg.defaultAvail).slice(0, 80);
-    const descriptionText = createDesc.trim().slice(0, 500);
-    const ownerNameClean = (firstName || 'Student').slice(0, 60);
-
-    let createdId = `local_list_${Date.now()}`;
-
-    if (user && user.emailVerified) {
-      const uid = sanitizeId(user.uid);
-      try {
-        const ref = await addDoc(collection(db, 'listings'), {
-          ownerId: uid,
-          ownerName: ownerNameClean,
-          category: cfg.category,
-          subTag: cfg.subTag,
-          title: trimmedTitle.slice(0, 120),
-          description: descriptionText,
-          priceLabel: computedPriceLabel,
-          feeLabel: computedFeeLabel,
-          netLabel: computedNetLabel,
-          availability: availabilityText,
-          ctaLabel: cfg.ctaLabel,
-          imageKey: cfg.imageKey,
-          isPublic: true,
-          status: 'open',
+  const handleOpenChatForTx = async (tx: TransactionRecord) => {
+    if (!user) return;
+    try {
+      const q = query(
+        collection(db, 'conversations'),
+        where('participantIds', 'array-contains', user.uid),
+        limit(30)
+      );
+      const snap = await getDocs(q);
+      const existing = snap.docs.find((d) => d.data().transactionId === tx.id);
+      if (existing) {
+        setActiveConversationId(existing.id);
+      } else {
+        const createdRef = await addDoc(collection(db, 'conversations'), {
+          participantIds: tx.participantIds,
+          participantNames: [tx.customerName, tx.providerName],
+          listingId: tx.listingId,
+          transactionId: tx.id,
+          title: tx.title.slice(0, 120),
+          lastMessageText: 'Conversation opened',
+          blockedBy: [],
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        createdId = ref.id;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, 'listings');
+        setActiveConversationId(createdRef.id);
       }
+      setActiveTx(null);
+      setMessagesOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'conversations');
+      showToast('Could not open 1:1 conversation.');
     }
-
-    const newItem: OpportunityItem = {
-      id: createdId,
-      cat: cfg.category,
-      badgeLabel: `Campus • ${cfg.category}`,
-      subTag: cfg.subTag,
-      title: trimmedTitle,
-      description: descriptionText || `${createKind} posted by ${ownerNameClean}.`,
-      price: computedPriceLabel,
-      fee: computedFeeLabel,
-      net: computedNetLabel,
-      avail: availabilityText,
-      subtitle: `${availabilityText} • Net ${computedNetLabel}`,
-      cta: cfg.ctaLabel,
-      imageKey: cfg.imageKey,
-      isSample: false,
-      ownerName: ownerNameClean,
-    };
-
-    setCommunityListings((prev) => {
-      const next = [newItem, ...prev];
-      if (!user) {
-        try {
-          localStorage.setItem('outs11_custom_listings', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-      }
-      return next;
-    });
-
-    setCreateSaving(false);
-    setCreateOpen(false);
-    setCreateStep('pick');
-    setCreateTitle('');
-    setCreateAvail('');
-    setCreateDesc('');
-    setCurrentFilter('All');
-    showToast(`${createKind} published ✓`);
-    triggerQuickFeedback();
   };
 
-  const handleCreateAd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (adBiz.trim().length < 2 || adOffer.trim().length < 4) {
-      setAdError('Please enter your business name and a short student offer.');
-      return;
-    }
-    setAdError('');
-    setAdSaving(true);
-
-    let campaignId = `local_ad_${Date.now()}`;
-    if (user && user.emailVerified) {
-      const uid = sanitizeId(user.uid);
-      try {
-        const ref = await addDoc(collection(db, 'adCampaigns'), {
-          ownerId: uid,
-          businessName: adBiz.trim().slice(0, 80),
-          offerText: adOffer.trim().slice(0, 140),
-          dailyBudgetInr: 100,
-          days: Math.min(30, Math.max(1, adDays)),
-          status: 'active',
-          createdAt: serverTimestamp(),
-        });
-        campaignId = ref.id;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, 'adCampaigns');
-      }
-    }
-
-    const newCampaign: AdCampaignEntry = {
-      id: campaignId,
-      businessName: adBiz.trim(),
-      offerText: adOffer.trim(),
-      dailyBudgetInr: 100,
-      days: Math.min(30, Math.max(1, adDays)),
-      status: 'active',
-    };
-
-    setAdCampaigns((prev) => {
-      const next = [newCampaign, ...prev];
-      if (!user) {
-        try {
-          localStorage.setItem('outs11_ads', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-      }
-      return next;
-    });
-
-    setAdSaving(false);
-    setAdsOpen(false);
-    setAdBiz('');
-    setAdOffer('');
-    showToast('Sponsored ad campaign launched (₹100/day) ✓');
-  };
-
-  const handleNavClick = (label: string, targetId: string, filter?: FilterTab) => {
+  const handleNavClick = (label: string, targetId: string, filter?: FilterTab, tab?: WorkspaceTab) => {
     setActiveNav(label);
     if (filter) setCurrentFilter(filter);
+    if (tab) setWorkspaceTab(tab);
     const el = document.getElementById(targetId);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const openCreateModalWith = (kind?: ListingKind) => {
-    if (kind) {
-      setCreateKind(kind);
-      setCreateStep('form');
-    } else {
-      setCreateStep('pick');
-    }
-    setCreateOpen(true);
-  };
-
   const initials = (firstName || 'ST').slice(0, 2).toUpperCase();
+
+  const renderCardCover = (item: OpportunityItem) => {
+    const coverAtt =
+      item.attachments?.find((a) => a.fileId === item.coverFileId && a.kind === 'image') ||
+      item.attachments?.find((a) => a.kind === 'image');
+    if (coverAtt?.url) {
+      return (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={coverAtt.url}
+          alt={item.title}
+          referrerPolicy="no-referrer"
+          className="w-full h-40 object-cover bg-light-surface"
+        />
+      );
+    }
+    const imgMeta = IMAGE_BY_KEY[item.imageKey] || IMAGE_BY_KEY.coding;
+    return <CampusImage src={imgMeta.src} alt={imgMeta.alt} className="w-full h-40" />;
+  };
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
@@ -773,24 +593,24 @@ export function DashboardView() {
 
           <button
             type="button"
-            onClick={() => openCreateModalWith()}
+            onClick={() => openCreateWithAction({ mode: 'post_task' })}
             className="w-full py-3 px-4 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
           >
             <PlusCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>Create Listing</span>}
+            {!sidebarCollapsed && <span>+ Create</span>}
           </button>
 
           <nav className="flex flex-col gap-1" aria-label="Workspace navigation">
             {[
-              { label: 'Home', icon: Home, target: 'top', filter: undefined },
-              { label: 'Explore', icon: Compass, target: 'recommended', filter: 'All' as FilterTab },
-              { label: 'Tasks', icon: ListChecks, target: 'recommended', filter: 'Tasks' as FilterTab },
-              { label: 'Learn', icon: GraduationCap, target: 'recommended', filter: 'Learn' as FilterTab },
-              { label: 'Partner', icon: Users, target: 'recommended', filter: 'Partner' as FilterTab },
-              { label: 'Rent', icon: Camera, target: 'recommended', filter: 'Rent' as FilterTab },
-              { label: 'Messages', icon: MessageSquare, target: 'messages-section', filter: undefined },
-              { label: 'Saved', icon: Bookmark, target: 'saved-section', filter: undefined },
-              { label: 'My Activity', icon: ReceiptText, target: 'activity-section', filter: undefined },
+              { label: 'Home', icon: Home, target: 'top', filter: undefined, tab: 'discover' as WorkspaceTab },
+              { label: 'Explore', icon: Compass, target: 'recommended', filter: 'All' as FilterTab, tab: 'discover' as WorkspaceTab },
+              { label: 'Tasks', icon: ListChecks, target: 'recommended', filter: 'Tasks' as FilterTab, tab: 'discover' as WorkspaceTab },
+              { label: 'Learn', icon: GraduationCap, target: 'recommended', filter: 'Learn' as FilterTab, tab: 'discover' as WorkspaceTab },
+              { label: 'Partner', icon: Users, target: 'recommended', filter: 'Partner' as FilterTab, tab: 'discover' as WorkspaceTab },
+              { label: 'Rent', icon: Camera, target: 'recommended', filter: 'Rent' as FilterTab, tab: 'discover' as WorkspaceTab },
+              { label: 'My Listings', icon: Briefcase, target: 'workspace-hub', filter: undefined, tab: 'my_listings' as WorkspaceTab },
+              { label: 'Transactions', icon: ReceiptText, target: 'workspace-hub', filter: undefined, tab: 'transactions' as WorkspaceTab },
+              { label: 'Saved', icon: Bookmark, target: 'saved-section', filter: undefined, tab: undefined },
             ].map((nav) => {
               const Icon = nav.icon;
               const isActive = activeNav === nav.label;
@@ -798,7 +618,7 @@ export function DashboardView() {
                 <button
                   key={nav.label}
                   type="button"
-                  onClick={() => handleNavClick(nav.label, nav.target, nav.filter)}
+                  onClick={() => handleNavClick(nav.label, nav.target, nav.filter, nav.tab)}
                   className={`flex items-center gap-3 px-3 py-2.5 rounded-xl font-bold text-sm transition-colors cursor-pointer whitespace-nowrap ${
                     isActive
                       ? 'bg-brand-lavender text-on-brand-lavender'
@@ -810,11 +630,38 @@ export function DashboardView() {
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => setMessagesOpen(true)}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl font-bold text-sm text-light-on-surface-variant hover:bg-light-surface transition-colors cursor-pointer whitespace-nowrap ${
+                sidebarCollapsed ? 'justify-center' : ''
+              }`}
+            >
+              <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {!sidebarCollapsed && <span>Messages</span>}
+            </button>
+
+            {isAdmin && (
+              <Link
+                href="/admin"
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl font-bold text-sm bg-brand-midnight text-on-brand-midnight hover:bg-brand-purple transition-colors whitespace-nowrap ${
+                  sidebarCollapsed ? 'justify-center' : ''
+                }`}
+              >
+                <Shield className="w-4 h-4 shrink-0 text-brand-orange" aria-hidden="true" />
+                {!sidebarCollapsed && <span>Admin Console</span>}
+              </Link>
+            )}
           </nav>
         </div>
 
         <div className="pt-4 border-t border-light-outline-variant flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => (user ? setProfileModalOpen(true) : signInGoogle().catch(() => {}))}
+            className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+          >
             <span className="w-9 h-9 rounded-full bg-brand-midnight text-on-brand-midnight grid place-items-center font-bold text-xs shrink-0">
               {initials}
             </span>
@@ -824,19 +671,21 @@ export function DashboardView() {
                   {user ? firstName : 'Student Member'}
                 </span>
                 {user ? (
-                  <span className="text-xs font-bold text-success truncate">Cloud synced</span>
+                  <span className="text-xs font-bold text-brand-purple truncate">
+                    {isStudentVerified
+                      ? 'ID Verified ✓'
+                      : profile?.studentVerificationStatus === 'pending'
+                        ? 'ID Pending Review'
+                        : 'Verify College ID →'}
+                  </span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => signInGoogle().catch(() => {})}
-                    className="text-left text-xs font-bold text-brand-purple hover:underline cursor-pointer truncate"
-                  >
+                  <span className="text-xs font-bold text-brand-purple truncate">
                     Sign in to sync →
-                  </button>
+                  </span>
                 )}
               </div>
             )}
-          </div>
+          </button>
           {!sidebarCollapsed && user && (
             <button
               type="button"
@@ -851,555 +700,972 @@ export function DashboardView() {
         </div>
       </aside>
 
-      {/* Mobile Sticky Header */}
-      <header className="lg:hidden sticky top-0 z-40 bg-light-surface-container/95 backdrop-blur-xs border-b border-light-outline-variant px-4 h-16 flex items-center justify-between">
-        <BrandLogo href="/" size="sm" />
-        <div className="flex items-center gap-2">
-          {!user && (
-            <button
-              type="button"
-              onClick={() => signInGoogle().catch(() => {})}
-              className="px-3 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs whitespace-nowrap cursor-pointer"
-            >
-              Sign in
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setFeedbackOpen(true)}
-            aria-label="Feedback"
-            className="px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs whitespace-nowrap cursor-pointer"
-          >
-            Feedback
-          </button>
-        </div>
-      </header>
-
-      {/* Main Consumer Discovery Feed */}
-      <main id="top" className="flex-1 p-4 lg:p-8 pb-28 max-w-[1160px] flex flex-col gap-6 lg:gap-8">
-        {/* 1. Personalized Welcome Banner + Advertiser Entry Point */}
-        <section className="rounded-3xl bg-brand-midnight text-on-brand-midnight p-5 lg:p-7 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="flex flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-xs uppercase">
-                Campus Discovery
-              </span>
-              <span className="font-bold text-xs text-brand-lavender">
-                {user ? 'Synced with your OUTS11 account' : 'Preview Mode • Sample Listings Labeled'}
-              </span>
-            </div>
-            <h1 className="font-display text-2xl lg:text-[32px] font-bold">
-              Hey, <span>{firstName}</span>! Ready for your next move?
-            </h1>
-            <p className="text-sm font-medium text-dark-on-surface-variant">
-              Explore student tasks, peer tutors, gear rentals, and campus partners—or list
-              your own in seconds.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <Link
-              href="/onboarding"
-              className="px-4 py-2.5 rounded-full bg-dark-surface-container border border-dark-outline font-bold text-xs text-on-brand-midnight hover:border-brand-orange transition-colors whitespace-nowrap"
-            >
-              Change Goals
-            </Link>
-            <button
-              type="button"
-              onClick={() => setAdsOpen(true)}
-              className="px-4 py-2.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-xs hover:opacity-95 transition-opacity inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Megaphone className="w-4 h-4" aria-hidden="true" />
-              <span>OUTS11 Ads (₹100/day)</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 2. Universal Search + Live Filter Pills */}
-        <section className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 px-4 py-3 rounded-full bg-light-surface-container border border-light-outline shadow-sm focus-within:border-brand-purple focus-within:ring-2 focus-within:ring-brand-lavender w-full md:max-w-md">
-            <Search
-              className="w-4 h-4 text-light-on-surface-variant shrink-0"
-              aria-hidden="true"
-            />
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Global Persistent Top Navigation Bar (Desktop) */}
+        <header className="hidden lg:flex sticky top-0 z-30 bg-light-surface-container/95 backdrop-blur-xs border-b border-light-outline-variant px-8 h-16 items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-light-surface border border-light-outline focus-within:border-brand-purple w-80">
+            <Search className="w-4 h-4 text-light-on-surface-variant shrink-0" aria-hidden="true" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search tasks, skills, cameras, or partners..."
-              className="bg-transparent border-0 p-0 focus:ring-0 focus:outline-none text-sm font-medium w-full"
+              placeholder="Search tasks, tutors, cameras, partners..."
+              className="bg-transparent border-0 p-0 focus:ring-0 focus:outline-none text-xs font-medium w-full"
             />
           </div>
 
-          <div
-            className="flex flex-wrap items-center gap-2"
-            role="tablist"
-            aria-label="Filter by module"
-          >
-            {(['All', 'Tasks', 'Learn', 'Rent', 'Partner'] as FilterTab[]).map((tab) => {
-              const active = currentFilter === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setCurrentFilter(tab)}
-                  className={`px-4 py-2 rounded-full font-bold text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-brand-midnight text-on-brand-midnight'
-                      : 'bg-light-surface-container border border-light-outline text-light-on-surface hover:border-brand-purple'
-                  }`}
-                >
-                  {tab}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* 3. Pick Your Next Move (4 Prominent Visual Discovery Cards) */}
-        <section className="flex flex-col gap-4">
-          <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
-            Pick Your Next Move
-          </h2>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-            <button
-              type="button"
-              onClick={() => setCurrentFilter('Tasks')}
-              className="group text-left rounded-3xl bg-brand-purple text-on-brand-purple p-4 md:p-5 shadow-sm hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
-            >
-              <div className="flex items-center justify-between w-full">
-                <span className="px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs uppercase">
-                  Tasks
-                </span>
-                <ArrowUpRight
-                  className="w-5 h-5 transition-transform group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </div>
-              <div>
-                <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
-                  Your skills have value.
-                </h3>
-                <p className="font-bold text-xs text-brand-lavender mt-2">
-                  Find Paid Tasks →
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCurrentFilter('Learn')}
-              className="group text-left rounded-3xl bg-brand-orange text-on-brand-orange p-4 md:p-5 shadow-sm hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
-            >
-              <div className="flex items-center justify-between w-full">
-                <span className="px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs uppercase">
-                  Learn
-                </span>
-                <ArrowUpRight
-                  className="w-5 h-5 transition-transform group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </div>
-              <div>
-                <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
-                  Learn something new.
-                </h3>
-                <p className="font-bold text-xs mt-2">Book a Peer Tutor →</p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCurrentFilter('Rent')}
-              className="group text-left rounded-3xl bg-brand-lavender text-on-brand-lavender p-4 md:p-5 shadow-sm border border-light-outline hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
-            >
-              <div className="flex items-center justify-between w-full">
-                <span className="px-2.5 py-0.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs uppercase">
-                  Rent
-                </span>
-                <ArrowUpRight
-                  className="w-5 h-5 transition-transform group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </div>
-              <div>
-                <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
-                  Need it? Rent it.
-                </h3>
-                <p className="font-bold text-xs text-brand-purple mt-2">
-                  Check Availability →
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCurrentFilter('Partner')}
-              className="group text-left rounded-3xl bg-light-surface-container text-light-on-surface p-4 md:p-5 shadow-sm border border-light-outline hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
-            >
-              <div className="flex items-center justify-between w-full">
-                <span className="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs uppercase">
-                  Partner
-                </span>
-                <ArrowUpRight
-                  className="w-5 h-5 text-brand-purple transition-transform group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </div>
-              <div>
-                <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
-                  Find your kind of people.
-                </h3>
-                <p className="font-bold text-xs text-brand-purple mt-2">
-                  Find My People →
-                </p>
-              </div>
-            </button>
-          </div>
-        </section>
-
-        {/* 4. Recommended Opportunities (Interactive Marketplace Cards) */}
-        <section id="recommended" className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
-                Recommended Opportunities
-              </h2>
-              <p className="text-sm font-medium text-light-on-surface-variant">
-                Campus &amp; sample listings • Click any card to view details &amp; rupee
-                breakdown
-              </p>
-            </div>
-            <span className="font-bold text-xs text-brand-purple tabular-nums">
-              {filteredOpportunities.length} listing
-              {filteredOpportunities.length === 1 ? '' : 's'}
-            </span>
-          </div>
-
-          {filteredOpportunities.length === 0 ? (
-            <div className="rounded-3xl bg-light-surface-container border border-light-outline p-8 text-center flex flex-col items-center gap-3">
-              <p className="text-base font-bold text-light-on-surface">
-                No listings matched your search.
-              </p>
+          <div className="flex items-center gap-2.5">
+            {/* Permanent Global + Create Menu */}
+            <div className="relative" ref={createMenuRef}>
               <button
                 type="button"
-                onClick={() => {
-                  setCurrentFilter('All');
-                  setSearchQuery('');
-                }}
-                className="px-5 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs cursor-pointer"
+                onClick={() => setCreateDropdownOpen((o) => !o)}
+                className="px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs hover:bg-brand-purple-deep transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                Reset filters
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Create</span>
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredOpportunities.map((item) => {
-                const imgMeta = IMAGE_BY_KEY[item.imageKey] || IMAGE_BY_KEY.coding;
-                const isSaved = savedIds.has(sanitizeId(item.id));
-                const badgeClass =
-                  item.cat === 'Learn'
-                    ? 'bg-brand-orange text-on-brand-orange'
-                    : item.cat === 'Rent'
-                      ? 'bg-brand-purple text-on-brand-purple'
-                      : item.cat === 'Partner'
-                        ? 'bg-brand-lavender text-on-brand-lavender'
-                        : 'bg-brand-midnight text-on-brand-midnight';
 
-                return (
-                  <article
-                    key={item.id}
-                    onClick={() => {
-                      setDetailItem(item);
-                      setDetailNote('');
-                    }}
-                    className="group rounded-3xl bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all overflow-hidden flex flex-col justify-between cursor-pointer"
-                  >
-                    <div className="relative">
-                      <CampusImage
-                        src={imgMeta.src}
-                        alt={imgMeta.alt}
-                        className="w-full h-40"
-                      />
-                      <span
-                        className={`absolute top-3 left-3 px-2.5 py-0.5 rounded-full font-bold text-xs ${badgeClass}`}
-                      >
-                        {item.badgeLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => handleToggleSave(item, e)}
-                        aria-label={`Save ${item.title}`}
-                        className="absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple cursor-pointer"
-                      >
-                        <Bookmark
-                          className={`w-4 h-4 ${isSaved ? 'fill-brand-purple text-brand-purple' : ''}`}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </div>
-                    <div className="p-4 flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-xs text-brand-purple">
-                          {item.subTag}
-                        </span>
-                        <span className="font-mono text-sm font-bold tabular-nums">
-                          {item.price}
-                        </span>
-                      </div>
-                      <h3 className="text-base font-bold text-light-on-surface">
-                        {item.title}
-                      </h3>
-                      <p className="text-sm font-medium text-light-on-surface-variant">
-                        {item.subtitle}
-                      </p>
-                      <span className="font-bold text-xs text-brand-purple inline-flex items-center gap-1 pt-1">
-                        <span>{item.cta}</span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* 5. Natural Feature Discovery Suggestions (Dismissible) */}
-        {(showTeachNudge || showRentNudge) && (
-          <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {showTeachNudge && (
-              <div className="rounded-3xl bg-brand-lavender text-on-brand-lavender border border-light-outline p-5 flex items-start justify-between gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <span className="font-bold text-xs text-brand-purple uppercase">
-                    Discover New Skills
-                  </span>
-                  <h3 className="text-base font-bold">
-                    Good at a skill? You could teach it too.
-                  </h3>
-                  <p className="text-sm font-medium text-light-on-surface-variant">
-                    Peer tutors set their own hourly rate and teach fellow students 1:1.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => openCreateModalWith('Peer Tutoring')}
-                    className="mt-2 px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs w-fit cursor-pointer"
-                  >
-                    Teach &amp; Earn →
-                  </button>
+              {createDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-light-surface-container border border-light-outline shadow-xl p-2 z-50 flex flex-col gap-1">
+                  {CREATE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => openCreateWithAction(opt)}
+                      className="px-3 py-2 rounded-xl hover:bg-brand-lavender/50 text-left flex items-center justify-between text-xs font-bold cursor-pointer"
+                    >
+                      <span>{opt.label}</span>
+                      <span className="text-[10px] text-brand-purple">{opt.tag}</span>
+                    </button>
+                  ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowTeachNudge(false)}
-                  aria-label="Dismiss suggestion"
-                  className="p-1 text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMessagesOpen(true)}
+              className="px-3.5 py-2 rounded-full bg-light-surface border border-light-outline text-xs font-bold inline-flex items-center gap-1.5 hover:border-brand-purple cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-brand-purple" aria-hidden="true" />
+              <span>Messages</span>
+            </button>
+
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                className="px-3.5 py-2 rounded-full bg-brand-lavender text-on-brand-lavender text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {isStudentVerified ? 'Student Verified' : 'Verify College ID'}
+                </span>
+              </button>
+            ) : (
+              <Link
+                href="/login"
+                className="px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight text-xs font-bold"
+              >
+                Sign in
+              </Link>
             )}
 
-            {showRentNudge && (
-              <div className="rounded-3xl bg-light-surface-container border border-light-outline p-5 flex items-start justify-between gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <span className="font-bold text-xs text-brand-purple uppercase">
-                    Rent Instead of Buying
-                  </span>
-                  <h3 className="text-base font-bold">
-                    Have equipment you rarely use? List it for rent.
-                  </h3>
-                  <p className="text-sm font-medium text-light-on-surface-variant">
-                    Cameras, scientific calculators, and lab kits are popular for weekend
-                    projects.
-                  </p>
+            {isAdmin && (
+              <Link
+                href="/admin"
+                className="px-3.5 py-2 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Admin</span>
+              </Link>
+            )}
+          </div>
+        </header>
+
+        {/* Mobile Sticky Header */}
+        <header className="lg:hidden sticky top-0 z-40 bg-light-surface-container/95 backdrop-blur-xs border-b border-light-outline-variant px-4 h-16 flex items-center justify-between gap-2">
+          <BrandLogo href="/" size="sm" />
+          <div className="flex items-center gap-1.5">
+            {isAdmin && (
+              <Link
+                href="/admin"
+                className="px-2.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-[11px]"
+              >
+                Admin
+              </Link>
+            )}
+            {!user ? (
+              <Link
+                href="/login"
+                className="px-3 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs whitespace-nowrap"
+              >
+                Sign in
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-[11px] cursor-pointer"
+              >
+                {isStudentVerified ? 'Verified ✓' : 'Verify ID'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              aria-label="Feedback"
+              className="px-3 py-1.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs whitespace-nowrap cursor-pointer"
+            >
+              Feedback
+            </button>
+          </div>
+        </header>
+
+        {/* Main Workspace Body */}
+        <main id="top" className="flex-1 p-4 lg:p-8 pb-28 max-w-[1160px] flex flex-col gap-6 lg:gap-7">
+          {/* 1. Personalized Welcome Banner */}
+          <section className="rounded-3xl bg-brand-midnight text-on-brand-midnight p-5 lg:p-7 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-xs uppercase">
+                  Campus Discovery
+                </span>
+                <span className="font-bold text-xs text-brand-lavender">
+                  {user
+                    ? isStudentVerified
+                      ? 'Verified Student Account'
+                      : 'Signed in · College ID verification optional for browsing'
+                    : 'Preview Mode • Sample Listings Labeled'}
+                </span>
+              </div>
+              <h1 className="font-display text-2xl lg:text-[32px] font-bold">
+                Hey, <span>{firstName}</span>! Ready for your next move?
+              </h1>
+              <p className="text-sm font-medium text-dark-on-surface-variant">
+                5% customer + 5% provider fees on paid transactions · ₹0 fee on free Partner meetups
+                and normal pre-selection cancellations.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                href="/onboarding"
+                className="px-4 py-2.5 rounded-full bg-dark-surface-container border border-dark-outline font-bold text-xs text-on-brand-midnight hover:border-brand-orange transition-colors whitespace-nowrap"
+              >
+                Change Goals
+              </Link>
+              <button
+                type="button"
+                onClick={() => setAdsOpen(true)}
+                className="px-4 py-2.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-xs hover:opacity-95 transition-opacity inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Megaphone className="w-4 h-4" aria-hidden="true" />
+                <span>OUTS11 Ads (₹100/day)</span>
+              </button>
+            </div>
+          </section>
+
+          {/* 2. Workspace Hub Switcher + Module Filter & Action Bars */}
+          <section id="workspace-hub" className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'discover', label: 'Explore Feed' },
+                    { id: 'my_listings', label: `My Listings & Drafts (${myListings.length})` },
+                    { id: 'applications', label: `My Applications (${myApplications.length})` },
+                    { id: 'transactions', label: `Transactions (${transactions.length})` },
+                  ] as const
+                ).map((t) => (
                   <button
+                    key={t.id}
                     type="button"
-                    onClick={() => openCreateModalWith('Rental Item')}
-                    className="mt-2 px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs w-fit cursor-pointer"
+                    onClick={() => setWorkspaceTab(t.id)}
+                    className={`px-4 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                      workspaceTab === t.id
+                        ? 'bg-brand-purple text-on-brand-purple'
+                        : 'bg-light-surface-container border border-light-outline text-light-on-surface hover:border-brand-purple'
+                    }`}
                   >
-                    Earn From My Stuff →
+                    {t.label}
                   </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowRentNudge(false)}
-                  aria-label="Dismiss suggestion"
-                  className="p-1 text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                ))}
+              </div>
+
+              <div className="lg:hidden flex items-center gap-2 px-3.5 py-2 rounded-full bg-light-surface-container border border-light-outline w-full">
+                <Search className="w-4 h-4 text-light-on-surface-variant shrink-0" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search listings..."
+                  className="bg-transparent border-0 p-0 focus:ring-0 focus:outline-none text-xs w-full"
+                />
+              </div>
+            </div>
+
+            {workspaceTab === 'discover' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  role="tablist"
+                  aria-label="Filter by module"
                 >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
+                  {(['All', 'Tasks', 'Learn', 'Rent', 'Partner'] as FilterTab[]).map((tab) => {
+                    const active = currentFilter === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setCurrentFilter(tab)}
+                        className={`px-4 py-1.5 rounded-full font-bold text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-brand-midnight text-on-brand-midnight'
+                            : 'bg-light-surface-container border border-light-outline text-light-on-surface hover:border-brand-purple'
+                        }`}
+                      >
+                        {tab}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Module-Specific Top-Right Action Bar */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(currentFilter === 'All' || currentFilter === 'Tasks') && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateWithAction({ mode: 'post_task' })}
+                      className="px-3.5 py-1.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+                    >
+                      + Post a Task
+                    </button>
+                  )}
+                  {(currentFilter === 'All' || currentFilter === 'Learn') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openCreateWithAction({ mode: 'offer_tutoring' })}
+                        className="px-3.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold cursor-pointer"
+                      >
+                        + Offer Peer Tutoring
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateWithAction({ mode: 'request_learn' })}
+                        className="px-3.5 py-1.5 rounded-full bg-light-surface-container border border-light-outline text-xs font-bold cursor-pointer"
+                      >
+                        + Request Learning Session
+                      </button>
+                    </>
+                  )}
+                  {(currentFilter === 'All' || currentFilter === 'Rent') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openCreateWithAction({ mode: 'list_rent' })}
+                        className="px-3.5 py-1.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+                      >
+                        + List Item for Rent
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateWithAction({ mode: 'request_rent' })}
+                        className="px-3.5 py-1.5 rounded-full bg-light-surface-container border border-light-outline text-xs font-bold cursor-pointer"
+                      >
+                        + Request Rental Item
+                      </button>
+                    </>
+                  )}
+                  {(currentFilter === 'All' || currentFilter === 'Partner') && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateWithAction({ mode: 'find_partner' })}
+                      className="px-3.5 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender border border-light-outline text-xs font-bold cursor-pointer"
+                    >
+                      + Find a Partner
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </section>
-        )}
 
-        {/* 6. Saved Opportunities, Active Tasks & Bookings, and Messages */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {/* Saved & Recently Viewed */}
-          <div
-            id="saved-section"
-            className="rounded-3xl bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold">Saved &amp; Recently Viewed</h2>
-              <span className="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs tabular-nums">
-                {savedItems.length} saved
-              </span>
-            </div>
+          {/* WORKSPACE VIEWS WHEN NON-DISCOVER TAB SELECTED */}
+          {workspaceTab === 'my_listings' && (
+            <section className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-[22px] font-bold">My Listings &amp; Drafts</h2>
+                <button
+                  type="button"
+                  onClick={() => openCreateWithAction({ mode: 'post_task' })}
+                  className="px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+                >
+                  + New Listing
+                </button>
+              </div>
+              {myListings.length === 0 ? (
+                <div className="rounded-3xl bg-light-surface-container border border-light-outline p-6 text-center text-sm">
+                  You haven&apos;t created any listings or drafts yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {myListings.map((item) => (
+                    <article
+                      key={item.id}
+                      onClick={() => setDetailItem(item)}
+                      className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col justify-between gap-3 cursor-pointer hover:border-brand-purple"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span className="text-brand-purple uppercase">
+                            {item.cat} · {item.status}
+                          </span>
+                          <span className="font-mono">{item.price}</span>
+                        </div>
+                        <h3 className="text-base font-bold mt-1">{item.title}</h3>
+                        <p className="text-xs text-light-on-surface-variant mt-1 line-clamp-2">
+                          {item.description}
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold text-brand-purple">
+                        Manage / View Applicants →
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
-            <div className="flex flex-col gap-2.5 flex-1">
+          {workspaceTab === 'applications' && (
+            <section className="flex flex-col gap-4">
+              <h2 className="font-headline text-[22px] font-bold">My Applications</h2>
+              {myApplications.length === 0 ? (
+                <div className="rounded-3xl bg-light-surface-container border border-light-outline p-6 text-center text-sm">
+                  No submitted applications yet. Explore listings to apply!
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {myApplications.map((app) => (
+                    <div
+                      key={app.id}
+                      className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-brand-purple uppercase">
+                          {app.category} · {app.status}
+                        </span>
+                        <span className="font-mono text-xs font-bold">
+                          Bid {formatInrFromPaise(app.proposedAmountPaise)}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold">{app.listingTitle}</h3>
+                      <p className="text-xs text-light-on-surface-variant">{app.proposal}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {workspaceTab === 'transactions' && (
+            <section className="flex flex-col gap-4">
+              <h2 className="font-headline text-[22px] font-bold">
+                Active &amp; Completed Transactions (16-State Lifecycle)
+              </h2>
+              {transactions.length === 0 ? (
+                <div className="rounded-3xl bg-light-surface-container border border-light-outline p-6 text-center text-sm">
+                  No active transactions yet. Select a performer or have an owner accept your
+                  application to start a transaction.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {transactions.map((tx) => (
+                    <div
+                      key={tx.id}
+                      onClick={() => setActiveTx(tx)}
+                      className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2.5 cursor-pointer hover:border-brand-purple"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold">
+                          {tx.state}
+                        </span>
+                        <span className="font-mono text-xs font-bold">
+                          Total {formatInrFromPaise(tx.customerTotalPaise)}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold">{tx.title}</h3>
+                      <p className="text-xs text-light-on-surface-variant">
+                        {tx.customerName} ↔ {tx.providerName} · Payment: {tx.paymentStatus}
+                      </p>
+                      <span className="text-xs font-bold text-brand-purple">
+                        Open Transaction Workspace →
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* DISCOVERY FEED CONTENT */}
+          {workspaceTab === 'discover' && (
+            <>
+              {/* 3. Pick Your Next Move */}
+              <section className="flex flex-col gap-4">
+                <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
+                  Pick Your Next Move
+                </h2>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFilter('Tasks')}
+                    className="group text-left rounded-3xl bg-brand-purple text-on-brand-purple p-4 md:p-5 shadow-sm hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span className="px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs uppercase">
+                        Tasks
+                      </span>
+                      <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
+                        Your skills have value.
+                      </h3>
+                      <p className="font-bold text-xs text-brand-lavender mt-2">
+                        Find Paid Tasks →
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFilter('Learn')}
+                    className="group text-left rounded-3xl bg-brand-orange text-on-brand-orange p-4 md:p-5 shadow-sm hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span className="px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs uppercase">
+                        Learn
+                      </span>
+                      <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
+                        Learn something new.
+                      </h3>
+                      <p className="font-bold text-xs mt-2">Book a Peer Tutor →</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFilter('Rent')}
+                    className="group text-left rounded-3xl bg-brand-lavender text-on-brand-lavender p-4 md:p-5 shadow-sm border border-light-outline hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span className="px-2.5 py-0.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs uppercase">
+                        Rent
+                      </span>
+                      <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
+                        Need it? Rent it.
+                      </h3>
+                      <p className="font-bold text-xs text-brand-purple mt-2">
+                        Check Availability →
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFilter('Partner')}
+                    className="group text-left rounded-3xl bg-light-surface-container text-light-on-surface p-4 md:p-5 shadow-sm border border-light-outline hover:-translate-y-1 hover:shadow-md transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span className="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs uppercase">
+                        Partner
+                      </span>
+                      <ArrowUpRight className="w-5 h-5 text-brand-purple" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h3 className="font-headline text-base md:text-[22px] font-bold leading-snug">
+                        Find your kind of people.
+                      </h3>
+                      <p className="font-bold text-xs text-brand-purple mt-2">
+                        Find My People →
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              </section>
+
+              {/* 4. Recommended Opportunities */}
+              <section id="recommended" className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
+                      Recommended Opportunities
+                    </h2>
+                    <p className="text-sm font-medium text-light-on-surface-variant">
+                      Live campus &amp; sample listings • Click any card to inspect files, apply, or
+                      review rupee fees
+                    </p>
+                  </div>
+                  <span className="font-bold text-xs text-brand-purple tabular-nums">
+                    {filteredOpportunities.length} listing
+                    {filteredOpportunities.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                {filteredOpportunities.length === 0 ? (
+                  <div className="rounded-3xl bg-light-surface-container border border-light-outline p-8 text-center flex flex-col items-center gap-3">
+                    <p className="text-base font-bold text-light-on-surface">
+                      No listings matched your search.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentFilter('All');
+                        setSearchQuery('');
+                      }}
+                      className="px-5 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs cursor-pointer"
+                    >
+                      Reset filters
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {filteredOpportunities.map((item) => {
+                      const isSaved = savedIds.has(sanitizeId(item.id));
+                      const badgeClass =
+                        item.cat === 'Learn'
+                          ? 'bg-brand-orange text-on-brand-orange'
+                          : item.cat === 'Rent'
+                            ? 'bg-brand-purple text-on-brand-purple'
+                            : item.cat === 'Partner'
+                              ? 'bg-brand-lavender text-on-brand-lavender'
+                              : 'bg-brand-midnight text-on-brand-midnight';
+
+                      return (
+                        <article
+                          key={item.id}
+                          onClick={() => setDetailItem(item)}
+                          className="group rounded-3xl bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all overflow-hidden flex flex-col justify-between cursor-pointer"
+                        >
+                          <div className="relative">
+                            {renderCardCover(item)}
+                            <span
+                              className={`absolute top-3 left-3 px-2.5 py-0.5 rounded-full font-bold text-xs ${badgeClass}`}
+                            >
+                              {item.badgeLabel}
+                            </span>
+                            {item.attachments && item.attachments.length > 0 && (
+                              <span className="absolute bottom-2.5 left-3 px-2 py-0.5 rounded-full bg-brand-midnight/85 text-on-brand-midnight text-[10px] font-bold">
+                                {item.attachments.length} attachment
+                                {item.attachments.length === 1 ? '' : 's'}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => void handleToggleSave(item, e)}
+                              aria-label={`Save ${item.title}`}
+                              className="absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple cursor-pointer"
+                            >
+                              <Bookmark
+                                className={`w-4 h-4 ${isSaved ? 'fill-brand-purple text-brand-purple' : ''}`}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </div>
+                          <div className="p-4 flex flex-col gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-xs text-brand-purple">
+                                {item.subTag}
+                              </span>
+                              <span className="font-mono text-sm font-bold tabular-nums">
+                                {item.price}
+                              </span>
+                            </div>
+                            <h3 className="text-base font-bold text-light-on-surface">
+                              {item.title}
+                            </h3>
+                            <p className="text-sm font-medium text-light-on-surface-variant">
+                              {item.subtitle}
+                            </p>
+                            <span className="font-bold text-xs text-brand-purple inline-flex items-center gap-1 pt-1">
+                              <span>{item.cta}</span>
+                              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Approved Live OUTS11 Sponsored Ads Feed */}
+              {approvedAds.length > 0 && (
+                <section className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-headline text-lg font-bold">Campus Promotions</h2>
+                    <button
+                      type="button"
+                      onClick={() => setAdsOpen(true)}
+                      className="text-xs font-bold text-brand-orange hover:underline cursor-pointer"
+                    >
+                      Advertise from ₹100/day →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {approvedAds.map((ad) => {
+                      const creative = ad.mediaAttachments?.[0];
+                      const logo = ad.logoAttachment?.[0];
+                      return (
+                        <a
+                          key={ad.id}
+                          href={ad.destinationUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-3 hover:border-brand-orange transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {logo?.url && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={logo.url}
+                                  alt={ad.businessName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-8 h-8 rounded-full object-cover border border-light-outline shrink-0"
+                                />
+                              )}
+                              <span className="text-sm font-bold truncate">{ad.businessName}</span>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-brand-orange/20 border border-brand-orange font-bold text-[10px] shrink-0">
+                              Sponsored
+                            </span>
+                          </div>
+                          {creative?.url &&
+                            (creative.kind === 'video' ? (
+                              <video
+                                src={creative.url}
+                                controls
+                                muted
+                                playsInline
+                                className="w-full max-h-48 rounded-2xl object-cover bg-brand-midnight"
+                              />
+                            ) : (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={creative.url}
+                                alt={ad.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full max-h-48 rounded-2xl object-cover"
+                              />
+                            ))}
+                          <div>
+                            <p className="text-sm font-bold">{ad.title}</p>
+                            <p className="text-xs text-light-on-surface-variant">{ad.offerText}</p>
+                            <span className="text-[11px] font-bold text-brand-purple inline-flex items-center gap-1 mt-1">
+                              <span>Visit Offer</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </span>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* 5. Feature Discovery Nudges */}
+              {(showTeachNudge || showRentNudge) && (
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {showTeachNudge && (
+                    <div className="rounded-3xl bg-brand-lavender text-on-brand-lavender border border-light-outline p-5 flex items-start justify-between gap-4">
+                      <div className="flex flex-col gap-1.5">
+                        <span className="font-bold text-xs text-brand-purple uppercase">
+                          Discover New Skills
+                        </span>
+                        <h3 className="text-base font-bold">
+                          Good at a skill? You could teach it too.
+                        </h3>
+                        <p className="text-sm font-medium text-light-on-surface-variant">
+                          Upload your intro video, study PDFs, and notes for 1:1 sessions.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openCreateWithAction({ mode: 'offer_tutoring' })}
+                          className="mt-2 px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs w-fit cursor-pointer"
+                        >
+                          Teach &amp; Earn →
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowTeachNudge(false)}
+                        aria-label="Dismiss suggestion"
+                        className="p-1 text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  {showRentNudge && (
+                    <div className="rounded-3xl bg-light-surface-container border border-light-outline p-5 flex items-start justify-between gap-4">
+                      <div className="flex flex-col gap-1.5">
+                        <span className="font-bold text-xs text-brand-purple uppercase">
+                          Rent Instead of Buying
+                        </span>
+                        <h3 className="text-base font-bold">
+                          Have equipment you rarely use? List it for rent.
+                        </h3>
+                        <p className="text-sm font-medium text-light-on-surface-variant">
+                          Upload actual item photos and document handover/return conditions.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openCreateWithAction({ mode: 'list_rent' })}
+                          className="mt-2 px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs w-fit cursor-pointer"
+                        >
+                          Earn From My Stuff →
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowRentNudge(false)}
+                        aria-label="Dismiss suggestion"
+                        className="p-1 text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
+            </>
+          )}
+
+          {/* 6. Saved Opportunities, Quick Transactions, and Ads/Verification Updates */}
+          <section className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div
+              id="saved-section"
+              className="rounded-3xl bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold">Saved Items</h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs tabular-nums">
+                  {savedItems.length} saved
+                </span>
+              </div>
               {savedItems.length === 0 ? (
                 <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant text-center flex flex-col items-center gap-2 flex-1 justify-center">
                   <Bookmark className="w-6 h-6 text-brand-purple" aria-hidden="true" />
-                  <p className="text-sm font-medium text-light-on-surface-variant">
+                  <p className="text-xs font-medium text-light-on-surface-variant">
                     Tap the bookmark icon on any card to save it for later.
                   </p>
-                  <a
-                    href="#recommended"
-                    className="font-bold text-xs text-brand-purple hover:underline"
-                  >
-                    Discover Opportunities →
-                  </a>
                 </div>
               ) : (
-                savedItems.map((saved) => (
-                  <div
-                    key={saved.listingId}
-                    className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2"
-                  >
-                    <span className="text-sm font-bold truncate">{saved.title}</span>
-                    <span className="font-mono text-xs font-bold tabular-nums text-brand-purple shrink-0">
-                      {saved.priceLabel}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Active Tasks & Bookings */}
-          <div
-            id="activity-section"
-            className="rounded-3xl bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3"
-          >
-            <h2 className="text-lg font-bold">Active Tasks &amp; Bookings</h2>
-            {activities.length === 0 ? (
-              <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2.5 flex-1 justify-center">
-                <span className="font-bold text-xs text-brand-purple uppercase">
-                  Nothing active yet
-                </span>
-                <p className="text-sm font-medium text-light-on-surface-variant">
-                  Your active tasks, tutoring sessions, and rentals will appear here once you
-                  apply, book, or publish a listing.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => openCreateModalWith()}
-                    className="px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs cursor-pointer"
-                  >
-                    Create My First Listing
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2.5">
-                {activities.slice(0, 4).map((act) => (
-                  <div
-                    key={act.id}
-                    className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="text-[11px] font-bold text-brand-purple uppercase">
-                          {act.category} • {act.status}
-                        </span>
-                        <p className="text-sm font-bold truncate">{act.title}</p>
-                      </div>
-                      <span className="font-mono text-xs font-bold tabular-nums shrink-0">
-                        {act.priceLabel}
+                <div className="flex flex-col gap-2">
+                  {savedItems.map((saved) => (
+                    <div
+                      key={saved.listingId}
+                      className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2"
+                    >
+                      <span className="text-xs font-bold truncate">{saved.title}</span>
+                      <span className="font-mono text-xs font-bold tabular-nums text-brand-purple shrink-0">
+                        {saved.priceLabel}
                       </span>
                     </div>
-                    {act.status === 'active' && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleActivityStatus(act, 'completed')}
-                          className="px-2.5 py-1 rounded-full bg-success-soft text-on-success-soft text-[11px] font-bold cursor-pointer"
-                        >
-                          Mark Done
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleActivityStatus(act, 'cancelled')}
-                          className="px-2.5 py-1 rounded-full bg-light-surface-container border border-light-outline text-[11px] font-bold text-light-on-surface-variant hover:text-error cursor-pointer"
-                        >
-                          Cancel (₹0 fee)
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Messages & Updates */}
-          <div
-            id="messages-section"
-            className="rounded-3xl bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3"
-          >
-            <h2 className="text-lg font-bold">Messages &amp; Updates</h2>
-            <div className="p-3.5 rounded-2xl bg-brand-lavender/60 border border-light-outline-variant flex flex-col gap-1">
-              <span className="font-bold text-xs text-brand-purple">OUTS11 Welcome</span>
-              <p className="text-sm font-medium text-light-on-surface">
-                Verification is optional while browsing—complete it whenever you&apos;re ready
-                to transact.
-              </p>
-            </div>
-
-            {adCampaigns.slice(0, 1).map((ad) => (
-              <div
-                key={ad.id}
-                className="p-3.5 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-bold truncate">Sponsored • {ad.businessName}</p>
-                  <span className="text-xs font-medium text-light-on-surface-variant block truncate">
-                    {ad.offerText}
-                  </span>
+                  ))}
                 </div>
-                <span className="px-2 py-0.5 rounded bg-brand-orange/20 border border-brand-orange font-bold text-[11px] shrink-0">
-                  Sponsored
-                </span>
-              </div>
-            ))}
-
-            <div className="p-3.5 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2">
-              <div>
-                <p className="text-sm font-bold">Sponsored • Campus Chai Co.</p>
-                <span className="text-xs font-medium text-light-on-surface-variant">
-                  15% student discount near Main Gate
-                </span>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-light-surface-container border border-light-outline font-bold text-[11px] shrink-0">
-                Sponsored
-              </span>
+              )}
             </div>
-          </div>
-        </section>
-      </main>
 
-      {/* Fixed Mobile Bottom Navigation: Home | Explore | Create | Messages | Profile */}
+            <div
+              id="activity-section"
+              className="rounded-3xl bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold">Recent Transactions</h2>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('transactions')}
+                  className="text-xs font-bold text-brand-purple hover:underline cursor-pointer"
+                >
+                  View all →
+                </button>
+              </div>
+              {transactions.length === 0 ? (
+                <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2 flex-1 justify-center">
+                  <p className="text-xs font-medium text-light-on-surface-variant">
+                    Accepted applications create escrow-tracked 16-state transactions here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openCreateWithAction({ mode: 'post_task' })}
+                    className="px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs w-fit cursor-pointer"
+                  >
+                    Post a Task
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {transactions.slice(0, 3).map((tx) => (
+                    <button
+                      key={tx.id}
+                      type="button"
+                      onClick={() => setActiveTx(tx)}
+                      className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant text-left hover:border-brand-purple cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-brand-purple">{tx.state}</span>
+                        <span className="font-mono text-xs font-bold">
+                          {formatInrFromPaise(tx.baseAmountPaise)}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold truncate mt-0.5">{tx.title}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div
+              id="messages-section"
+              className="rounded-3xl bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold">Messages &amp; Campaigns</h2>
+                <button
+                  type="button"
+                  onClick={() => setMessagesOpen(true)}
+                  className="text-xs font-bold text-brand-purple hover:underline cursor-pointer"
+                >
+                  Open Inbox →
+                </button>
+              </div>
+              <div className="p-3 rounded-2xl bg-brand-lavender/60 border border-light-outline-variant flex flex-col gap-1">
+                <span className="font-bold text-xs text-brand-purple flex items-center gap-1">
+                  <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>College Verification Status</span>
+                </span>
+                <p className="text-xs font-medium text-light-on-surface">
+                  Status:{' '}
+                  <strong className="uppercase">
+                    {profile?.studentVerificationStatus || 'unverified'}
+                  </strong>
+                  .{' '}
+                  {user && !isStudentVerified && (
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalOpen(true)}
+                      className="text-brand-purple font-bold underline cursor-pointer ml-1"
+                    >
+                      Submit Student ID
+                    </button>
+                  )}
+                </p>
+              </div>
+
+              {myAds.slice(0, 3).map((ad) => (
+                <div
+                  key={ad.id}
+                  className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">Ad · {ad.businessName}</p>
+                      <span className="text-[11px] text-light-on-surface-variant block truncate">
+                        {ad.moderationStatus === 'pending'
+                          ? 'Pending moderation review'
+                          : ad.moderationStatus === 'rejected'
+                            ? `Rejected: ${ad.moderationNote || 'Policy'}`
+                            : ad.paymentStatus === 'dev_mock_paid'
+                              ? 'Approved · DEV MOCK PAID (No Real Money)'
+                              : ad.paymentStatus === 'verified'
+                                ? 'Approved · Razorpay Verified'
+                                : 'Approved Sponsored Ad · Payment Unpaid'}
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-brand-orange/20 border border-brand-orange font-bold text-[10px] shrink-0">
+                      Sponsored
+                    </span>
+                  </div>
+                  {user &&
+                    ad.moderationStatus === 'approved' &&
+                    ad.paymentStatus !== 'verified' &&
+                    ad.paymentStatus !== 'dev_mock_paid' &&
+                    gatewayMode.devMockEnabled && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const idToken = await user.getIdToken();
+                            const res = await fetch('/api/payments/mock/complete', {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${idToken}`,
+                              },
+                              body: JSON.stringify({
+                                transactionId: ad.id,
+                                purpose: 'ad',
+                                action: 'pay',
+                              }),
+                            });
+                            if (!res.ok) {
+                              showToast('Dev mock ad payment unavailable.');
+                              return;
+                            }
+                            await updateDoc(doc(db, 'adCampaigns', ad.id), {
+                              paymentMode: 'dev_mock',
+                              paymentStatus: 'dev_mock_paid',
+                              updatedAt: serverTimestamp(),
+                            });
+                            setMyAds((prev) =>
+                              prev.map((x) =>
+                                x.id === ad.id
+                                  ? { ...x, paymentMode: 'dev_mock', paymentStatus: 'dev_mock_paid' }
+                                  : x
+                              )
+                            );
+                            showToast('DEV MOCK ad payment recorded (no real money charged).');
+                          } catch {
+                            showToast('Could not simulate dev mock ad payment.');
+                          }
+                        }}
+                        className="px-3 py-1 rounded-full bg-brand-orange text-on-brand-orange text-[11px] font-bold w-fit cursor-pointer"
+                      >
+                        Simulate Dev Mock Ad Pay ({formatInrFromPaise(ad.totalPaise)})
+                      </button>
+                    )}
+                </div>
+              ))}
+            </div>
+          </section>
+        </main>
+      </div>
+
+      {/* Fixed Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-50 bg-light-surface-container border-t border-light-outline h-16 px-2 grid grid-cols-5 items-center"
       >
         <button
           type="button"
-          onClick={() => handleNavClick('Home', 'top')}
+          onClick={() => handleNavClick('Home', 'top', undefined, 'discover')}
           className="flex flex-col items-center gap-0.5 text-brand-purple cursor-pointer"
         >
           <Home className="w-5 h-5" aria-hidden="true" />
@@ -1407,7 +1673,7 @@ export function DashboardView() {
         </button>
         <button
           type="button"
-          onClick={() => handleNavClick('Explore', 'recommended', 'All')}
+          onClick={() => handleNavClick('Explore', 'recommended', 'All', 'discover')}
           className="flex flex-col items-center gap-0.5 text-light-on-surface-variant cursor-pointer"
         >
           <Compass className="w-5 h-5" aria-hidden="true" />
@@ -1415,8 +1681,8 @@ export function DashboardView() {
         </button>
         <button
           type="button"
-          onClick={() => openCreateModalWith()}
-          aria-label="Create listing"
+          onClick={() => setMobileCreateOpen(true)}
+          aria-label="Create action"
           className="flex flex-col items-center justify-center cursor-pointer"
         >
           <span className="w-11 h-11 rounded-full bg-brand-purple text-on-brand-purple shadow-md grid place-items-center">
@@ -1425,388 +1691,154 @@ export function DashboardView() {
         </button>
         <button
           type="button"
-          onClick={() => handleNavClick('Messages', 'messages-section')}
+          onClick={() => setMessagesOpen(true)}
           className="flex flex-col items-center gap-0.5 text-light-on-surface-variant cursor-pointer"
         >
           <MessageSquare className="w-5 h-5" aria-hidden="true" />
           <span className="font-bold text-[11px]">Messages</span>
         </button>
-        <Link
-          href="/onboarding"
-          className="flex flex-col items-center gap-0.5 text-light-on-surface-variant"
+        <button
+          type="button"
+          onClick={() => (user ? setProfileModalOpen(true) : signInGoogle().catch(() => {}))}
+          className="flex flex-col items-center gap-0.5 text-light-on-surface-variant cursor-pointer"
         >
           <User className="w-5 h-5" aria-hidden="true" />
           <span className="font-bold text-[11px]">Profile</span>
-        </Link>
+        </button>
       </nav>
 
-      {/* Listing Details Modal (Interactive Rupee Transparency) */}
-      {detailItem && (
+      {/* Mobile + Create Sheet */}
+      {mobileCreateOpen && (
         <div
-          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setDetailItem(null)}
+          className="lg:hidden fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-end justify-center p-4"
+          onClick={() => setMobileCreateOpen(false)}
         >
           <div
-            className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-6 max-w-lg w-full"
+            className="w-full rounded-3xl bg-light-surface-container border border-light-outline p-5 flex flex-col gap-2"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 mb-3">
-              <div>
-                <span className="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs">
-                  {detailItem.badgeLabel}
-                </span>
-                <h3 className="font-headline text-[22px] font-bold mt-2">
-                  {detailItem.title}
-                </h3>
-              </div>
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="font-headline text-lg font-bold">Create on OUTS11</h3>
               <button
                 type="button"
-                onClick={() => setDetailItem(null)}
-                aria-label="Close details"
-                className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
+                onClick={() => setMobileCreateOpen(false)}
+                className="p-1.5 rounded-full hover:bg-light-surface"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
-            <p className="text-sm font-medium text-light-on-surface-variant mb-2">
-              {detailItem.avail}
-            </p>
-            {detailItem.description && (
-              <p className="text-sm text-light-on-surface mb-4">{detailItem.description}</p>
-            )}
-            <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2 mb-4">
-              <div className="flex justify-between text-sm">
-                <span>Listed Price</span>
-                <span className="font-mono tabular-nums font-bold">{detailItem.price}</span>
-              </div>
-              <div className="flex justify-between text-sm text-light-on-surface-variant">
-                <span>Transparent Fee</span>
-                <span className="font-mono tabular-nums">{detailItem.fee}</span>
-              </div>
-              <div className="flex justify-between text-base font-bold pt-2 border-t border-light-outline-variant">
-                <span>Estimated Net</span>
-                <span className="font-mono tabular-nums text-brand-purple">
-                  {detailItem.net}
-                </span>
-              </div>
-            </div>
-
-            <label className="flex flex-col gap-1 text-xs font-bold mb-4">
-              <span>Optional message or preferred slot</span>
-              <input
-                type="text"
-                value={detailNote}
-                onChange={(e) => setDetailNote(e.target.value)}
-                maxLength={300}
-                placeholder="e.g., Available after 4 PM near Central Library"
-                className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-              />
-            </label>
-
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-bold text-light-on-surface-variant">
-                ₹0 fee on normal cancellations
-              </span>
+            {CREATE_OPTIONS.map((opt) => (
               <button
+                key={opt.label}
                 type="button"
-                disabled={actionLoading}
-                onClick={handleConfirmOpportunityAction}
-                className="px-6 py-3 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm hover:bg-brand-purple-deep transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                onClick={() => openCreateWithAction(opt)}
+                className="p-3 rounded-2xl bg-light-surface border border-light-outline flex items-center justify-between text-xs font-bold cursor-pointer"
               >
-                {actionLoading ? 'Confirming...' : detailItem.cta}
+                <span>{opt.label}</span>
+                <span className="text-brand-purple">{opt.tag}</span>
               </button>
-            </div>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Create Listing Modal */}
-      {createOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setCreateOpen(false)}
-        >
-          <div
-            className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-6 max-w-md w-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-headline text-[22px] font-bold">
-                {createStep === 'pick' ? 'Create a Listing' : `New ${createKind}`}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                aria-label="Close"
-                className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
+      {/* Modals */}
+      <CreateListingModal
+        open={createOpen}
+        initialMode={createMode}
+        editItem={editingItem}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingItem(null);
+        }}
+        onPublished={(item, isDraft) => {
+          void refreshMarketplaceData();
+          showToast(
+            isDraft
+              ? 'Saved as Draft ✓'
+              : `${item.title} published ✓`
+          );
+          triggerQuickFeedback(
+            isDraft ? 'Draft saved! How was the flow?' : 'Listing published! How was it?',
+            'listing_publish'
+          );
+        }}
+      />
 
-            {createStep === 'pick' ? (
-              <div className="grid grid-cols-1 gap-2.5">
-                {(
-                  [
-                    { kind: 'Task Brief', tag: 'Tasks', accent: 'text-brand-purple' },
-                    { kind: 'Skill Offer', tag: 'Tasks', accent: 'text-brand-purple' },
-                    { kind: 'Peer Tutoring', tag: 'Learn', accent: 'text-brand-orange' },
-                    { kind: 'Rental Item', tag: 'Rent Pilot', accent: 'text-brand-purple' },
-                    { kind: 'Partner Request', tag: 'Partner', accent: 'text-brand-purple' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.kind}
-                    type="button"
-                    onClick={() => {
-                      setCreateKind(opt.kind);
-                      setCreateStep('form');
-                    }}
-                    className="p-3.5 rounded-2xl border border-light-outline hover:border-brand-purple hover:bg-brand-lavender/40 text-left font-bold text-base flex items-center justify-between cursor-pointer"
-                  >
-                    <span>
-                      {opt.kind === 'Task Brief'
-                        ? 'Post a Task'
-                        : opt.kind === 'Skill Offer'
-                          ? 'Offer a Skill'
-                          : opt.kind === 'Peer Tutoring'
-                            ? 'Offer Peer Tutoring'
-                            : opt.kind === 'Rental Item'
-                              ? 'List an Item for Rent'
-                              : 'Create Partner Request'}
-                    </span>
-                    <span className={`font-bold text-xs ${opt.accent}`}>{opt.tag}</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <form onSubmit={handleCreateSubmit} className="flex flex-col gap-3">
-                <label className="flex flex-col gap-1 text-xs font-bold">
-                  <span>Title</span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={120}
-                    value={createTitle}
-                    onChange={(e) => setCreateTitle(e.target.value)}
-                    placeholder={`e.g., ${
-                      createKind === 'Rental Item'
-                        ? 'Tripod + Ring Light'
-                        : createKind === 'Peer Tutoring'
-                          ? 'Calculus II Exam Prep 1:1'
-                          : createKind === 'Partner Request'
-                            ? 'Campus AI Hackathon Team'
-                            : 'Event Poster + Instagram Carousel'
-                    }`}
-                    className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                  />
-                </label>
+      <AdsCampaignModal
+        open={adsOpen}
+        onClose={() => setAdsOpen(false)}
+        onSubmitted={() => {
+          void refreshMarketplaceData();
+          showToast('Advertisement submitted for moderation review ✓');
+          triggerQuickFeedback('Ad submitted for moderation! How was the setup?', 'ads_submit');
+        }}
+      />
 
-                {!isFreePartner && (
-                  <label className="flex flex-col gap-1 text-xs font-bold">
-                    <span>Price in ₹ {cfg.priceUnit ? `(${cfg.priceUnit})` : ''}</span>
-                    <input
-                      type="number"
-                      min={50}
-                      max={50000}
-                      value={createPrice}
-                      onChange={(e) => setCreatePrice(e.target.value)}
-                      className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none"
-                    />
-                  </label>
-                )}
+      <ListingDetailModal
+        item={detailItem}
+        onClose={() => setDetailItem(null)}
+        onEditListing={(it) => {
+          setEditingItem(it);
+          setCreateOpen(true);
+        }}
+        onListingUpdated={() => void refreshMarketplaceData()}
+        onTransactionCreated={(tx: TransactionRecord) => {
+          void refreshMarketplaceData();
+          setDetailItem(null);
+          setActiveTx(tx);
+          triggerQuickFeedback('Performer selected! How was the review flow?', 'transaction_start');
+        }}
+        onToast={showToast}
+      />
 
-                <label className="flex flex-col gap-1 text-xs font-bold">
-                  <span>Availability / Pickup / Deadline</span>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={createAvail}
-                    onChange={(e) => setCreateAvail(e.target.value)}
-                    placeholder={cfg.defaultAvail}
-                    className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                  />
-                </label>
+      <TransactionWorkspaceModal
+        transaction={activeTx}
+        onClose={() => setActiveTx(null)}
+        onUpdated={(updated) => {
+          setActiveTx(updated);
+          void refreshMarketplaceData();
+          const st: TransactionState = updated.state;
+          if (st === 'Completed' || st === 'Work Submitted') {
+            triggerQuickFeedback(`Moved to ${st}! Any issues?`, `tx_${st}`);
+          }
+        }}
+        onOpenChatWith={handleOpenChatForTx}
+        onToast={showToast}
+      />
 
-                <label className="flex flex-col gap-1 text-xs font-bold">
-                  <span>Brief details</span>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={createDesc}
-                    onChange={(e) => setCreateDesc(e.target.value)}
-                    placeholder="Scope, tools, or campus location..."
-                    className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                  />
-                </label>
+      <MessagesModal
+        open={messagesOpen}
+        initialConversationId={activeConversationId}
+        onClose={() => setMessagesOpen(false)}
+        onToast={showToast}
+      />
 
-                <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant text-xs flex justify-between items-center">
-                  <span className="text-light-on-surface-variant">{computedFeeLabel}</span>
-                  <span className="font-mono font-bold text-brand-purple tabular-nums">
-                    Net: {computedNetLabel}
-                  </span>
-                </div>
+      <ProfileVerificationModal
+        open={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        onToast={showToast}
+      />
 
-                {createError && <p className="text-xs font-bold text-error">{createError}</p>}
+      <ContextualFeedbackToast
+        visible={quickFeedbackVisible}
+        label={quickFeedbackLabel}
+        onSmooth={() => {
+          setQuickFeedbackDismissed(true);
+          setQuickFeedbackVisible(false);
+          showToast('Thanks for letting us know!');
+        }}
+        onReportProblem={() => {
+          setQuickFeedbackDismissed(true);
+          setQuickFeedbackVisible(false);
+          setFeedbackOpen(true);
+        }}
+        onDismiss={() => {
+          setQuickFeedbackDismissed(true);
+          setQuickFeedbackVisible(false);
+        }}
+      />
 
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setCreateStep('pick')}
-                    className="font-bold text-xs text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
-                  >
-                    ← Back
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={createSaving}
-                    className="px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm hover:bg-brand-purple-deep transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    {createSaving ? 'Publishing...' : 'Publish Listing'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* OUTS11 Ads Modal (₹100/day Sponsored Campaign) */}
-      {adsOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setAdsOpen(false)}
-        >
-          <div
-            className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-6 max-w-md w-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <span className="px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-xs uppercase">
-                  OUTS11 Ads • ₹100/day
-                </span>
-                <h3 className="font-headline text-[22px] font-bold mt-2">
-                  Promote to Campus
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAdsOpen(false)}
-                aria-label="Close ads modal"
-                className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
-            <p className="text-sm text-light-on-surface-variant mb-4">
-              Every promotion is clearly labeled Sponsored in the student feed with flat
-              ₹100/day transparent pricing.
-            </p>
-            <form onSubmit={handleCreateAd} className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Business or Club Name</span>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={adBiz}
-                  onChange={(e) => setAdBiz(e.target.value)}
-                  placeholder="e.g., Main Gate Roast Cafe"
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Student Offer</span>
-                <input
-                  type="text"
-                  maxLength={140}
-                  value={adOffer}
-                  onChange={(e) => setAdOffer(e.target.value)}
-                  placeholder="e.g., 20% off cold coffee with college ID"
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Campaign Days (1–30)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={adDays}
-                  onChange={(e) => setAdDays(Number(e.target.value) || 1)}
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-              <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex justify-between text-xs font-bold">
-                <span>Total Campaign Budget</span>
-                <span className="font-mono text-brand-purple tabular-nums">
-                  ₹{(Math.min(30, Math.max(1, adDays)) * 100).toLocaleString('en-IN')}
-                </span>
-              </div>
-              {adError && <p className="text-xs font-bold text-error">{adError}</p>}
-              <button
-                type="submit"
-                disabled={adSaving}
-                className="py-3 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-sm hover:bg-brand-purple transition-colors cursor-pointer disabled:opacity-60"
-              >
-                {adSaving ? 'Launching...' : 'Launch Sponsored Ad'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Contextual Top-Right Feedback Card */}
-      {quickFeedbackVisible && (
-        <div className="fixed top-5 right-5 z-50 w-80 rounded-3xl bg-light-surface-container border border-light-outline shadow-lg p-4 flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-base font-bold">All done! How was your experience?</p>
-            <button
-              type="button"
-              onClick={() => {
-                setQuickFeedbackDismissed(true);
-                setQuickFeedbackVisible(false);
-              }}
-              aria-label="Dismiss"
-              className="text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setQuickFeedbackDismissed(true);
-                setQuickFeedbackVisible(false);
-                showToast('Thanks for the feedback!');
-              }}
-              className="px-3 py-1.5 rounded-full bg-success-soft text-on-success-soft font-bold text-xs cursor-pointer"
-            >
-              Smooth and easy
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setQuickFeedbackDismissed(true);
-                setQuickFeedbackVisible(false);
-                setFeedbackOpen(true);
-              }}
-              className="px-3 py-1.5 rounded-full bg-error-soft text-on-error-soft font-bold text-xs cursor-pointer"
-            >
-              I faced a problem
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Toast Notification */}
       {toastMsg && (
         <div className="fixed bottom-20 right-6 z-50 px-4 py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight shadow-lg font-bold text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-brand-orange shrink-0" aria-hidden="true" />
@@ -1814,11 +1846,11 @@ export function DashboardView() {
         </div>
       )}
 
-      {/* Persistent Universal Feedback Button & Modal (hidden float on mobile since mobile header has Feedback) */}
       <div className="hidden lg:block">
         <FeedbackWidget
           openExternal={feedbackOpen}
           onOpenChange={setFeedbackOpen}
+          sourceContext={feedbackContext}
           onSubmitted={(msg) => showToast(msg)}
         />
       </div>
@@ -1826,6 +1858,7 @@ export function DashboardView() {
         <FeedbackWidget
           openExternal={feedbackOpen}
           onOpenChange={setFeedbackOpen}
+          sourceContext={feedbackContext}
           hideFloatingButton
           onSubmitted={(msg) => showToast(msg)}
         />

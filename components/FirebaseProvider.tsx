@@ -1,30 +1,53 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  User,
+  createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
+  updateProfile,
+  User,
 } from 'firebase/auth';
 import {
   doc,
   getDoc,
+  serverTimestamp,
   setDoc,
   updateDoc,
-  serverTimestamp,
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 import { GoalKey } from '@/lib/marketplace-data';
+
+export type StudentVerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
 
 export interface UserProfileData {
   uid: string;
   firstName: string;
   fullName: string;
   email?: string;
+  collegeName?: string;
+  collegeEmail?: string;
+  bio?: string;
+  skills?: string[];
   goals: GoalKey[];
   verified18Plus: boolean;
+  studentVerificationStatus: StudentVerificationStatus;
+  collegeIdFileId?: string;
+  role: 'student' | 'admin';
+  isSuspended: boolean;
+  blockedUsers?: string[];
+}
+
+export interface AuthActionResult {
+  user: User;
+  isNewUser: boolean;
 }
 
 interface FirebaseContextValue {
@@ -33,121 +56,227 @@ interface FirebaseContextValue {
   profile: UserProfileData | null;
   firstName: string;
   goals: GoalKey[];
-  signInGoogle: () => Promise<User>;
+  isAdmin: boolean;
+  isStudentVerified: boolean;
+  signInGoogle: (options?: {
+    confirm18Plus?: boolean;
+    preferRedirectOnBlock?: boolean;
+  }) => Promise<AuthActionResult>;
+  signInEmail: (email: string, password: string) => Promise<AuthActionResult>;
+  registerEmail: (params: {
+    fullName: string;
+    email: string;
+    password: string;
+    confirm18Plus: boolean;
+  }) => Promise<{ user: User; verificationSent: boolean }>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  reloadCurrentUser: () => Promise<boolean>;
   logOut: () => Promise<void>;
-  saveGoals: (selectedGoals: GoalKey[]) => Promise<void>;
-  setGuestProfile: (fullName: string, email?: string) => void;
+  saveGoals: (selectedGoals: GoalKey[], confirm18Plus?: boolean) => Promise<void>;
+  updateProfileDetails: (patch: {
+    fullName?: string;
+    bio?: string;
+    skills?: string[];
+    verified18Plus?: boolean;
+  }) => Promise<void>;
+  submitStudentVerification: (params: {
+    collegeName: string;
+    collegeEmail: string;
+    collegeIdFileId: string;
+    verified18Plus: boolean;
+  }) => Promise<void>;
+  toggleBlockUser: (targetUid: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue | undefined>(undefined);
 
-const GUEST_NAME_KEY = 'outs11_first_name';
-const GUEST_FULLNAME_KEY = 'outs11_full_name';
-const GUEST_GOALS_KEY = 'outs11_goals';
+const ADMIN_EMAIL = 'sandeshshingankar8@gmail.com';
+const PENDING_18_KEY = 'outs11_pending_18plus';
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+}
+
+export function formatFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+
+  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Google sign-in is blocked because "${host}" is not listed in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
+    return 'Google sign-in window was closed before completing login. Please try again.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up was blocked by your browser. Please allow pop-ups for OUTS11 or use redirect sign-in.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Another sign-in popup is already open. Complete or close it and try again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is currently disabled in Firebase Console -> Authentication -> Sign-in method. Enable Email/Password or use Continue with Google.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Incorrect email or password. Please check your credentials or reset your password.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'An account with this email already exists. Try logging in or resetting your password.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password is too weak. Please choose at least 8 characters.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many attempts. Please wait a moment before trying again.';
+  }
+  return msg || 'Authentication failed. Please try again.';
 }
 
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
-  const [guestFirstName, setGuestFirstName] = useState<string>('friend');
-  const [guestGoals, setGuestGoals] = useState<GoalKey[]>([]);
 
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (!active) return;
+  const ensureUserProfile = useCallback(
+    async (
+      firebaseUser: User,
+      options?: { confirm18Plus?: boolean; fullNameOverride?: string }
+    ): Promise<{ data: UserProfileData; isNewUser: boolean }> => {
+      const safeUid = sanitizeId(firebaseUser.uid);
+      const userPath = `users/${safeUid}`;
+      const userRef = doc(db, 'users', safeUid);
+
       try {
-        const savedName = localStorage.getItem(GUEST_NAME_KEY);
-        if (savedName) setGuestFirstName(savedName);
-        const savedGoalsRaw = localStorage.getItem(GUEST_GOALS_KEY);
-        if (savedGoalsRaw) {
-          const parsed = JSON.parse(savedGoalsRaw);
-          if (Array.isArray(parsed)) setGuestGoals(parsed);
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          const raw = snap.data() as Partial<UserProfileData>;
+          const normalized: UserProfileData = {
+            uid: safeUid,
+            firstName: raw.firstName || 'Student',
+            fullName: raw.fullName || 'Student Member',
+            email: raw.email || firebaseUser.email || undefined,
+            collegeName: raw.collegeName,
+            collegeEmail: raw.collegeEmail,
+            bio: raw.bio,
+            skills: Array.isArray(raw.skills) ? raw.skills : [],
+            goals: Array.isArray(raw.goals) ? raw.goals : [],
+            verified18Plus: Boolean(raw.verified18Plus),
+            studentVerificationStatus: raw.studentVerificationStatus || 'unverified',
+            collegeIdFileId: raw.collegeIdFileId,
+            role: raw.role === 'admin' ? 'admin' : 'student',
+            isSuspended: Boolean(raw.isSuspended),
+            blockedUsers: Array.isArray(raw.blockedUsers) ? raw.blockedUsers : [],
+          };
+          setProfile(normalized);
+          return { data: normalized, isNewUser: false };
         }
-      } catch {
-        // Ignore storage errors
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
-  const ensureUserProfile = useCallback(async (firebaseUser: User) => {
-    const safeUid = sanitizeId(firebaseUser.uid);
-    const userPath = `users/${safeUid}`;
-    const userRef = doc(db, 'users', safeUid);
+        // Only create Firestore profile once email is verified (enforced by firestore.rules)
+        if (!firebaseUser.emailVerified) {
+          const fallbackFull = (
+            options?.fullNameOverride ||
+            firebaseUser.displayName ||
+            firebaseUser.email?.split('@')[0] ||
+            'Student Member'
+          )
+            .trim()
+            .slice(0, 120);
+          const fallbackFirst = (fallbackFull.split(/\s+/)[0] || 'Student').slice(0, 60);
+          const tempProfile: UserProfileData = {
+            uid: safeUid,
+            firstName: fallbackFirst,
+            fullName: fallbackFull,
+            email: firebaseUser.email || undefined,
+            goals: [],
+            verified18Plus: Boolean(options?.confirm18Plus),
+            studentVerificationStatus: 'unverified',
+            role: 'student',
+            isSuspended: false,
+            blockedUsers: [],
+          };
+          setProfile(tempProfile);
+          return { data: tempProfile, isNewUser: true };
+        }
 
-    try {
-      const snap = await getDoc(userRef);
-      if (snap.exists()) {
-        const data = snap.data() as UserProfileData;
-        setProfile(data);
+        let pending18Plus = Boolean(options?.confirm18Plus);
         try {
-          localStorage.setItem(GUEST_NAME_KEY, data.firstName);
+          if (localStorage.getItem(PENDING_18_KEY) === '1') {
+            pending18Plus = true;
+            localStorage.removeItem(PENDING_18_KEY);
+          }
         } catch {
           // ignore
         }
-        return data;
+
+        const fullName = (
+          options?.fullNameOverride ||
+          firebaseUser.displayName ||
+          firebaseUser.email?.split('@')[0] ||
+          'Student Member'
+        )
+          .trim()
+          .slice(0, 120);
+        const firstName = (fullName.split(/\s+/)[0] || 'Student').slice(0, 60);
+
+        const payload: Record<string, unknown> = {
+          uid: safeUid,
+          firstName,
+          fullName,
+          goals: [],
+          verified18Plus: pending18Plus,
+          studentVerificationStatus: 'unverified',
+          role: 'student',
+          isSuspended: false,
+          blockedUsers: [],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (firebaseUser.email) {
+          payload.email = firebaseUser.email.slice(0, 150);
+        }
+
+        await setDoc(userRef, payload);
+        const created: UserProfileData = {
+          uid: safeUid,
+          firstName,
+          fullName,
+          email: firebaseUser.email || undefined,
+          goals: [],
+          verified18Plus: pending18Plus,
+          studentVerificationStatus: 'unverified',
+          role: 'student',
+          isSuspended: false,
+          blockedUsers: [],
+        };
+        setProfile(created);
+        return { data: created, isNewUser: true };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, userPath);
       }
-
-      let storedFullName = '';
-      let storedFirst = '';
-      let storedGoals: GoalKey[] = [];
-      try {
-        storedFullName = localStorage.getItem(GUEST_FULLNAME_KEY) || '';
-        storedFirst = localStorage.getItem(GUEST_NAME_KEY) || '';
-        const g = localStorage.getItem(GUEST_GOALS_KEY);
-        if (g) storedGoals = JSON.parse(g);
-      } catch {
-        // ignore
-      }
-
-      const fullName = (
-        firebaseUser.displayName ||
-        storedFullName ||
-        storedFirst ||
-        'Student Member'
-      )
-        .trim()
-        .slice(0, 120);
-      const firstName = (fullName.split(/\s+/)[0] || 'friend').slice(0, 60);
-
-      const payload: Record<string, unknown> = {
-        uid: safeUid,
-        firstName,
-        fullName,
-        goals: Array.isArray(storedGoals) ? storedGoals.slice(0, 6) : [],
-        verified18Plus: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (firebaseUser.email) {
-        payload.email = firebaseUser.email.slice(0, 150);
-      }
-
-      await setDoc(userRef, payload);
-      const created: UserProfileData = {
-        uid: safeUid,
-        firstName,
-        fullName,
-        email: firebaseUser.email || undefined,
-        goals: Array.isArray(storedGoals) ? storedGoals.slice(0, 6) : [],
-        verified18Plus: true,
-      };
-      setProfile(created);
-      return created;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, userPath);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
+    getRedirectResult(auth)
+      .then(async (res) => {
+        if (res?.user) {
+          await ensureUserProfile(res.user);
+        }
+      })
+      .catch((err) => {
+        console.error('Redirect sign-in error:', err);
+      });
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (firebaseUser) {
@@ -164,10 +293,101 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, [ensureUserProfile]);
 
-  const signInGoogle = useCallback(async () => {
-    const cred = await signInWithPopup(auth, googleProvider);
-    await ensureUserProfile(cred.user);
-    return cred.user;
+  const signInGoogle = useCallback(
+    async (options?: { confirm18Plus?: boolean; preferRedirectOnBlock?: boolean }) => {
+      if (options?.confirm18Plus) {
+        try {
+          localStorage.setItem(PENDING_18_KEY, '1');
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        const cred = await signInWithPopup(auth, googleProvider);
+        const { data, isNewUser } = await ensureUserProfile(cred.user, {
+          confirm18Plus: options?.confirm18Plus,
+        });
+        return {
+          user: cred.user,
+          isNewUser: isNewUser || data.goals.length === 0,
+        };
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        if (code === 'auth/popup-blocked' && options?.preferRedirectOnBlock) {
+          await signInWithRedirect(auth, googleProvider);
+          throw new Error('Redirecting to Google sign-in...');
+        }
+        throw err;
+      }
+    },
+    [ensureUserProfile]
+  );
+
+  const signInEmail = useCallback(
+    async (email: string, password: string): Promise<AuthActionResult> => {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const { data, isNewUser } = await ensureUserProfile(cred.user);
+      return {
+        user: cred.user,
+        isNewUser: isNewUser || data.goals.length === 0,
+      };
+    },
+    [ensureUserProfile]
+  );
+
+  const registerEmail = useCallback(
+    async (params: {
+      fullName: string;
+      email: string;
+      password: string;
+      confirm18Plus: boolean;
+    }) => {
+      if (!params.confirm18Plus) {
+        throw new Error('You must confirm you are 18+ and accept the terms.');
+      }
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        params.email.trim(),
+        params.password
+      );
+      await updateProfile(cred.user, { displayName: params.fullName.trim().slice(0, 120) });
+      let verificationSent = false;
+      try {
+        await sendEmailVerification(cred.user);
+        verificationSent = true;
+      } catch {
+        verificationSent = false;
+      }
+      await ensureUserProfile(cred.user, {
+        confirm18Plus: true,
+        fullNameOverride: params.fullName.trim(),
+      });
+      return { user: cred.user, verificationSent };
+    },
+    [ensureUserProfile]
+  );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  }, []);
+
+  const resendVerificationEmail = useCallback(async () => {
+    if (!auth.currentUser) throw new Error('Not signed in.');
+    await sendEmailVerification(auth.currentUser);
+  }, []);
+
+  const reloadCurrentUser = useCallback(async () => {
+    if (!auth.currentUser) return false;
+    await auth.currentUser.reload();
+    setUser(auth.currentUser);
+    if (auth.currentUser.emailVerified) {
+      await ensureUserProfile(auth.currentUser);
+      return true;
+    }
+    return false;
   }, [ensureUserProfile]);
 
   const logOut = useCallback(async () => {
@@ -181,47 +401,124 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   }, [ensureUserProfile]);
 
   const saveGoals = useCallback(
-    async (selectedGoals: GoalKey[]) => {
+    async (selectedGoals: GoalKey[], confirm18Plus?: boolean) => {
       const bounded = selectedGoals.slice(0, 6);
-      setGuestGoals(bounded);
-      try {
-        localStorage.setItem(GUEST_GOALS_KEY, JSON.stringify(bounded));
-      } catch {
-        // ignore
-      }
+      if (!auth.currentUser || !auth.currentUser.emailVerified) return;
 
-      if (auth.currentUser) {
-        const safeUid = sanitizeId(auth.currentUser.uid);
-        const userRef = doc(db, 'users', safeUid);
-        const userPath = `users/${safeUid}`;
-        try {
-          await updateDoc(userRef, {
-            goals: bounded,
-            updatedAt: serverTimestamp(),
-          });
-          setProfile((prev) => (prev ? { ...prev, goals: bounded } : prev));
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, userPath);
+      const safeUid = sanitizeId(auth.currentUser.uid);
+      const userRef = doc(db, 'users', safeUid);
+      const userPath = `users/${safeUid}`;
+      try {
+        const patch: Record<string, unknown> = {
+          goals: bounded,
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof confirm18Plus === 'boolean') {
+          patch.verified18Plus = confirm18Plus;
         }
+        await updateDoc(userRef, patch);
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                goals: bounded,
+                verified18Plus:
+                  typeof confirm18Plus === 'boolean' ? confirm18Plus : prev.verified18Plus,
+              }
+            : prev
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, userPath);
       }
     },
     []
   );
 
-  const setGuestProfile = useCallback((fullName: string) => {
-    const cleanFull = fullName.trim().slice(0, 120) || 'Student Member';
-    const first = (cleanFull.split(/\s+/)[0] || 'friend').slice(0, 60);
-    setGuestFirstName(first);
-    try {
-      localStorage.setItem(GUEST_NAME_KEY, first);
-      localStorage.setItem(GUEST_FULLNAME_KEY, cleanFull);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const updateProfileDetails = useCallback(
+    async (patch: {
+      fullName?: string;
+      bio?: string;
+      skills?: string[];
+      verified18Plus?: boolean;
+    }) => {
+      if (!auth.currentUser || !auth.currentUser.emailVerified) {
+        throw new Error('Verified sign-in required.');
+      }
+      const safeUid = sanitizeId(auth.currentUser.uid);
+      const userRef = doc(db, 'users', safeUid);
+      const payload: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (patch.fullName !== undefined) {
+        const cleanFull = patch.fullName.trim().slice(0, 120) || 'Student Member';
+        payload.fullName = cleanFull;
+        payload.firstName = (cleanFull.split(/\s+/)[0] || 'Student').slice(0, 60);
+      }
+      if (patch.bio !== undefined) payload.bio = patch.bio.trim().slice(0, 400);
+      if (patch.skills !== undefined) {
+        payload.skills = patch.skills.map((s) => s.trim().slice(0, 40)).filter(Boolean).slice(0, 12);
+      }
+      if (patch.verified18Plus !== undefined) payload.verified18Plus = patch.verified18Plus;
 
-  const firstName = profile?.firstName || guestFirstName || 'friend';
-  const goals = profile?.goals?.length ? profile.goals : guestGoals;
+      await updateDoc(userRef, payload);
+      await refreshProfile();
+    },
+    [refreshProfile]
+  );
+
+  const submitStudentVerification = useCallback(
+    async (params: {
+      collegeName: string;
+      collegeEmail: string;
+      collegeIdFileId: string;
+      verified18Plus: boolean;
+    }) => {
+      if (!auth.currentUser || !auth.currentUser.emailVerified) {
+        throw new Error('Verified email sign-in required.');
+      }
+      const safeUid = sanitizeId(auth.currentUser.uid);
+      const userRef = doc(db, 'users', safeUid);
+      await updateDoc(userRef, {
+        collegeName: params.collegeName.trim().slice(0, 120),
+        collegeEmail: params.collegeEmail.trim().slice(0, 150),
+        collegeIdFileId: params.collegeIdFileId.slice(0, 128),
+        studentVerificationStatus: 'pending',
+        verified18Plus: params.verified18Plus,
+        updatedAt: serverTimestamp(),
+      });
+      await refreshProfile();
+    },
+    [refreshProfile]
+  );
+
+  const toggleBlockUser = useCallback(
+    async (targetUid: string) => {
+      if (!auth.currentUser || !auth.currentUser.emailVerified) return;
+      const safeUid = sanitizeId(auth.currentUser.uid);
+      const cleanTarget = sanitizeId(targetUid);
+      const existing = profile?.blockedUsers || [];
+      const next = existing.includes(cleanTarget)
+        ? existing.filter((u) => u !== cleanTarget)
+        : [...existing, cleanTarget].slice(0, 50);
+      await updateDoc(doc(db, 'users', safeUid), {
+        blockedUsers: next,
+        updatedAt: serverTimestamp(),
+      });
+      setProfile((prev) => (prev ? { ...prev, blockedUsers: next } : prev));
+    },
+    [profile?.blockedUsers]
+  );
+
+  const firstName =
+    profile?.firstName ||
+    user?.displayName?.split(/\s+/)[0] ||
+    'friend';
+  const goals = profile?.goals || [];
+  const isAdmin = Boolean(
+    user?.emailVerified &&
+      (user.email?.toLowerCase() === ADMIN_EMAIL || profile?.role === 'admin')
+  );
+  const isStudentVerified = profile?.studentVerificationStatus === 'verified';
 
   return (
     <FirebaseContext.Provider
@@ -231,10 +528,19 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         profile,
         firstName,
         goals,
+        isAdmin,
+        isStudentVerified,
         signInGoogle,
+        signInEmail,
+        registerEmail,
+        sendPasswordReset,
+        resendVerificationEmail,
+        reloadCurrentUser,
         logOut,
         saveGoals,
-        setGuestProfile,
+        updateProfileDetails,
+        submitStudentVerification,
+        toggleBlockUser,
         refreshProfile,
       }}
     >

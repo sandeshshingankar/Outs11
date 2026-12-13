@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ArrowRight, PlayCircle, Presentation, X } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowRight, PlayCircle, Presentation, ShieldCheck, X } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CampusImage } from '@/components/CampusImage';
 import { useFirebase } from '@/components/FirebaseProvider';
@@ -37,7 +37,7 @@ const ONBOARDING_CARDS: {
     key: 'hire',
     pill: 'Post Task',
     title: 'I need something done.',
-    desc: 'Post a 5-step task brief and compare verified student applicants.',
+    desc: 'Post a 4-step task brief and compare verified student applicants.',
     cta: 'Post a Task',
     image: STITCH_IMAGES.tasksCoding,
     imageAlt: 'Student developer working on a project',
@@ -79,17 +79,25 @@ const ONBOARDING_CARDS: {
   },
 ];
 
-export default function OnboardingPage() {
+function OnboardingContent() {
   const router = useRouter();
-  const { firstName, goals: savedGoals, saveGoals } = useFirebase();
+  const searchParams = useSearchParams();
+  const nextRaw = searchParams.get('next');
+  const nextSafe =
+    nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : null;
+
+  const { firstName, goals: savedGoals, profile, saveGoals } = useFirebase();
   const [selected, setSelected] = useState<GoalKey[] | null>(null);
   const [lastPicked, setLastPicked] = useState<GoalKey | null>(null);
+  const [confirm18Plus, setConfirm18Plus] = useState<boolean | null>(null);
+  const [consentError, setConsentError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [tourOpen, setTourOpen] = useState(false);
   const [tourIdx, setTourIdx] = useState(0);
 
   const activeSelected = selected ?? savedGoals;
+  const effective18Plus = confirm18Plus ?? Boolean(profile?.verified18Plus);
   const effectiveLastPicked =
     lastPicked ?? (activeSelected.length ? activeSelected[activeSelected.length - 1] : null);
 
@@ -107,11 +115,20 @@ export default function OnboardingPage() {
   };
 
   const handleContinue = async () => {
+    if (!effective18Plus) {
+      setConsentError('Please confirm you are 18+ and agree to OUTS11 community rules before continuing.');
+      return;
+    }
+    setConsentError('');
     setSaving(true);
     try {
-      await saveGoals(activeSelected);
+      await saveGoals(activeSelected, effective18Plus);
     } finally {
       setSaving(false);
+    }
+    if (nextSafe) {
+      router.push(nextSafe);
+      return;
     }
     const targetModule = effectiveLastPicked
       ? GOAL_DETAILS[effectiveLastPicked].targetFilter
@@ -123,7 +140,6 @@ export default function OnboardingPage() {
 
   return (
     <div className="min-h-screen flex flex-col justify-between gap-8 p-6 lg:p-10 max-w-[1200px] mx-auto">
-      {/* Top Bar with Optional Tour & Skip */}
       <header className="flex flex-wrap items-center justify-between gap-4">
         <BrandLogo href="/" size="md" />
 
@@ -140,7 +156,7 @@ export default function OnboardingPage() {
             <span>30s Interactive Tour</span>
           </button>
           <Link
-            href="/dashboard"
+            href={nextSafe || '/dashboard'}
             className="px-4 py-2 rounded-full font-bold text-xs text-light-on-surface-variant hover:text-brand-purple transition-colors whitespace-nowrap"
           >
             Skip for now →
@@ -148,7 +164,6 @@ export default function OnboardingPage() {
         </div>
       </header>
 
-      {/* Main Interactive Goal Selection */}
       <main className="flex flex-col gap-6">
         <div className="flex flex-col gap-2 max-w-2xl">
           <span className="px-3 py-1 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-xs w-fit">
@@ -158,12 +173,11 @@ export default function OnboardingPage() {
             Hey, <span>{firstName}</span>! Pick your next move.
           </h1>
           <p className="text-sm font-medium text-light-on-surface-variant">
-            Select one or more goals to preview matching opportunities right now. You can
-            change preferences anytime.
+            Select one or more goals to tailor your campus marketplace. You can verify your
+            college ID anytime inside your profile before applying or publishing paid rentals.
           </p>
         </div>
 
-        {/* Six Visually Rich Interactive Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {ONBOARDING_CARDS.map((card) => {
             const isSelected = activeSelected.includes(card.key);
@@ -228,7 +242,39 @@ export default function OnboardingPage() {
           })}
         </div>
 
-        {/* Dynamic Live Preview Panel */}
+        {/* 18+ Explicit Eligibility Gate (separate from college ID verification) */}
+        <section className="rounded-3xl bg-light-surface-container border border-light-outline p-5 flex flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="w-5 h-5 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-bold text-light-on-surface">
+                18+ Eligibility &amp; Student Verification Policy
+              </span>
+              <p className="text-xs font-medium text-light-on-surface-variant">
+                Google login only authenticates your account—it does not verify your college student
+                status. Submit your College ID in Profile Verification when ready to transact.
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 text-sm font-semibold text-light-on-surface cursor-pointer">
+            <input
+              type="checkbox"
+              checked={effective18Plus}
+              onChange={(e) => {
+                setConfirm18Plus(e.target.checked);
+                if (e.target.checked) setConsentError('');
+              }}
+              className="mt-0.5 rounded border-light-outline text-brand-purple focus:ring-brand-purple shrink-0"
+            />
+            <span>
+              I confirm I am 18+ years old and agree to OUTS11&apos;s community safety, anti-cheating,
+              and DPDP privacy guidelines.
+            </span>
+          </label>
+          {consentError && <p className="text-xs font-bold text-error">{consentError}</p>}
+        </section>
+
         <section className="rounded-3xl bg-brand-midnight text-on-brand-midnight p-6 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex flex-col gap-1.5">
             <span className="font-bold text-xs text-brand-orange uppercase">
@@ -242,7 +288,7 @@ export default function OnboardingPage() {
             <p className="text-sm font-medium text-dark-on-surface-variant">
               {activeDetail
                 ? activeDetail.desc
-                : 'We will tailor your dashboard recommendations, quick actions, and sample listings based on what you pick.'}
+                : 'We will tailor your dashboard recommendations, quick actions, and live listings based on what you pick.'}
             </p>
           </div>
           <button
@@ -263,11 +309,10 @@ export default function OnboardingPage() {
         </section>
       </main>
 
-      {/* Bottom Action */}
       <footer className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-light-outline-variant">
         <span className="text-sm font-medium text-light-on-surface-variant tabular-nums">
-          {activeSelected.length} goal{activeSelected.length === 1 ? '' : 's'} selected • You can switch
-          modules anytime
+          {activeSelected.length} goal{activeSelected.length === 1 ? '' : 's'} selected • Status:{' '}
+          {profile?.studentVerificationStatus || 'unverified'} student
         </span>
         <button
           type="button"
@@ -278,7 +323,6 @@ export default function OnboardingPage() {
         </button>
       </footer>
 
-      {/* Optional 30s Interactive Product Tour Modal */}
       {tourOpen && (
         <div
           className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4"
@@ -333,5 +377,13 @@ export default function OnboardingPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-sm font-bold">Loading onboarding...</div>}>
+      <OnboardingContent />
+    </Suspense>
   );
 }

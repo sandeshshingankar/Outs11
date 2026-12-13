@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Student member profile and onboarding goal preferences.",
+      "description": "Student member profile, RBAC role, 18+ consent, college verification status, and preferences.",
       "type": "object",
       "properties": {
         "uid": {
@@ -29,7 +29,29 @@
           "format": "email",
           "minLength": 3,
           "maxLength": 150,
-          "description": "Student email address (PII, owner-only)."
+          "description": "Student email address (PII, owner and admin only)."
+        },
+        "collegeName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "College or university name."
+        },
+        "collegeEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150,
+          "description": "Optional institutional email submitted for student verification."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400,
+          "description": "Student bio and campus background."
+        },
+        "skills": {
+          "type": "array",
+          "description": "Bounded list of student skills (max 12)."
         },
         "goals": {
           "type": "array",
@@ -37,132 +59,50 @@
         },
         "verified18Plus": {
           "type": "boolean",
-          "description": "Self-attested 18+ eligibility flag."
+          "description": "Explicit 18+ eligibility confirmation."
         },
-        "createdAt": {
+        "studentVerificationStatus": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was created."
+          "enum": ["unverified", "pending", "verified", "rejected"],
+          "description": "Separate college student ID verification state (never auto-verified by Google login)."
         },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was updated."
-        }
-      },
-      "required": ["uid", "firstName", "fullName", "goals", "verified18Plus", "createdAt", "updatedAt"]
-    },
-    "MarketplaceListing": {
-      "title": "MarketplaceListing",
-      "description": "Student-created campus listing across Tasks, Learn, Rent, or Partner.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Creator Firebase Auth UID."
-        },
-        "ownerName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60,
-          "description": "Creator display first name."
-        },
-        "category": {
-          "type": "string",
-          "enum": ["Tasks", "Learn", "Rent", "Partner"],
-          "description": "OUTS11 marketplace module."
-        },
-        "subTag": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "description": "Short topic or skill tag."
-        },
-        "title": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 120,
-          "description": "Listing headline."
-        },
-        "description": {
+        "collegeIdFileId": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 500,
-          "description": "Listing summary and deliverable details."
+          "maxLength": 128,
+          "description": "Private uploaded college ID attachment identifier."
         },
-        "priceLabel": {
+        "role": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 30,
-          "description": "Formatted rupee price label."
+          "enum": ["student", "admin"],
+          "description": "Account access role."
         },
-        "feeLabel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "description": "Transparent platform fee label."
-        },
-        "netLabel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 30,
-          "description": "Estimated net rupee payout or total."
-        },
-        "availability": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80,
-          "description": "Schedule or pickup details."
-        },
-        "ctaLabel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "description": "Action button label."
-        },
-        "imageKey": {
-          "type": "string",
-          "enum": ["video_editing", "tutoring", "rent_gear", "coding", "partner", "design", "cafe"],
-          "description": "Visual preset key."
-        },
-        "isPublic": {
+        "isSuspended": {
           "type": "boolean",
-          "description": "Whether the listing is visible in the campus feed."
+          "description": "Admin suspension flag."
         },
-        "status": {
-          "type": "string",
-          "enum": ["open", "closed"],
-          "description": "Listing lifecycle status."
+        "blockedUsers": {
+          "type": "array",
+          "description": "Bounded list of blocked UIDs (max 50)."
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of creation."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of last update."
+          "format": "date-time"
         }
       },
       "required": [
-        "ownerId",
-        "ownerName",
-        "category",
-        "subTag",
-        "title",
-        "description",
-        "priceLabel",
-        "feeLabel",
-        "netLabel",
-        "availability",
-        "ctaLabel",
-        "imageKey",
-        "isPublic",
-        "status",
+        "uid",
+        "firstName",
+        "fullName",
+        "goals",
+        "verified18Plus",
+        "studentVerificationStatus",
+        "role",
+        "isSuspended",
         "createdAt",
         "updatedAt"
       ]
@@ -205,9 +145,749 @@
       },
       "required": ["userId", "listingId", "title", "category", "priceLabel", "createdAt"]
     },
+    "MarketplaceListing": {
+      "title": "MarketplaceListing",
+      "description": "Student-created marketplace listing across Tasks, Learn, Rent, or Partner with server-computed commission fields and media references.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+        },
+        "subTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "listingMode": {
+          "type": "string",
+          "enum": ["offer", "request"],
+          "description": "Whether the student is offering or requesting a task, tutoring, rental, or partner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "requiredSkills": {
+          "type": "array",
+          "description": "Up to 10 skill tags."
+        },
+        "deliverables": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "deadline": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "enum": ["Online", "On-Campus", "Hybrid"]
+        },
+        "baseAmountPaise": {
+          "type": "number",
+          "description": "Base amount in integer paise."
+        },
+        "customerFeePaise": {
+          "type": "number",
+          "description": "5% customer fee in integer paise."
+        },
+        "providerFeePaise": {
+          "type": "number",
+          "description": "5% provider fee in integer paise."
+        },
+        "customerTotalPaise": {
+          "type": "number"
+        },
+        "providerPayoutPaise": {
+          "type": "number"
+        },
+        "platformRevenuePaise": {
+          "type": "number"
+        },
+        "priceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "feeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "netLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "availability": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "ctaLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "imageKey": {
+          "type": "string",
+          "enum": ["video_editing", "tutoring", "rent_gear", "coding", "partner", "design", "cafe"]
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Bounded list (max 8) of uploaded media attachment descriptors (no base64)."
+        },
+        "coverFileId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "isPaused": {
+          "type": "boolean"
+        },
+        "moderationStatus": {
+          "type": "string",
+          "enum": ["approved", "pending", "rejected"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "open", "paused", "in_progress", "completed", "cancelled", "closed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "category",
+        "subTag",
+        "title",
+        "description",
+        "baseAmountPaise",
+        "customerFeePaise",
+        "providerFeePaise",
+        "customerTotalPaise",
+        "providerPayoutPaise",
+        "platformRevenuePaise",
+        "priceLabel",
+        "feeLabel",
+        "netLabel",
+        "availability",
+        "ctaLabel",
+        "imageKey",
+        "attachments",
+        "isPublic",
+        "isPaused",
+        "moderationStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TaskApplication": {
+      "title": "TaskApplication",
+      "description": "Student application, booking request, or partner join request on a marketplace listing.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listingTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "listingOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+        },
+        "proposal": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "estimatedDays": {
+          "type": "number"
+        },
+        "proposedAmountPaise": {
+          "type": "number"
+        },
+        "netPayoutPaise": {
+          "type": "number"
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Up to 5 portfolio/reference attachment descriptors."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected", "withdrawn"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "listingId",
+        "listingTitle",
+        "listingOwnerId",
+        "applicantId",
+        "applicantName",
+        "category",
+        "proposal",
+        "estimatedDays",
+        "proposedAmountPaise",
+        "netPayoutPaise",
+        "attachments",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketplaceTransaction": {
+      "title": "MarketplaceTransaction",
+      "description": "16-state lifecycle transaction between customer and provider with financial breakdown, deliverables, condition photos, and state history.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicationId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "providerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Strictly 2-item array [customerId, providerId] for participant queries."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "Draft",
+            "Open for Applications",
+            "Performer Selected",
+            "Awaiting Payment",
+            "Payment Verified",
+            "In Progress",
+            "Work Submitted",
+            "Under Review",
+            "Revision Requested",
+            "Completed",
+            "Payout Processing",
+            "Settled",
+            "Cancelled",
+            "Refund Processing",
+            "Refunded",
+            "Disputed"
+          ]
+        },
+        "baseAmountPaise": { "type": "number" },
+        "customerFeePaise": { "type": "number" },
+        "providerFeePaise": { "type": "number" },
+        "customerTotalPaise": { "type": "number" },
+        "providerPayoutPaise": { "type": "number" },
+        "platformRevenuePaise": { "type": "number" },
+        "paymentGateway": {
+          "type": "string",
+          "enum": ["none", "dev_mock", "razorpay_test", "razorpay_live"]
+        },
+        "razorpayOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "razorpayPaymentId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": [
+            "unpaid",
+            "order_created",
+            "dev_mock_paid",
+            "dev_mock_refunded",
+            "verified",
+            "refund_processing",
+            "refunded",
+            "not_required"
+          ]
+        },
+        "workAttachments": { "type": "array" },
+        "revisionNotes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "revisionAttachments": { "type": "array" },
+        "handoverPhotos": { "type": "array" },
+        "returnPhotos": { "type": "array" },
+        "sessionMaterials": { "type": "array" },
+        "cancellationReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "cancellationFeePaise": { "type": "number" },
+        "history": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "listingId",
+        "title",
+        "category",
+        "customerId",
+        "customerName",
+        "providerId",
+        "providerName",
+        "participantIds",
+        "state",
+        "baseAmountPaise",
+        "customerFeePaise",
+        "providerFeePaise",
+        "customerTotalPaise",
+        "providerPayoutPaise",
+        "platformRevenuePaise",
+        "paymentGateway",
+        "paymentStatus",
+        "workAttachments",
+        "revisionAttachments",
+        "handoverPhotos",
+        "returnPhotos",
+        "sessionMaterials",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1:1 participant conversation linked to a transaction or listing.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "array" },
+        "listingId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "transactionId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lastMessageText": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "blockedBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participantIds",
+        "participantNames",
+        "title",
+        "lastMessageText",
+        "blockedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message with optional authorized media attachments inside a conversation.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "text": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "attachments": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "text", "attachments", "createdAt"]
+    },
+    "DisputeCase": {
+      "title": "DisputeCase",
+      "description": "Private dispute case with evidence attachments accessible only to participants and admins.",
+      "type": "object",
+      "properties": {
+        "transactionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listingId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "raisedById": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "raisedByName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "againstId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": { "type": "array" },
+        "category": {
+          "type": "string",
+          "enum": ["Quality", "Non-delivery", "Payment", "Condition", "Safety", "Copyright"]
+        },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "evidenceAttachments": { "type": "array" },
+        "status": {
+          "type": "string",
+          "enum": ["open", "under_review", "resolved_refund", "resolved_release", "closed"]
+        },
+        "adminResolutionNote": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "transactionId",
+        "raisedById",
+        "raisedByName",
+        "againstId",
+        "participantIds",
+        "category",
+        "description",
+        "evidenceAttachments",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SafetyReport": {
+      "title": "SafetyReport",
+      "description": "User report for prohibited content, copyright complaints, harassment, or academic misconduct.",
+      "type": "object",
+      "properties": {
+        "reporterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["listing", "user", "message", "ad", "media"]
+        },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "Copyright",
+            "Academic Cheating",
+            "Prohibited Item",
+            "Spam",
+            "Harassment",
+            "Illegal",
+            "Misleading"
+          ]
+        },
+        "details": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "evidenceAttachments": { "type": "array" },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "action_taken", "dismissed"]
+        },
+        "adminNote": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reporterId",
+        "targetType",
+        "targetId",
+        "reason",
+        "details",
+        "evidenceAttachments",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "Sponsored campus ad campaign at ₹100/day base with creative media, aspect ratio, tax disclosure, and moderation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "offerText": { "type": "string", "minLength": 4, "maxLength": 260 },
+        "destinationUrl": { "type": "string", "minLength": 8, "maxLength": 300 },
+        "dailyBudgetInr": { "type": "number" },
+        "days": { "type": "number" },
+        "baseAmountPaise": { "type": "number" },
+        "gstPaise": { "type": "number" },
+        "totalPaise": { "type": "number" },
+        "aspectRatio": { "type": "string", "enum": ["1:1", "16:9", "9:16"] },
+        "logoAttachment": { "type": "array" },
+        "mediaAttachments": { "type": "array" },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["none", "dev_mock", "razorpay_test", "razorpay_live"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["unpaid", "dev_mock_paid", "verified", "refunded"]
+        },
+        "moderationStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "moderationNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "status": {
+          "type": "string",
+          "enum": ["pending_review", "active", "paused", "rejected", "completed"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "businessName",
+        "title",
+        "offerText",
+        "destinationUrl",
+        "dailyBudgetInr",
+        "days",
+        "baseAmountPaise",
+        "gstPaise",
+        "totalPaise",
+        "aspectRatio",
+        "logoAttachment",
+        "mediaAttachments",
+        "moderationStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserFeedback": {
+      "title": "UserFeedback",
+      "description": "Contextual or detailed feedback submission with optional screenshot/recording attachments.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["UI/UX problem", "Payment problem", "Safety concern", "Feature request", "Smooth experience"]
+        },
+        "message": { "type": "string", "minLength": 3, "maxLength": 800 },
+        "attachments": { "type": "array" },
+        "sourceContext": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["new", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "message", "attachments", "status", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Persistent attachment reference metadata stored in Firestore while binary bytes reside in server object storage.",
+      "type": "object",
+      "properties": {
+        "fileId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "module": {
+          "type": "string",
+          "enum": ["tasks", "learn", "rent", "partner", "ads", "chat", "disputes", "feedback", "verification"]
+        },
+        "contextId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "kind": { "type": "string", "enum": ["image", "video", "document", "archive"] },
+        "sizeBytes": { "type": "number" },
+        "sha256": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "authorizedUserIds": { "type": "array" },
+        "rightsConfirmed": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["clean", "flagged", "quarantined", "removed"] },
+        "status": { "type": "string", "enum": ["staging", "attached", "deleted"] },
+        "storageDriver": {
+          "type": "string",
+          "enum": ["firestore_durable", "s3_compatible", "local_dev"]
+        },
+        "chunkCount": { "type": "number" },
+        "storageFileName": { "type": "string", "minLength": 0, "maxLength": 180 },
+        "exifStripped": { "type": "boolean" },
+        "scanSummary": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fileId",
+        "ownerId",
+        "module",
+        "originalName",
+        "mimeType",
+        "kind",
+        "sizeBytes",
+        "sha256",
+        "visibility",
+        "authorizedUserIds",
+        "rightsConfirmed",
+        "moderationStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Durable binary storage chunk subcollection document for free-tier persistent attachments without Base64 inside business records.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": { "type": "number" },
+        "data": { "type": "string", "description": "Firestore bytes payload (<= 700 KB per chunk)." }
+      },
+      "required": ["ownerId", "index", "data"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and moderation audit record.",
+      "type": "object",
+      "properties": {
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "targetType", "targetId", "createdAt"]
+    },
     "CampusActivity": {
       "title": "CampusActivity",
-      "description": "Active task application, tutoring booking, gear rental, or partner request.",
+      "description": "Legacy owner-scoped activity log maintained for compatibility.",
       "type": "object",
       "properties": {
         "userId": {
@@ -222,47 +902,15 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "category": {
-          "type": "string",
-          "enum": ["Tasks", "Learn", "Rent", "Partner"]
-        },
-        "priceLabel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 30
-        },
-        "netLabel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 30
-        },
-        "actionType": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40
-        },
-        "status": {
-          "type": "string",
-          "enum": ["active", "completed", "cancelled"]
-        },
-        "note": {
-          "type": "string",
-          "minLength": 0,
-          "maxLength": 300
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Tasks", "Learn", "Rent", "Partner"] },
+        "priceLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "netLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "actionType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "completed", "cancelled"] },
+        "note": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "userId",
@@ -277,77 +925,12 @@
         "createdAt",
         "updatedAt"
       ]
-    },
-    "AdCampaign": {
-      "title": "AdCampaign",
-      "description": "Sponsored campus ad campaign at ₹100/day.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "businessName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "offerText": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 140
-        },
-        "dailyBudgetInr": {
-          "type": "number"
-        },
-        "days": {
-          "type": "number"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["active", "paused"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["ownerId", "businessName", "offerText", "dailyBudgetInr", "days", "status", "createdAt"]
-    },
-    "UserFeedback": {
-      "title": "UserFeedback",
-      "description": "User feedback submission from the universal feedback modal.",
-      "type": "object",
-      "properties": {
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "category": {
-          "type": "string",
-          "enum": ["UI/UX problem", "Payment problem", "Safety concern", "Feature request"]
-        },
-        "message": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 500
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["userId", "category", "message", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-only student profile containing PII (email) and goal preferences."
+      "description": "Owner and admin-accessible student profile with PII isolation and RBAC protection."
     },
     "/users/{userId}/saved/{listingId}": {
       "schema": { "$ref": "#/entities/SavedItem" },
@@ -355,19 +938,55 @@
     },
     "/listings/{listingId}": {
       "schema": { "$ref": "#/entities/MarketplaceListing" },
-      "description": "Publicly discoverable student marketplace listings across Tasks, Learn, Rent, and Partner."
+      "description": "Marketplace listings across Tasks, Learn, Rent, and Partner."
     },
-    "/activities/{activityId}": {
-      "schema": { "$ref": "#/entities/CampusActivity" },
-      "description": "Owner-scoped task applications, tutoring bookings, rental requests, and partner requests."
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/TaskApplication" },
+      "description": "Student applications and proposals scoped to applicant, listing owner, and admins."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/MarketplaceTransaction" },
+      "description": "16-state lifecycle transactions scoped to participants and admins."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "1:1 participant conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Chat messages gated by parent conversation membership."
+    },
+    "/disputes/{disputeId}": {
+      "schema": { "$ref": "#/entities/DisputeCase" },
+      "description": "Private dispute records and evidence accessible only to participants and admins."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReport" },
+      "description": "Safety, copyright, and content moderation reports."
     },
     "/adCampaigns/{campaignId}": {
       "schema": { "$ref": "#/entities/AdCampaign" },
-      "description": "Owner-scoped OUTS11 Ads campaigns."
+      "description": "OUTS11 Ads campaigns requiring moderation approval before public Sponsored display."
     },
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/UserFeedback" },
-      "description": "User-submitted platform feedback."
+      "description": "User feedback submissions viewable by author and admins."
+    },
+    "/mediaAssets/{fileId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Persistent media attachment metadata and access control descriptors."
+    },
+    "/mediaAssets/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Durable binary payload chunks gated by parent mediaAsset visibility and authorized participants."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Admin moderation and verification audit history."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/CampusActivity" },
+      "description": "Legacy owner-scoped activity log."
     }
   }
 }

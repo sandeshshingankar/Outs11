@@ -1,22 +1,25 @@
-# OUTS11 Firestore Security Specification
+# OUTS11 Firestore Security Specification (Phase 0)
 
 ## 1. Data Invariants
-1. User profiles (`/users/{userId}`) contain PII (`email`) and are strictly readable and writable only by the authenticated owner (`request.auth.uid == userId`).
-2. Saved bookmarks (`/users/{userId}/saved/{listingId}`) belong to the parent user and verify that the parent user profile exists or matches `request.auth.uid == userId` with strict key and size validation.
-3. Marketplace listings (`/listings/{listingId}`) contain zero PII, require `ownerId == request.auth.uid` on create/update/delete, enforce server timestamps (`request.time`), and allow `get`/`list` only when `resource.data.isPublic == true` or `resource.data.ownerId == request.auth.uid`.
-4. Campus activities (`/activities/{activityId}`) belong strictly to `userId == request.auth.uid`, enforce terminal state locking once `status` becomes `'completed'` or `'cancelled'`, and allow `list` only when `resource.data.userId == request.auth.uid`.
-5. Ad campaigns (`/adCampaigns/{campaignId}`) and Feedback (`/feedback/{feedbackId}`) enforce `ownerId`/`userId == request.auth.uid`, strict enum values, string size limits, and `createdAt == request.time`.
+1. **User Profiles (`/users/{userId}`)**: Contain PII (`email`, `collegeEmail`, `collegeIdFileId`). Strictly readable only by the owner or verified admin (`sandeshshingankar8@gmail.com`). Users cannot self-assign `role == 'admin'`, `studentVerificationStatus == 'verified'`, or bypass `isSuspended`.
+2. **Marketplace Listings (`/listings/{listingId}`)**: Public listings have zero PII; require `ownerId == request.auth.uid`; enforce server timestamps and integer paise commission fields; only owners or admins can mutate/delete.
+3. **Applications (`/applications/{applicationId}`)**: Self-application (`applicantId == listingOwnerId`) is blocked at the rule level. Readable only by `applicantId`, `listingOwnerId`, or admin.
+4. **Transactions (`/transactions/{transactionId}`)**: Strict `participantIds` 2-element array (`[customerId, providerId]`). Only participants or admins can read or transition states. Terminal states (`Settled`, `Refunded`, `Cancelled`) are locked except for admin overrides.
+5. **Conversations & Messages (`/conversations/{conversationId}/messages/{messageId}`)**: Master Gate checks parent conversation `participantIds` via `get()`. Non-participants cannot read or send messages.
+6. **Disputes (`/disputes/{disputeId}`) & Private Media (`/mediaAssets/{fileId}`)**: Private dispute evidence and user-private attachments are readable only by `ownerId`, listed `authorizedUserIds`/`participantIds`, or verified admin.
+7. **OUTS11 Ads (`/adCampaigns/{campaignId}`)**: New campaigns start with `moderationStatus == 'pending'` and `status == 'pending_review'`. Only admins can set `moderationStatus == 'approved'`.
+8. **Audit Logs (`/auditLogs/{logId}`)**: Strictly readable and creatable only by verified admin; immutable after creation.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
-1. Unauthenticated read of `/users/uid1` -> Denied (no auth).
-2. Cross-user read of `/users/otherUid` -> Denied (`isOwner` mismatch).
-3. Profile creation with spoofed `uid` (`uid: "victim"`) -> Denied (`data.uid == request.auth.uid`).
-4. Shadow field injection on `/users/{uid}` (`isAdmin: true`) -> Denied (`hasOnly`).
-5. Unverified email write on `/listings/{id}` (`email_verified: false`) -> Denied (`isVerifiedUser`).
-6. Oversized listing title (>120 chars) or junk doc ID (`../../bad`) -> Denied (`isValidId` and `.size()`).
-7. Updating someone else's `/listings/{id}` -> Denied (`existing().ownerId == request.auth.uid`).
-8. Mutating immutable `ownerId` or `createdAt` on `/listings/{id}` update -> Denied.
-9. Client-forged timestamp on create (`createdAt` != `request.time`) -> Denied.
-10. Updating an activity in `/activities/{id}` after terminal `status == 'cancelled'` -> Denied (terminal state lock).
-11. Blanket list query on `/activities` without `where('userId', '==', uid)` -> Denied (`resource.data.userId == request.auth.uid`).
-12. Unbounded `goals` array (>6 items or non-string item) on `/users/{uid}` -> Denied.
+1. Unauthenticated `get` or `list` on `/users`, `/transactions`, `/disputes`, `/conversations`.
+2. Student creating `/users/{uid}` with `role: 'admin'` or `studentVerificationStatus: 'verified'`.
+3. Student updating `/users/{uid}` to flip `isSuspended: false` or `role: 'admin'`.
+4. Spoofed admin email claim where `request.auth.token.email_verified == false`.
+5. Applicant creating `/applications/{id}` where `applicantId == listingOwnerId` (self-application).
+6. Non-participant reading `/transactions/{txId}` or `/disputes/{disputeId}` or `/conversations/{cid}/messages/{mid}`.
+7. Advertiser creating `/adCampaigns/{id}` with `moderationStatus: 'approved'` bypassing review.
+8. Advertiser updating `/adCampaigns/{id}` to approve their own rejected/pending ad.
+9. Student injecting a shadow field (`isAdmin: true`) into `/listings/{id}` or `/applications/{id}`.
+10. Client-forged `createdAt` or `updatedAt` timestamp != `request.time`.
+11. Mutating an already `Settled` or `Refunded` transaction as a non-admin user.
+12. Unbounded array injection (`attachments` > 8 items or `skills` > 12 items) or junk doc ID (`../../etc/passwd`).
