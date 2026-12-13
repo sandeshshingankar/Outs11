@@ -1,0 +1,274 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OUTS11 — Student Marketplace (Mobile)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="d52ad900a2182e31===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-purple': '#7138EF',
+        'on-brand-purple': '#FFFFFF',
+        'brand-purple-deep': '#5B21D6',
+        'on-brand-purple-deep': '#FFFFFF',
+        'brand-orange': '#FF8500',
+        'on-brand-orange': '#17131F',
+        'brand-lavender': '#E8DCFF',
+        'on-brand-lavender': '#17131F',
+        'brand-midnight': '#17131F',
+        'on-brand-midnight': '#FFF8ED',
+        'brand-cream': '#FFF8ED',
+        'on-brand-cream': '#17131F',
+        'success': '#16A34A',
+        'on-success': '#272727',
+        'success-soft': '#DCFCE7',
+        'on-success-soft': '#14532D',
+        'warning': '#F59E0B',
+        'on-warning': '#17131F',
+        'warning-soft': '#FEF3C7',
+        'on-warning-soft': '#78350F',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-soft': '#FEE2E2',
+        'on-error-soft': '#7F1D1D',
+        'light-primary': '#7138EF',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E8DCFF',
+        'light-on-primary-container': '#17131F',
+        'light-surface': '#FFF8ED',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-low': '#E8DCFF',
+        'light-surface-container-high': '#F3EADF',
+        'light-on-surface': '#17131F',
+        'light-on-surface-variant': '#574F6B',
+        'light-outline': '#D8CEE8',
+        'light-outline-variant': '#ECE4F6',
+        'dark-primary': '#7138EF',
+        'dark-on-primary': '#FFFFFF',
+        'dark-primary-container': '#5B21D6',
+        'dark-on-primary-container': '#FFF8ED',
+        'dark-surface': '#17131F',
+        'dark-surface-container': '#211C2D',
+        'dark-surface-container-low': '#2A2339',
+        'dark-surface-container-high': '#372E4A',
+        'dark-on-surface': '#FFF8ED',
+        'dark-on-surface-variant': '#C9C0DC',
+        'dark-outline': '#443A5C',
+        'dark-outline-variant': '#312945',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '64px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-1px', fontWeight: '800' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.6px', fontWeight: '800' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.6px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['16px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Spline+Sans+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col pb-24">
+
+    <header class="sticky top-0 z-40 bg-light-surface-container/95 border-b border-light-outline-variant px-4 h-16 flex items-center justify-between">
+      <a href="../v2-landing-mobile/LandingBoldGenZMobile.html" class="flex items-center gap-2">
+        <svg width="28" height="28" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <defs><linearGradient id="gDashM" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#7138EF"></stop><stop offset="100%" stop-color="#FF8500"></stop></linearGradient></defs>
+          <rect width="40" height="40" rx="12" fill="url(#gDashM)"></rect>
+          <ellipse cx="20" cy="22" rx="12.5" ry="5" transform="rotate(-18 20 22)" stroke="#FFF8ED" stroke-width="1.8"></ellipse>
+          <path d="M20 9L29.5 14L20 18.5L10.5 14L20 9Z" fill="#FFF8ED"></path>
+        </svg>
+        <span class="font-display text-title-lg">OUTS<span class="text-brand-purple">11</span></span>
+      </a>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="document.getElementById(&#39;feedback-dialog-m&#39;).showModal()" aria-label="Feedback" class="px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-sm">Feedback</button>
+      </div>
+    </header>
+
+    <main class="flex-1 p-4 flex flex-col gap-5">
+      <!-- Compact Welcome Banner -->
+      <section class="rounded-lg bg-brand-midnight text-on-brand-midnight p-5 shadow-md flex flex-col gap-2">
+        <span class="font-label text-label-sm text-brand-orange uppercase">Campus Discovery</span>
+        <h1 class="font-display text-headline-lg-mobile">Hey! Pick your next move.</h1>
+        <p class="font-body text-body-md text-dark-on-surface-variant">Explore sample tasks, peer tutors, gear rentals &amp; partners.</p>
+      </section>
+
+      <!-- Universal Search -->
+      <div class="flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-light-surface-container border border-light-outline shadow-sm">
+        <span class="material-symbols-outlined text-light-on-surface-variant text-title-md" aria-hidden="true">search</span>
+        <input type="search" placeholder="Search tasks, tutors, gear..." class="bg-transparent border-0 p-0 focus:ring-0 text-body-md w-full">
+      </div>
+
+      <!-- 4 Visual Discovery Cards -->
+      <section class="grid grid-cols-2 gap-3">
+        <a href="#opp-list-m" class="rounded-lg bg-brand-purple text-on-brand-purple p-4 shadow-sm flex flex-col gap-2">
+          <span class="font-label text-label-sm uppercase">Tasks</span>
+          <h2 class="font-title text-title-md">Your skills have value.</h2>
+        </a>
+        <a href="#opp-list-m" class="rounded-lg bg-brand-orange text-on-brand-orange p-4 shadow-sm flex flex-col gap-2">
+          <span class="font-label text-label-sm uppercase">Learn</span>
+          <h2 class="font-title text-title-md">Learn something new.</h2>
+        </a>
+        <a href="#opp-list-m" class="rounded-lg bg-brand-lavender text-on-brand-lavender p-4 shadow-sm border border-light-outline flex flex-col gap-2">
+          <span class="font-label text-label-sm text-brand-purple uppercase">Rent</span>
+          <h2 class="font-title text-title-md">Need it? Rent it.</h2>
+        </a>
+        <a href="#opp-list-m" class="rounded-lg bg-light-surface-container text-light-on-surface p-4 shadow-sm border border-light-outline flex flex-col gap-2">
+          <span class="font-label text-label-sm text-brand-purple uppercase">Partner</span>
+          <h2 class="font-title text-title-md">Find your people.</h2>
+        </a>
+      </section>
+
+      <!-- Recommended Opportunities -->
+      <section id="opp-list-m" class="flex flex-col gap-3">
+        <h2 class="font-headline text-headline-md">Recommended</h2>
+        <article class="rounded-lg bg-light-surface-container border border-light-outline shadow-sm overflow-hidden">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxjQvB12si5osENYOv2RfFuk7hgh02-DC_C9C58wb2IQtkn8UcIYRvL9J-vz3bkScPu6HFQiTulvoEFoW2nJsni328DP_JmFKjs7UMvxzxQfz6xU3Mc8gFP3kaJPNxSA8jXVvr5MNkRg7goR2Q4fCB-vpCH_8hoeRcPPv7yxi11DO34_o2jpLDrf7L3enxda7WydiamI5uqH-eD-tP5GgDdE_-UP09qfqVR1xU9w21620n2kiPTRvRYzJ_PJA" alt="Design &amp; Reel task" class="w-full h-36 object-cover" data-stitch-original-src="72374bbebd041a56===../../images/genz_video_editing.jpg">
+          <div class="p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <span class="font-label text-label-sm text-brand-purple">Sample • Tasks</span>
+              <h3 class="font-title text-title-md">Campus Fest Poster &amp; Reel</h3>
+            </div>
+            <span class="font-mono text-mono-md tabular-nums">₹1,000</span>
+          </div>
+        </article>
+        <article class="rounded-lg bg-light-surface-container border border-light-outline shadow-sm overflow-hidden">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAd4aJBbNzjfS4TdJMgCuF_HV9ZfCIwVEy2N0knAEFr2VFMInuJ1DK2FXajJ13K4ukmQBYq2Szx6F8aaoHncotwibCFnHeYSj3FzaJerrX7VMjl4EPzl_yMPbFdR19yfkQutKKzfnfYPqrE9M18YIxP9hIgna4LAwNhz0scXaIauh_jnY82w-PbADUwdC1M4PD7jZcY1gQVahEaZllda2L42P0n4YhMgu-TQoxWdFhFgJDiKPnYHmcqOU4q8nBGEL0" alt="Peer tutoring" class="w-full h-36 object-cover" data-stitch-original-src="680ca343d206eac4===../../images/module_learn_tutoring.jpg">
+          <div class="p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <span class="font-label text-label-sm text-brand-purple">Sample • Learn</span>
+              <h3 class="font-title text-title-md">Python &amp; DSA 1:1</h3>
+            </div>
+            <span class="font-mono text-mono-md tabular-nums">₹250/hr</span>
+          </div>
+        </article>
+        <article class="rounded-lg bg-light-surface-container border border-light-outline shadow-sm overflow-hidden">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAhMZ4LYdTSVvTatQwxT0aQjfqvIAr-0t2IlFmaw_8I9aLd21iTA8-QGflss7ObVPLn6gwkJr6CeYoQ2goc5y5wfpZPn0J-zASsCpxe3uFw_M6dRdE5EBH0uQkxgi-eCWUb8u_74rpB_01avTaY5utXwKS-Gkgtcuqkg7fMnZvPwA1rukFhFIUcMw5-QuozanmRV5QrV1KFcsgo82HBFL_SeJU0qghOZsWI_8UsFPOlqYnQjRUosHGGKEAA" alt="Camera rental" class="w-full h-36 object-cover" data-stitch-original-src="0b124dc30d72a57a===../../images/module_rent_gear.jpg">
+          <div class="p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <span class="font-label text-label-sm text-brand-purple">Sample • Rent Pilot</span>
+              <h3 class="font-title text-title-md">Sony Mirrorless + 50mm</h3>
+            </div>
+            <span class="font-mono text-mono-md tabular-nums">₹250/day</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Honest Empty State for Active Activity -->
+      <section class="rounded-lg bg-light-surface-container border border-light-outline p-4 shadow-sm flex flex-col gap-2">
+        <h2 class="font-title text-title-md">Active Tasks &amp; Bookings</h2>
+        <p class="font-body text-body-md text-light-on-surface-variant">No active bookings yet. Tap Create below to post your first listing.</p>
+      </section>
+    </main>
+
+    <!-- Create Sheet Modal -->
+    <dialog id="create-sheet-m" class="rounded-lg bg-light-surface-container text-light-on-surface border border-light-outline shadow-lg p-5 max-w-sm w-full">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-headline text-headline-md">Create Listing</h3>
+        <button type="button" onclick="document.getElementById(&#39;create-sheet-m&#39;).close()" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+      </div>
+      <div class="flex flex-col gap-2">
+        <button type="button" onclick="document.getElementById(&#39;create-sheet-m&#39;).close()" class="p-3 rounded-md border border-light-outline text-left font-title text-title-md">Post a Task</button>
+        <button type="button" onclick="document.getElementById(&#39;create-sheet-m&#39;).close()" class="p-3 rounded-md border border-light-outline text-left font-title text-title-md">Offer Peer Tutoring</button>
+        <button type="button" onclick="document.getElementById(&#39;create-sheet-m&#39;).close()" class="p-3 rounded-md border border-light-outline text-left font-title text-title-md">List an Item for Rent</button>
+        <button type="button" onclick="document.getElementById(&#39;create-sheet-m&#39;).close()" class="p-3 rounded-md border border-light-outline text-left font-title text-title-md">Create Partner Request</button>
+      </div>
+    </dialog>
+
+    <!-- Feedback Modal -->
+    <dialog id="feedback-dialog-m" class="rounded-lg bg-light-surface-container text-light-on-surface border border-light-outline shadow-lg p-5 max-w-sm w-full">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-headline text-headline-md">Share Feedback</h3>
+        <button type="button" onclick="document.getElementById(&#39;feedback-dialog-m&#39;).close()" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+      </div>
+      <form method="dialog" class="flex flex-col gap-3">
+        <select class="rounded border border-light-outline p-2.5 text-body-md bg-light-surface"><option>UI/UX problem</option><option>Payment problem</option><option>Safety concern</option><option>Feature request</option></select>
+        <textarea rows="3" placeholder="Tell us what happened..." class="rounded border border-light-outline p-2.5 text-body-md bg-light-surface"></textarea>
+        <button type="submit" class="py-3 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-lg">Submit</button>
+      </form>
+    </dialog>
+
+    <!-- Fixed Mobile Bottom Navigation: Home | Explore | Create | Messages | Profile -->
+    <nav aria-label="Mobile navigation" class="fixed bottom-0 inset-x-0 z-50 bg-light-surface-container border-t border-light-outline h-16 px-2 grid grid-cols-5 items-center">
+      <a href="#top" class="flex flex-col items-center gap-0.5 text-brand-purple">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">home</span>
+        <span class="font-label text-label-sm">Home</span>
+      </a>
+      <a href="#opp-list-m" class="flex flex-col items-center gap-0.5 text-light-on-surface-variant">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">explore</span>
+        <span class="font-label text-label-sm">Explore</span>
+      </a>
+      <button type="button" onclick="document.getElementById(&#39;create-sheet-m&#39;).showModal()" aria-label="Create listing" class="flex flex-col items-center justify-center">
+        <span class="w-11 h-11 rounded-full bg-brand-purple text-on-brand-purple shadow-md grid place-items-center">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">add</span>
+        </span>
+      </button>
+      <a href="#messages" class="flex flex-col items-center gap-0.5 text-light-on-surface-variant">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">chat_bubble</span>
+        <span class="font-label text-label-sm">Messages</span>
+      </a>
+      <a href="../onboarding-discovery/OnboardingDiscovery.html" class="flex flex-col items-center gap-0.5 text-light-on-surface-variant">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">person</span>
+        <span class="font-label text-label-sm">Profile</span>
+      </a>
+    </nav>
+  </div>
+
+
+</body></html>

@@ -1,0 +1,304 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OUTS11 — Unlock My Campus</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="d52ad900a2182e31===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-purple': '#7138EF',
+        'on-brand-purple': '#FFFFFF',
+        'brand-purple-deep': '#5B21D6',
+        'on-brand-purple-deep': '#FFFFFF',
+        'brand-orange': '#FF8500',
+        'on-brand-orange': '#17131F',
+        'brand-lavender': '#E8DCFF',
+        'on-brand-lavender': '#17131F',
+        'brand-midnight': '#17131F',
+        'on-brand-midnight': '#FFF8ED',
+        'brand-cream': '#FFF8ED',
+        'on-brand-cream': '#17131F',
+        'success': '#16A34A',
+        'on-success': '#272727',
+        'success-soft': '#DCFCE7',
+        'on-success-soft': '#14532D',
+        'warning': '#F59E0B',
+        'on-warning': '#17131F',
+        'warning-soft': '#FEF3C7',
+        'on-warning-soft': '#78350F',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-soft': '#FEE2E2',
+        'on-error-soft': '#7F1D1D',
+        'light-primary': '#7138EF',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E8DCFF',
+        'light-on-primary-container': '#17131F',
+        'light-surface': '#FFF8ED',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-low': '#E8DCFF',
+        'light-surface-container-high': '#F3EADF',
+        'light-on-surface': '#17131F',
+        'light-on-surface-variant': '#574F6B',
+        'light-outline': '#D8CEE8',
+        'light-outline-variant': '#ECE4F6',
+        'dark-primary': '#7138EF',
+        'dark-on-primary': '#FFFFFF',
+        'dark-primary-container': '#5B21D6',
+        'dark-on-primary-container': '#FFF8ED',
+        'dark-surface': '#17131F',
+        'dark-surface-container': '#211C2D',
+        'dark-surface-container-low': '#2A2339',
+        'dark-surface-container-high': '#372E4A',
+        'dark-on-surface': '#FFF8ED',
+        'dark-on-surface-variant': '#C9C0DC',
+        'dark-outline': '#443A5C',
+        'dark-outline-variant': '#312945',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '64px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-1px', fontWeight: '800' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.6px', fontWeight: '800' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.6px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['16px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Spline+Sans+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    @keyframes floatSlow { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
+    .float-slow { animation: floatSlow 5s ease-in-out infinite; }
+    .float-delay { animation: floatSlow 6s ease-in-out 1.2s infinite; }
+    @media (prefers-reduced-motion: reduce) { .float-slow, .float-delay { animation: none; } }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen grid grid-cols-1 lg:grid-cols-12">
+
+    <!-- Left Visual Showcase: Expressive Student Collage + Floating Marketplace Previews -->
+    <aside class="lg:col-span-6 bg-brand-midnight text-on-brand-midnight p-8 lg:p-12 flex flex-col justify-between gap-8 relative overflow-hidden">
+      <div class="flex items-center justify-between">
+        <a href="../v2-landing-desktop/LandingBoldGenZDesktop.html" class="flex items-center gap-2.5 w-fit group focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange rounded">
+          <svg width="36" height="36" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <defs><linearGradient id="gLogin" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#7138EF"></stop><stop offset="100%" stop-color="#FF8500"></stop></linearGradient></defs>
+            <rect width="40" height="40" rx="12" fill="url(#gLogin)"></rect>
+            <ellipse cx="20" cy="22" rx="12.5" ry="5" transform="rotate(-18 20 22)" stroke="#FFF8ED" stroke-width="1.8"></ellipse>
+            <path d="M20 9L29.5 14L20 18.5L10.5 14L20 9Z" fill="#FFF8ED"></path>
+            <path d="M26 27L31 22M31 22H27M31 22V26" stroke="#17131F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span class="font-display text-headline-md tracking-tight">OUTS<span class="text-brand-orange">11</span></span>
+        </a>
+        <span class="px-3 py-1 rounded-full bg-dark-surface-container border border-dark-outline font-label text-label-md text-brand-lavender">
+          Campus Economy
+        </span>
+      </div>
+
+      <!-- Compact Headline + Layered Student Collage -->
+      <div class="flex flex-col gap-6 max-w-xl">
+        <div class="flex flex-col gap-2">
+          <span class="font-label text-label-md uppercase tracking-wider text-brand-orange">Earn. Learn. Rent. Connect.</span>
+          <h1 class="font-display text-headline-lg lg:text-display-lg leading-tight">Your campus is waiting.</h1>
+          <p class="font-body text-body-md text-dark-on-surface-variant text-balance">Pick up where you left off across student tasks, peer tutoring, gear rentals, and campus meetups.</p>
+        </div>
+
+        <!-- Layered Collage with Floating Opportunity Previews -->
+        <div class="grid grid-cols-12 gap-4 items-end pt-2">
+          <div class="col-span-7 relative">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAquJuhYQ1qtxYeb4M9p1evMGwJtWCVGJ2ygh7iaZnW7JX28E4Ec_fBmGiODE-tyhfYO63zJ04LrlTF_fp1Ay04Slr46i5U0LNC5hGnbn1KBKLZMk6r1BET_2kBsB5WyDfZBuJiJAU0vwf5Mwuy9UVzmRuV2QxnkxRUQU_MP1UK_2Fa0QZCfT0x1A9qdOZ6J-2nuGF2XZugkjZ-bhFPKNLjw1VqwS8S1yhQqqR2VLkAeBXdq2dkFsHvzIwsRxexjw" alt="Indian college student creator working on campus" class="w-full h-60 object-cover rounded-lg border border-dark-outline shadow-lg" data-stitch-original-src="c1d3af7605550525===../../images/genz_student_creator.jpg">
+            <div class="float-slow absolute -bottom-3 -right-3 bg-light-surface-container text-light-on-surface rounded-md p-3 shadow-lg border border-light-outline max-w-[210px]">
+              <div class="flex items-center justify-between gap-2">
+                <span class="px-2 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-sm">Sample • Tasks</span>
+                <span class="font-mono text-mono-md tabular-nums text-brand-purple">₹1,000</span>
+              </div>
+              <p class="font-title text-label-lg mt-1.5">UI Wireframe Sprint</p>
+            </div>
+          </div>
+
+          <div class="col-span-5 flex flex-col gap-3">
+            <div class="float-delay bg-brand-purple text-on-brand-purple rounded-md p-3.5 shadow-md">
+              <div class="flex items-center justify-between">
+                <span class="font-label text-label-sm uppercase">Sample • Learn</span>
+                <span class="font-mono text-mono-md tabular-nums">₹250/hr</span>
+              </div>
+              <p class="font-title text-title-md mt-1">Python 1:1 Peer Help</p>
+            </div>
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAq6CxFS9Ob8o_Oo-RabKyUS8lymGvw-VRT2NAE1Pe-BiJaWewreEqP07BBwvayhOEOrCbLyNfOC2y0V7C4zD5UUusGIY9Tja6vG3aoEWv0Gp6beafJ3Ssm1lDbSrcmICFVUI9yo-4r_A23eoqbpWsl7s-n6Bel0lfk5lNbCMnfPHViYQ76kEjEnAv86d2qMHSbwvIaMPBegAD7HprwLUhDXRi17RjJ4vxiVej6AZnGIrHiuZrlMM2k-k-2cCGIvF09k4Q" alt="Indian student designer portrait" class="w-full h-32 object-cover rounded-lg border border-dark-outline shadow-md" data-stitch-original-src="373343779af83e60===../../images/student_designer_portrait.jpg">
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-4 text-body-md text-dark-on-surface-variant border-t border-dark-outline pt-4">
+        <span>18+ verified student community</span>
+        <span class="font-label text-label-md text-brand-lavender">DPDP 2023 aligned</span>
+      </div>
+    </aside>
+
+    <!-- Right Balanced Authentication Card -->
+    <main class="lg:col-span-6 flex items-center justify-center p-6 lg:p-12 bg-light-surface">
+      <div class="w-full max-w-md bg-light-surface-container border border-light-outline rounded-lg shadow-lg p-7 lg:p-8 flex flex-col gap-6">
+        <div class="flex flex-col gap-1.5">
+          <h2 class="font-headline text-headline-md text-light-on-surface">Log in to your account</h2>
+          <p class="font-body text-body-md text-light-on-surface-variant text-balance">Access your saved opportunities, active bookings, and campus messages.</p>
+        </div>
+
+        <form id="login-form" class="flex flex-col gap-4" novalidate>
+          <label class="flex flex-col gap-1.5 font-label text-label-md text-light-on-surface">
+            <span>College or personal email</span>
+            <input id="login-email" type="email" required placeholder="you@college.edu.in" class="rounded border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender px-3.5 py-2.5 text-body-md bg-light-surface transition-colors duration-state-change">
+            <span id="email-error" class="hidden text-error font-body text-label-md">Please enter a valid email address.</span>
+          </label>
+
+          <label class="flex flex-col gap-1.5 font-label text-label-md text-light-on-surface">
+            <span class="flex items-center justify-between">
+              <span>Password</span>
+              <button type="button" onclick="document.getElementById(&#39;reset-hint&#39;).classList.toggle(&#39;hidden&#39;)" class="text-brand-purple hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded">Forgot password?</button>
+            </span>
+            <div class="relative flex items-center">
+              <input id="login-pwd" type="password" required minlength="6" placeholder="Enter your password" class="w-full rounded border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender px-3.5 py-2.5 pr-11 text-body-md bg-light-surface transition-colors duration-state-change">
+              <button type="button" id="toggle-pwd-btn" onclick="togglePassword()" aria-label="Show password" class="absolute right-3 text-light-on-surface-variant hover:text-light-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded">
+                <span id="pwd-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">visibility</span>
+              </button>
+            </div>
+            <span id="pwd-error" class="hidden text-error font-body text-label-md">Password must be at least 6 characters.</span>
+          </label>
+
+          <div id="reset-hint" class="hidden p-3 rounded bg-brand-lavender text-on-brand-lavender text-body-md">
+            Password reset link is simulated in this prototype. Enter any valid email and 6+ character password to explore the dashboard.
+          </div>
+
+          <button id="login-submit" type="submit" class="group mt-1 w-full py-3.5 px-5 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-lg shadow-sm hover:bg-brand-purple-deep hover:-translate-y-0.5 active:translate-y-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-brand-purple transition-all duration-state-change flex items-center justify-center gap-2">
+            <span id="login-btn-text">Unlock My Campus</span>
+            <span id="login-btn-icon" class="material-symbols-outlined text-title-md transition-transform duration-state-change group-hover:translate-x-0.5" aria-hidden="true">arrow_forward</span>
+          </button>
+
+          <div id="login-status" class="hidden p-3 rounded bg-success-soft text-on-success-soft font-label text-label-md items-center gap-2">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">check_circle</span>
+            <span>Signed in (simulated). Opening your campus dashboard...</span>
+          </div>
+        </form>
+
+        <div class="pt-4 border-t border-light-outline-variant flex items-center justify-between text-body-md">
+          <span class="text-light-on-surface-variant">New to OUTS11?</span>
+          <a href="../auth-signup/AuthSignup.html" class="font-label text-label-lg text-brand-purple hover:underline inline-flex items-center gap-1">
+            <span>Start My Campus Journey</span>
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">north_east</span>
+          </a>
+        </div>
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    function togglePassword() {
+      const input = document.getElementById('login-pwd');
+      const icon = document.getElementById('pwd-icon');
+      const btn = document.getElementById('toggle-pwd-btn');
+      const isHidden = input.type === 'password';
+      input.type = isHidden ? 'text' : 'password';
+      icon.textContent = isHidden ? 'visibility_off' : 'visibility';
+      btn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+    }
+
+    document.getElementById('login-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const email = document.getElementById('login-email');
+      const pwd = document.getElementById('login-pwd');
+      const emailErr = document.getElementById('email-error');
+      const pwdErr = document.getElementById('pwd-error');
+      const btn = document.getElementById('login-submit');
+      const btnText = document.getElementById('login-btn-text');
+      const btnIcon = document.getElementById('login-btn-icon');
+      const status = document.getElementById('login-status');
+
+      let valid = true;
+      if (!email.value || !email.value.includes('@')) {
+        emailErr.classList.remove('hidden');
+        valid = false;
+      } else {
+        emailErr.classList.add('hidden');
+      }
+      if (!pwd.value || pwd.value.length < 6) {
+        pwdErr.classList.remove('hidden');
+        valid = false;
+      } else {
+        pwdErr.classList.add('hidden');
+      }
+      if (!valid) return;
+
+      btn.disabled = true;
+      btn.classList.add('opacity-80', 'cursor-wait');
+      btnText.textContent = 'Unlocking...';
+      btnIcon.textContent = 'hourglass_top';
+
+      setTimeout(() => {
+        btnText.textContent = 'Unlocked!';
+        btnIcon.textContent = 'check';
+        status.classList.remove('hidden');
+        status.classList.add('flex');
+        setTimeout(() => {
+          window.location.href = '../student-dashboard-desktop/StudentDashboardDesktop.html';
+        }, 650);
+      }, 450);
+    });
+  </script>
+
+
+</body></html>

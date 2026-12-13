@@ -1,0 +1,373 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Student member profile and onboarding goal preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student."
+        },
+        "firstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Student first name displayed in greetings."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Student full name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Student email address (PII, owner-only)."
+        },
+        "goals": {
+          "type": "array",
+          "description": "Selected onboarding intent keys (max 6)."
+        },
+        "verified18Plus": {
+          "type": "boolean",
+          "description": "Self-attested 18+ eligibility flag."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was updated."
+        }
+      },
+      "required": ["uid", "firstName", "fullName", "goals", "verified18Plus", "createdAt", "updatedAt"]
+    },
+    "MarketplaceListing": {
+      "title": "MarketplaceListing",
+      "description": "Student-created campus listing across Tasks, Learn, Rent, or Partner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Creator Firebase Auth UID."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Creator display first name."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tasks", "Learn", "Rent", "Partner"],
+          "description": "OUTS11 marketplace module."
+        },
+        "subTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Short topic or skill tag."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Listing headline."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Listing summary and deliverable details."
+        },
+        "priceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Formatted rupee price label."
+        },
+        "feeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Transparent platform fee label."
+        },
+        "netLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Estimated net rupee payout or total."
+        },
+        "availability": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Schedule or pickup details."
+        },
+        "ctaLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Action button label."
+        },
+        "imageKey": {
+          "type": "string",
+          "enum": ["video_editing", "tutoring", "rent_gear", "coding", "partner", "design", "cafe"],
+          "description": "Visual preset key."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the listing is visible in the campus feed."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed"],
+          "description": "Listing lifecycle status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "category",
+        "subTag",
+        "title",
+        "description",
+        "priceLabel",
+        "feeLabel",
+        "netLabel",
+        "availability",
+        "ctaLabel",
+        "imageKey",
+        "isPublic",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedItem": {
+      "title": "SavedItem",
+      "description": "Bookmarked marketplace listing for a student.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+        },
+        "priceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "listingId", "title", "category", "priceLabel", "createdAt"]
+    },
+    "CampusActivity": {
+      "title": "CampusActivity",
+      "description": "Active task application, tutoring booking, gear rental, or partner request.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+        },
+        "priceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "netLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "actionType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "cancelled"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "listingId",
+        "title",
+        "category",
+        "priceLabel",
+        "netLabel",
+        "actionType",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "Sponsored campus ad campaign at ₹100/day.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "offerText": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 140
+        },
+        "dailyBudgetInr": {
+          "type": "number"
+        },
+        "days": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "paused"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "businessName", "offerText", "dailyBudgetInr", "days", "status", "createdAt"]
+    },
+    "UserFeedback": {
+      "title": "UserFeedback",
+      "description": "User feedback submission from the universal feedback modal.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["UI/UX problem", "Payment problem", "Safety concern", "Feature request"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "category", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only student profile containing PII (email) and goal preferences."
+    },
+    "/users/{userId}/saved/{listingId}": {
+      "schema": { "$ref": "#/entities/SavedItem" },
+      "description": "Owner-only saved marketplace bookmarks."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketplaceListing" },
+      "description": "Publicly discoverable student marketplace listings across Tasks, Learn, Rent, and Partner."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/CampusActivity" },
+      "description": "Owner-scoped task applications, tutoring bookings, rental requests, and partner requests."
+    },
+    "/adCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AdCampaign" },
+      "description": "Owner-scoped OUTS11 Ads campaigns."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/UserFeedback" },
+      "description": "User-submitted platform feedback."
+    }
+  }
+}

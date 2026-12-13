@@ -1,0 +1,515 @@
+<!DOCTYPE html><html lang="en" class="scroll-smooth"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OUTS11 — COLLEGE LIFE. UPGRADED.</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="d52ad900a2182e31===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-purple': '#7138EF',
+        'on-brand-purple': '#FFFFFF',
+        'brand-purple-deep': '#5B21D6',
+        'on-brand-purple-deep': '#FFFFFF',
+        'brand-orange': '#FF8500',
+        'on-brand-orange': '#17131F',
+        'brand-lavender': '#E8DCFF',
+        'on-brand-lavender': '#17131F',
+        'brand-midnight': '#17131F',
+        'on-brand-midnight': '#FFF8ED',
+        'brand-cream': '#FFF8ED',
+        'on-brand-cream': '#17131F',
+        'success': '#16A34A',
+        'on-success': '#272727',
+        'success-soft': '#DCFCE7',
+        'on-success-soft': '#14532D',
+        'warning': '#F59E0B',
+        'on-warning': '#17131F',
+        'warning-soft': '#FEF3C7',
+        'on-warning-soft': '#78350F',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-soft': '#FEE2E2',
+        'on-error-soft': '#7F1D1D',
+        'light-primary': '#7138EF',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E8DCFF',
+        'light-on-primary-container': '#17131F',
+        'light-surface': '#FFF8ED',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-low': '#E8DCFF',
+        'light-surface-container-high': '#F3EADF',
+        'light-on-surface': '#17131F',
+        'light-on-surface-variant': '#574F6B',
+        'light-outline': '#D8CEE8',
+        'light-outline-variant': '#ECE4F6',
+        'dark-primary': '#7138EF',
+        'dark-on-primary': '#FFFFFF',
+        'dark-primary-container': '#5B21D6',
+        'dark-on-primary-container': '#FFF8ED',
+        'dark-surface': '#17131F',
+        'dark-surface-container': '#211C2D',
+        'dark-surface-container-low': '#2A2339',
+        'dark-surface-container-high': '#372E4A',
+        'dark-on-surface': '#FFF8ED',
+        'dark-on-surface-variant': '#C9C0DC',
+        'dark-outline': '#443A5C',
+        'dark-outline-variant': '#312945',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '64px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-1px', fontWeight: '800' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.6px', fontWeight: '800' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.6px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['16px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Spline+Sans+Mono:wght@500;700&amp;family=Syne:wght@700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    @keyframes floatCard { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
+    .float-slow { animation: floatCard 5s ease-in-out infinite; }
+    .float-delay { animation: floatCard 6s ease-in-out 1s infinite; }
+    @media (prefers-reduced-motion: reduce) { .float-slow, .float-delay { animation: none; } }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Bold Pill Nav -->
+    <header class="sticky top-0 z-40 bg-light-surface/95 border-b border-light-outline-variant">
+      <div class="max-w-[1280px] mx-auto px-6 h-20 flex items-center justify-between gap-6">
+        <a href="#top" class="flex items-center gap-2.5 shrink-0" aria-label="OUTS11 Home">
+          <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="outsLogoGrad" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#8B5CF6"></stop>
+                <stop offset="100%" stop-color="#FF8500"></stop>
+              </linearGradient>
+            </defs>
+            <rect width="40" height="40" rx="12" fill="url(#outsLogoGrad)"></rect>
+            <ellipse cx="20" cy="22" rx="12.5" ry="5" transform="rotate(-18 20 22)" stroke="#FAFAFC" stroke-width="1.8"></ellipse>
+            <path d="M20 9L29.5 14L20 18.5L10.5 14L20 9Z" fill="#FAFAFC"></path>
+            <path d="M15 16.5V20.5C15 22.2 17.2 23.5 20 23.5C22.8 23.5 25 22.2 25 20.5V16.5" stroke="#FAFAFC" stroke-width="1.5" stroke-linecap="round"></path>
+            <path d="M26 27L31 22M31 22H27M31 22V26" stroke="#0C0915" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span class="font-display text-headline-md text-light-on-surface tracking-tight">OUTS<span class="text-brand-purple-deep">11</span></span>
+        </a>
+
+        <nav class="hidden lg:flex items-center gap-2 bg-brand-lavender p-1.5 rounded-full border border-light-outline-variant" aria-label="Primary">
+          <a href="#intent" class="px-4 py-1.5 rounded-full font-label text-label-lg text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change">What&#39;s Your Goal?</a>
+          <a href="#ecosystem" class="px-4 py-1.5 rounded-full font-label text-label-lg text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change">5 Modules</a>
+          <a href="#discover" class="px-4 py-1.5 rounded-full font-label text-label-lg text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change">Discover</a>
+          <a href="#how" class="px-4 py-1.5 rounded-full font-label text-label-lg text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change">How It Works</a>
+        </nav>
+
+        <div class="flex items-center gap-3 shrink-0">
+          <a href="#join" class="px-4 py-2 rounded-full font-label text-label-lg text-light-on-surface hover:bg-brand-lavender transition-colors duration-state-change">Log in</a>
+          <a href="#intent" class="px-5 py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-lg hover:bg-brand-purple-deep transition-colors duration-state-change">Unlock My Campus</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top" class="flex-1">
+
+      <!-- 1. Bold Gen Z Hero with 4-Student Editorial Collage -->
+      <section class="px-6 pt-12 pb-16 bg-gradient-to-b from-brand-lavender to-light-surface border-b border-light-outline-variant">
+        <div class="max-w-[1280px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div class="lg:col-span-6 flex flex-col gap-6">
+            <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-label text-label-md uppercase tracking-wider w-fit border-2 border-light-outline">
+              <span class="w-2 h-2 rounded-full bg-brand-midnight" aria-hidden="true"></span>
+              <span>Earn. Learn. Rent. Connect. Repeat.</span>
+            </span>
+
+            <h1 class="font-display text-display-lg text-light-on-surface leading-tight text-balance">
+              COLLEGE LIFE. <span class="inline-block min-w-0 max-w-full bg-brand-purple-deep text-on-brand-purple-deep px-3 py-1 rounded">UPGRADED.</span>
+            </h1>
+
+            <p class="font-body text-body-lg text-light-on-surface-variant max-w-xl text-pretty">
+              Your college has more to offer than just a degree. Discover campus gigs, learn from fellow students, rent gear for a day, and meet your crew.
+            </p>
+
+            <div class="flex flex-wrap items-center gap-4 pt-1">
+              <a href="#intent" class="inline-flex items-center gap-2 px-7 py-4 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-lg hover:bg-brand-purple-deep transition-colors duration-state-change">
+                <span>Unlock My Campus</span>
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">north_east</span>
+              </a>
+              <a href="#ecosystem" class="inline-flex items-center gap-2 px-7 py-4 rounded-full bg-light-surface-container border-2 border-light-outline text-light-on-surface font-label text-label-lg hover:bg-brand-lavender transition-colors duration-state-change">
+                <span>See What&#39;s Possible</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- 4-Student Editorial Collage + Floating Example Cards -->
+          <div class="lg:col-span-6 grid grid-cols-12 gap-3.5 items-stretch">
+            <div class="col-span-6 flex flex-col gap-3.5">
+              <div class="relative rounded-lg overflow-hidden border-2 border-light-outline bg-light-surface-container">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAquJuhYQ1qtxYeb4M9p1evMGwJtWCVGJ2ygh7iaZnW7JX28E4Ec_fBmGiODE-tyhfYO63zJ04LrlTF_fp1Ay04Slr46i5U0LNC5hGnbn1KBKLZMk6r1BET_2kBsB5WyDfZBuJiJAU0vwf5Mwuy9UVzmRuV2QxnkxRUQU_MP1UK_2Fa0QZCfT0x1A9qdOZ6J-2nuGF2XZugkjZ-bhFPKNLjw1VqwS8S1yhQqqR2VLkAeBXdq2dkFsHvzIwsRxexjw" alt="Adult Indian college student photographer and creator" class="w-full h-56 object-cover" data-stitch-original-src="c1d3af7605550525===../../images/genz_student_creator.jpg">
+              </div>
+              <div class="float-slow bg-brand-midnight text-on-brand-midnight rounded-md p-4 border-2 border-light-outline flex items-center justify-between">
+                <div>
+                  <span class="font-label text-label-md text-brand-orange uppercase">Example • Tasks</span>
+                  <p class="font-title text-title-md">Poster Design</p>
+                </div>
+                <span class="font-mono text-mono-md text-brand-orange tabular-nums">₹500</span>
+              </div>
+              <div class="relative rounded-lg overflow-hidden border-2 border-light-outline bg-light-surface-container">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrDhDWpiUwrWoeOWW2LVd3dHEA1FV9-cKavJFWMw7n1A9Hsu2ncnc7pDGL3U4NJUY98eD03ilizO1a3dgnNOJv5MIw4n890s_-JoxyD3ZQSYPtcBR400Xs3a7BEJgpHOcU909z-ZsRdabjQw2sF6WVX_PVsmvR8_c6oaBpbvHAsCsiqBQof8WdlG954SEMMQv59p6GBsevMmCF2pH-IKlaHXWy5Ew5mO2ZnLKvnjZrlIjOFGyg2638epQ0dLPgs" alt="Indian college students collaborating around a laptop" class="w-full h-40 object-cover" data-stitch-original-src="08263e93822bc26f===../../images/hero_campus_collab.jpg">
+              </div>
+            </div>
+
+            <div class="col-span-6 flex flex-col gap-3.5">
+              <div class="float-delay bg-brand-purple-deep text-on-brand-purple-deep rounded-md p-4 border-2 border-light-outline">
+                <span class="font-label text-label-md text-brand-lavender uppercase">Example • Learn</span>
+                <div class="flex items-center justify-between mt-1">
+                  <p class="font-title text-title-md">Learn Python</p>
+                  <span class="font-mono text-mono-md tabular-nums">₹200</span>
+                </div>
+              </div>
+              <div class="relative rounded-lg overflow-hidden border-2 border-light-outline bg-light-surface-container">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAq6CxFS9Ob8o_Oo-RabKyUS8lymGvw-VRT2NAE1Pe-BiJaWewreEqP07BBwvayhOEOrCbLyNfOC2y0V7C4zD5UUusGIY9Tja6vG3aoEWv0Gp6beafJ3Ssm1lDbSrcmICFVUI9yo-4r_A23eoqbpWsl7s-n6Bel0lfk5lNbCMnfPHViYQ76kEjEnAv86d2qMHSbwvIaMPBegAD7HprwLUhDXRi17RjJ4vxiVej6AZnGIrHiuZrlMM2k-k-2cCGIvF09k4Q" alt="Indian female college student designing on a tablet" class="w-full h-52 object-cover" data-stitch-original-src="373343779af83e60===../../images/student_designer_portrait.jpg">
+              </div>
+              <div class="bg-brand-orange text-on-brand-orange rounded-md p-4 border-2 border-light-outline flex items-center justify-between">
+                <div>
+                  <span class="font-label text-label-md uppercase">Example • Rent</span>
+                  <p class="font-title text-title-md">Rent a Camera</p>
+                </div>
+                <span class="font-mono text-mono-md tabular-nums">₹250/d</span>
+              </div>
+              <div class="relative rounded-lg overflow-hidden border-2 border-light-outline bg-light-surface-container">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAd4aJBbNzjfS4TdJMgCuF_HV9ZfCIwVEy2N0knAEFr2VFMInuJ1DK2FXajJ13K4ukmQBYq2Szx6F8aaoHncotwibCFnHeYSj3FzaJerrX7VMjl4EPzl_yMPbFdR19yfkQutKKzfnfYPqrE9M18YIxP9hIgna4LAwNhz0scXaIauh_jnY82w-PbADUwdC1M4PD7jZcY1gQVahEaZllda2L42P0n4YhMgu-TQoxWdFhFgJDiKPnYHmcqOU4q8nBGEL0" alt="Peer tutoring session on campus" class="w-full h-28 object-cover" data-stitch-original-src="680ca343d206eac4===../../images/module_learn_tutoring.jpg">
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Interactive Intent-Based Discovery -->
+      <section id="intent" class="px-6 py-16 bg-light-surface">
+        <div class="max-w-[1280px] mx-auto flex flex-col gap-8">
+          <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <span class="font-label text-label-md text-brand-purple-deep uppercase tracking-wider">Pick your path</span>
+              <h2 class="font-headline text-headline-lg text-light-on-surface mt-1">What brings you here today?</h2>
+            </div>
+            <p class="font-body text-body-md text-light-on-surface-variant">Select a card to preview opportunities. Sign in only when you&#39;re ready to act.</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <button type="button" data-intent="earn" class="intent-btn text-left rounded-lg bg-brand-purple-deep text-on-brand-purple-deep p-6 flex flex-col justify-between gap-5 border-2 border-light-outline hover:-translate-y-1 transition-transform duration-state-change">
+              <span class="w-11 h-11 rounded bg-light-surface-container text-brand-purple-deep grid place-items-center">
+                <span class="material-symbols-outlined text-headline-md" aria-hidden="true">payments</span>
+              </span>
+              <div>
+                <h3 class="font-headline text-headline-md">I want to earn.</h3>
+                <p class="font-body text-body-md text-brand-lavender mt-1">Design, coding, editing, or campus tasks.</p>
+              </div>
+              <span class="font-label text-label-lg">Explore gigs →</span>
+            </button>
+
+            <button type="button" data-intent="help" class="intent-btn text-left rounded-lg bg-brand-lavender text-on-brand-lavender p-6 flex flex-col justify-between gap-5 border-2 border-light-outline hover:-translate-y-1 transition-transform duration-state-change">
+              <span class="w-11 h-11 rounded bg-brand-midnight text-on-brand-midnight grid place-items-center">
+                <span class="material-symbols-outlined text-headline-md" aria-hidden="true">handyman</span>
+              </span>
+              <div>
+                <h3 class="font-headline text-headline-md">I need help with a task.</h3>
+                <p class="font-body text-body-md text-light-on-surface-variant mt-1">Post a brief and compare student applicants.</p>
+              </div>
+              <span class="font-label text-label-lg text-brand-purple-deep">Post a task →</span>
+            </button>
+
+            <button type="button" data-intent="learn" class="intent-btn text-left rounded-lg bg-brand-orange text-on-brand-orange p-6 flex flex-col justify-between gap-5 border-2 border-light-outline hover:-translate-y-1 transition-transform duration-state-change">
+              <span class="w-11 h-11 rounded bg-brand-midnight text-brand-orange grid place-items-center">
+                <span class="material-symbols-outlined text-headline-md" aria-hidden="true">auto_stories</span>
+              </span>
+              <div>
+                <h3 class="font-headline text-headline-md">I want to learn.</h3>
+                <p class="font-body text-body-md mt-1">Learn from someone who gets it.</p>
+              </div>
+              <span class="font-label text-label-lg">Find a peer tutor →</span>
+            </button>
+
+            <button type="button" data-intent="teach" class="intent-btn text-left rounded-lg bg-light-surface-container text-light-on-surface p-6 flex flex-col justify-between gap-5 border-2 border-light-outline hover:-translate-y-1 transition-transform duration-state-change">
+              <span class="w-11 h-11 rounded bg-brand-lavender text-brand-purple-deep grid place-items-center">
+                <span class="material-symbols-outlined text-headline-md" aria-hidden="true">co_present</span>
+              </span>
+              <div>
+                <h3 class="font-headline text-headline-md">I want to teach.</h3>
+                <p class="font-body text-body-md text-light-on-surface-variant mt-1">Host 1:1 student peer sessions.</p>
+              </div>
+              <span class="font-label text-label-lg text-brand-purple-deep">Become a peer tutor →</span>
+            </button>
+
+            <button type="button" data-intent="rent" class="intent-btn text-left rounded-lg bg-brand-midnight text-on-brand-midnight p-6 flex flex-col justify-between gap-5 border-2 border-light-outline hover:-translate-y-1 transition-transform duration-state-change">
+              <span class="w-11 h-11 rounded bg-brand-orange text-on-brand-orange grid place-items-center">
+                <span class="material-symbols-outlined text-headline-md" aria-hidden="true">photo_camera</span>
+              </span>
+              <div>
+                <h3 class="font-headline text-headline-md">Rent or list gear.</h3>
+                <p class="font-body text-body-md text-brand-lavender mt-1">Need it for a day? Don&#39;t buy it.</p>
+              </div>
+              <span class="font-label text-label-lg text-brand-orange">Rent or list an item →</span>
+            </button>
+
+            <button type="button" data-intent="partner" class="intent-btn text-left rounded-lg bg-brand-lavender text-on-brand-lavender p-6 flex flex-col justify-between gap-5 border-2 border-light-outline hover:-translate-y-1 transition-transform duration-state-change">
+              <span class="w-11 h-11 rounded bg-brand-purple-deep text-on-brand-purple-deep grid place-items-center">
+                <span class="material-symbols-outlined text-headline-md" aria-hidden="true">groups</span>
+              </span>
+              <div>
+                <h3 class="font-headline text-headline-md">Find my people.</h3>
+                <p class="font-body text-body-md text-light-on-surface-variant mt-1">Hackathons, clubs &amp; campus meetups.</p>
+              </div>
+              <span class="font-label text-label-lg text-brand-purple-deep">Find activity partners →</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Bento-Grid Ecosystem (All 5 Modules with Images + Rent & List CTAs) -->
+      <section id="ecosystem" class="px-6 py-16 bg-brand-midnight text-on-brand-midnight">
+        <div class="max-w-[1280px] mx-auto flex flex-col gap-10">
+          <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <span class="font-label text-label-md text-brand-orange uppercase tracking-wider">Five Modules. One Campus.</span>
+              <h2 class="font-headline text-headline-lg mt-1">One campus. Endless opportunities.</h2>
+            </div>
+            <span class="font-body text-body-md text-dark-on-surface-variant">Tasks, Learn, Partner, Rent &amp; Ads unified in one account.</span>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- Tasks -->
+            <div class="lg:col-span-6 rounded-lg bg-brand-purple-deep text-on-brand-purple-deep p-7 flex flex-col justify-between gap-5">
+              <div>
+                <span class="px-3 py-1 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-md">OUTS11 Tasks</span>
+                <h3 class="font-headline text-headline-lg mt-3">Good at something? Get paid for it.</h3>
+              </div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxjQvB12si5osENYOv2RfFuk7hgh02-DC_C9C58wb2IQtkn8UcIYRvL9J-vz3bkScPu6HFQiTulvoEFoW2nJsni328DP_JmFKjs7UMvxzxQfz6xU3Mc8gFP3kaJPNxSA8jXVvr5MNkRg7goR2Q4fCB-vpCH_8hoeRcPPv7yxi11DO34_o2jpLDrf7L3enxda7WydiamI5uqH-eD-tP5GgDdE_-UP09qfqVR1xU9w21620n2kiPTRvRYzJ_PJA" alt="Student editing video and graphics on campus" class="w-full h-56 object-cover rounded-md" data-stitch-original-src="72374bbebd041a56===../../images/genz_video_editing.jpg">
+            </div>
+
+            <!-- Learn -->
+            <div class="lg:col-span-6 rounded-lg bg-brand-orange text-on-brand-orange p-7 flex flex-col justify-between gap-5">
+              <div>
+                <span class="px-3 py-1 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-md">OUTS11 Learn</span>
+                <h3 class="font-headline text-headline-lg mt-3">Your next tutor could be sitting beside you.</h3>
+              </div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAd4aJBbNzjfS4TdJMgCuF_HV9ZfCIwVEy2N0knAEFr2VFMInuJ1DK2FXajJ13K4ukmQBYq2Szx6F8aaoHncotwibCFnHeYSj3FzaJerrX7VMjl4EPzl_yMPbFdR19yfkQutKKzfnfYPqrE9M18YIxP9hIgna4LAwNhz0scXaIauh_jnY82w-PbADUwdC1M4PD7jZcY1gQVahEaZllda2L42P0n4YhMgu-TQoxWdFhFgJDiKPnYHmcqOU4q8nBGEL0" alt="Student peer tutor explaining concepts in library" class="w-full h-56 object-cover rounded-md" data-stitch-original-src="680ca343d206eac4===../../images/module_learn_tutoring.jpg">
+            </div>
+
+            <!-- Partner -->
+            <div class="lg:col-span-4 rounded-lg bg-light-surface-container text-light-on-surface p-6 flex flex-col justify-between gap-4">
+              <div>
+                <span class="font-label text-label-md uppercase text-brand-purple-deep">OUTS11 Partner</span>
+                <h3 class="font-headline text-headline-md mt-2">Great things happen with the right people.</h3>
+              </div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrALhVLVYhZicWm8vqUHgGLqBDQKTEg6-5W17w5ool5LFf16QdE4Uf5rJip2csoKluOS3qw-8m9GpIy08vKyK0D51qn3GH9HVxVJynj-JTHpRcOPpwPcwbRowx0dRZht5CXibfMah_fVv6xmfSnyq-th7x7aZvFXygosnfQRAHeoMYP4Ci8hO64AB5GcdOuMo35_QHyNroHahJTMfDk6r5WcnTx7x9xXA7bBcL5iyn81juJdJrFLsgYTtqWb7EDLxRc" alt="College students meeting on campus courtyard" class="w-full h-44 object-cover rounded" data-stitch-original-src="773eff7b461bc1c4===../../images/module_partner_meetup.jpg">
+            </div>
+
+            <!-- Rent (with BOTH Rent an Item & List Your Item) -->
+            <div class="lg:col-span-4 rounded-lg bg-brand-lavender text-on-brand-lavender p-6 flex flex-col justify-between gap-4">
+              <div>
+                <span class="font-label text-label-md uppercase text-brand-purple-deep">OUTS11 Rent • Pilot</span>
+                <h3 class="font-headline text-headline-md mt-2">Need it for a day? Don&#39;t buy it.</h3>
+              </div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAhMZ4LYdTSVvTatQwxT0aQjfqvIAr-0t2IlFmaw_8I9aLd21iTA8-QGflss7ObVPLn6gwkJr6CeYoQ2goc5y5wfpZPn0J-zASsCpxe3uFw_M6dRdE5EBH0uQkxgi-eCWUb8u_74rpB_01avTaY5utXwKS-Gkgtcuqkg7fMnZvPwA1rukFhFIUcMw5-QuozanmRV5QrV1KFcsgo82HBFL_SeJU0qghOZsWI_8UsFPOlqYnQjRUosHGGKEAA" alt="Camera, tripod, and calculator rental gear" class="w-full h-36 object-cover rounded" data-stitch-original-src="0b124dc30d72a57a===../../images/module_rent_gear.jpg">
+              <div class="flex flex-wrap gap-2 pt-1">
+                <a href="#discover" class="px-3.5 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-md">Rent an Item</a>
+                <a href="#join" class="px-3.5 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-label text-label-md">List Your Item</a>
+              </div>
+            </div>
+
+            <!-- Ads (with Image) -->
+            <div class="lg:col-span-4 rounded-lg bg-dark-surface-container border border-dark-outline text-dark-on-surface p-6 flex flex-col justify-between gap-4">
+              <div>
+                <span class="font-label text-label-md uppercase text-brand-orange">OUTS11 Ads • Sponsored</span>
+                <h3 class="font-headline text-headline-md mt-2">Bring your business closer to campus.</h3>
+              </div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrABmFy7j419CVr_k_22vjR8bHgGzev5jcYRKvYHOIv96AYnX5WDB1l3K-TpbE_mOvvHjb83MToFd4cD6clUi6qW6nLAby35eJv158QNfFcAHeWS54vf86yocJhd7g95sQvibejMi3fqCX2aBkhILeJbVs_n4XEbER0S1qQOI9gIw5YdEer0vaQUv4xTK9ouO8TYLIrh7sn_Op5wbLLKFivtM_zOEjDdjQCJaI3DQBlU4eEP1av2Mkeh91Y" alt="Campus coffee shop and student workspace" class="w-full h-36 object-cover rounded" data-stitch-original-src="b6431ca2f02312c6===../../images/ads_campus_cafe.jpg">
+              <span class="font-mono text-title-lg text-brand-orange tabular-nums">₹100 / day</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Opportunity Discovery -->
+      <section id="discover" class="px-6 py-16 bg-light-surface">
+        <div class="max-w-[1280px] mx-auto flex flex-col gap-8">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="font-headline text-headline-lg text-light-on-surface">Your next opportunity might be two benches away.</h2>
+              <p class="font-body text-body-md text-light-on-surface-variant mt-1">Example listings across categories. Transparent rupee pricing shown upfront.</p>
+            </div>
+            <span class="px-3.5 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-md border border-light-outline">Example Previews</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+            <article class="rounded-md border-2 border-light-outline bg-light-surface-container overflow-hidden flex flex-col justify-between">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxjQvB12si5osENYOv2RfFuk7hgh02-DC_C9C58wb2IQtkn8UcIYRvL9J-vz3bkScPu6HFQiTulvoEFoW2nJsni328DP_JmFKjs7UMvxzxQfz6xU3Mc8gFP3kaJPNxSA8jXVvr5MNkRg7goR2Q4fCB-vpCH_8hoeRcPPv7yxi11DO34_o2jpLDrf7L3enxda7WydiamI5uqH-eD-tP5GgDdE_-UP09qfqVR1xU9w21620n2kiPTRvRYzJ_PJA" alt="Aftermovie video editing" class="w-full h-44 object-cover" data-stitch-original-src="72374bbebd041a56===../../images/genz_video_editing.jpg">
+              <div class="p-4 flex items-center justify-between">
+                <div>
+                  <span class="font-label text-label-md text-brand-purple-deep">Example • Video Editing</span>
+                  <h3 class="font-title text-title-md text-light-on-surface">Aftermovie 60s Edit</h3>
+                </div>
+                <span class="font-mono text-mono-md text-light-on-surface tabular-nums">₹800</span>
+              </div>
+            </article>
+
+            <article class="rounded-md border-2 border-light-outline bg-light-surface-container overflow-hidden flex flex-col justify-between">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAd4aJBbNzjfS4TdJMgCuF_HV9ZfCIwVEy2N0knAEFr2VFMInuJ1DK2FXajJ13K4ukmQBYq2Szx6F8aaoHncotwibCFnHeYSj3FzaJerrX7VMjl4EPzl_yMPbFdR19yfkQutKKzfnfYPqrE9M18YIxP9hIgna4LAwNhz0scXaIauh_jnY82w-PbADUwdC1M4PD7jZcY1gQVahEaZllda2L42P0n4YhMgu-TQoxWdFhFgJDiKPnYHmcqOU4q8nBGEL0" alt="Python peer tutoring" class="w-full h-44 object-cover" data-stitch-original-src="680ca343d206eac4===../../images/module_learn_tutoring.jpg">
+              <div class="p-4 flex items-center justify-between">
+                <div>
+                  <span class="font-label text-label-md text-brand-purple-deep">Example • Peer Tutoring</span>
+                  <h3 class="font-title text-title-md text-light-on-surface">Python Basics 1:1</h3>
+                </div>
+                <span class="font-mono text-mono-md text-light-on-surface tabular-nums">₹200</span>
+              </div>
+            </article>
+
+            <article class="rounded-md border-2 border-light-outline bg-light-surface-container overflow-hidden flex flex-col justify-between">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAhMZ4LYdTSVvTatQwxT0aQjfqvIAr-0t2IlFmaw_8I9aLd21iTA8-QGflss7ObVPLn6gwkJr6CeYoQ2goc5y5wfpZPn0J-zASsCpxe3uFw_M6dRdE5EBH0uQkxgi-eCWUb8u_74rpB_01avTaY5utXwKS-Gkgtcuqkg7fMnZvPwA1rukFhFIUcMw5-QuozanmRV5QrV1KFcsgo82HBFL_SeJU0qghOZsWI_8UsFPOlqYnQjRUosHGGKEAA" alt="DSLR and tripod rental" class="w-full h-44 object-cover" data-stitch-original-src="0b124dc30d72a57a===../../images/module_rent_gear.jpg">
+              <div class="p-4 flex items-center justify-between">
+                <div>
+                  <span class="font-label text-label-md text-brand-purple-deep">Example • Electronics</span>
+                  <h3 class="font-title text-title-md text-light-on-surface">DSLR + Tripod</h3>
+                </div>
+                <span class="font-mono text-mono-md text-light-on-surface tabular-nums">₹250/d</span>
+              </div>
+            </article>
+
+            <article class="rounded-md border-2 border-light-outline bg-light-surface-container overflow-hidden flex flex-col justify-between">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAghhTVmXCjkVGLsmMRGi5YEK0q2k_8HqjZUAdV6XjXmCAiZBDUz6rkZyRK3GQyzZsP0iHSC1VttgpN1T6urCLKvOQtWij4BwSg4XXYKlQTq3B_843CA_sAALoyJjx3jtfLZIIjn9grVHusX4kyqldMwC85nqFeoppCmfmdFuP-QbIuvM37b079IdtoWkoaCUrqE7sAUUGv8YfMX8BRAnniHZkysPQHclzHhQgLvrR_KImiUCpT7FsPAPd6PJ70" alt="Coding prototype task" class="w-full h-44 object-cover" data-stitch-original-src="3b420217532eb031===../../images/module_tasks_coding.jpg">
+              <div class="p-4 flex items-center justify-between">
+                <div>
+                  <span class="font-label text-label-md text-brand-purple-deep">Example • Coding</span>
+                  <h3 class="font-title text-title-md text-light-on-surface">React Bug Fix</h3>
+                </div>
+                <span class="font-mono text-mono-md text-light-on-surface tabular-nums">₹900</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Simple 3-Step & Compact Trust -->
+      <section id="how" class="px-6 py-12 bg-brand-lavender border-y border-light-outline-variant">
+        <div class="max-w-[1280px] mx-auto grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div class="p-5 rounded-md bg-light-surface-container border-2 border-light-outline">
+            <span class="font-mono text-label-md text-brand-purple-deep">01 • EXPLORE</span>
+            <h3 class="font-title text-title-lg mt-1">Pick what you need</h3>
+            <p class="font-body text-body-md text-light-on-surface-variant mt-1">Browse tasks, tutors, gear, or partners across your campus.</p>
+          </div>
+          <div class="p-5 rounded-md bg-light-surface-container border-2 border-light-outline">
+            <span class="font-mono text-label-md text-brand-purple-deep">02 • VERIFY (18+)</span>
+            <h3 class="font-title text-title-lg mt-1">Connect safely</h3>
+            <p class="font-body text-body-md text-light-on-surface-variant mt-1">College verification &amp; report/block tools keep every chat accountable.</p>
+          </div>
+          <div class="p-5 rounded-md bg-light-surface-container border-2 border-light-outline">
+            <span class="font-mono text-label-md text-brand-purple-deep">03 • COMPLETE</span>
+            <h3 class="font-title text-title-lg mt-1">Transparent ₹ totals</h3>
+            <p class="font-body text-body-md text-light-on-surface-variant mt-1">See exact fees before confirmation, with ₹0 fee on normal cancellations.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Final CTA -->
+      <section id="join" class="px-6 py-16 bg-brand-orange text-on-brand-orange">
+        <div class="max-w-[1280px] mx-auto flex flex-col lg:flex-row items-start lg:items-center justify-between gap-8">
+          <div>
+            <h2 class="font-display text-headline-lg lg:text-display-lg">College won&#39;t last forever. Make it count.</h2>
+            <p class="font-body text-body-lg mt-2">Discover what your campus has to offer.</p>
+          </div>
+          <div class="flex flex-wrap gap-4 shrink-0">
+            <a href="#intent" class="px-7 py-4 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-lg">Join OUTS11</a>
+            <a href="#discover" class="px-7 py-4 rounded-full bg-light-surface-container border-2 border-light-outline text-light-on-surface font-label text-label-lg">Explore Opportunities</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="bg-brand-midnight text-on-brand-midnight px-6 pt-8 pb-24 text-xs flex flex-wrap justify-between gap-4">
+      <span class="font-bold">OUTS11 • CyphrWeb</span>
+      <div class="flex flex-wrap gap-5 text-brand-lavender">
+        <a href="#how" class="hover:text-brand-orange">Safety &amp; Guidelines</a>
+        <a href="#how" class="hover:text-brand-orange">Fee &amp; Refund Policy</a>
+        <a href="#how" class="hover:text-brand-orange">Privacy (DPDP 2023)</a>
+        <a href="#how" class="hover:text-brand-orange">Grievance Support</a>
+      </div>
+    </footer>
+
+    <!-- Persistent Universal Feedback Button -->
+    <button type="button" onclick="document.getElementById(&#39;feedback-dialog&#39;).showModal()" aria-label="Share Feedback" class="fixed bottom-6 right-6 z-50 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-brand-midnight text-on-brand-midnight border-2 border-brand-orange font-label text-label-md shadow-lg">
+      <span class="material-symbols-outlined text-title-md text-brand-orange" aria-hidden="true">rate_review</span>
+      <span>Feedback</span>
+    </button>
+
+    <dialog id="feedback-dialog" class="rounded-lg bg-light-surface-container text-light-on-surface border-2 border-light-outline p-6 max-w-md w-full">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-title text-title-lg">Share Feedback</h3>
+        <button type="button" onclick="document.getElementById(&#39;feedback-dialog&#39;).close()" aria-label="Close" class="p-1"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+      </div>
+      <form method="dialog" class="flex flex-col gap-3">
+        <select class="rounded border border-light-outline-variant p-2.5 text-body-md"><option>UI/UX problem</option><option>Payment problem</option><option>Safety concern</option><option>Feature request</option></select>
+        <textarea rows="3" placeholder="Tell us what happened..." class="rounded border border-light-outline-variant p-2.5 text-body-md"></textarea>
+        <p class="p-2.5 rounded bg-warning-soft text-on-warning-soft text-label-md">Do not include passwords, OTPs, or card numbers.</p>
+        <button type="submit" class="py-2.5 rounded-full bg-brand-purple-deep text-on-brand-purple-deep font-label text-label-lg">Submit Feedback</button>
+      </form>
+    </dialog>
+  </div>
+
+
+</body></html>

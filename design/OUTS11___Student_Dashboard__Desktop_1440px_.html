@@ -1,0 +1,682 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OUTS11 — Student Marketplace</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="d52ad900a2182e31===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-purple': '#7138EF',
+        'on-brand-purple': '#FFFFFF',
+        'brand-purple-deep': '#5B21D6',
+        'on-brand-purple-deep': '#FFFFFF',
+        'brand-orange': '#FF8500',
+        'on-brand-orange': '#17131F',
+        'brand-lavender': '#E8DCFF',
+        'on-brand-lavender': '#17131F',
+        'brand-midnight': '#17131F',
+        'on-brand-midnight': '#FFF8ED',
+        'brand-cream': '#FFF8ED',
+        'on-brand-cream': '#17131F',
+        'success': '#16A34A',
+        'on-success': '#272727',
+        'success-soft': '#DCFCE7',
+        'on-success-soft': '#14532D',
+        'warning': '#F59E0B',
+        'on-warning': '#17131F',
+        'warning-soft': '#FEF3C7',
+        'on-warning-soft': '#78350F',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-soft': '#FEE2E2',
+        'on-error-soft': '#7F1D1D',
+        'light-primary': '#7138EF',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E8DCFF',
+        'light-on-primary-container': '#17131F',
+        'light-surface': '#FFF8ED',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-low': '#E8DCFF',
+        'light-surface-container-high': '#F3EADF',
+        'light-on-surface': '#17131F',
+        'light-on-surface-variant': '#574F6B',
+        'light-outline': '#D8CEE8',
+        'light-outline-variant': '#ECE4F6',
+        'dark-primary': '#7138EF',
+        'dark-on-primary': '#FFFFFF',
+        'dark-primary-container': '#5B21D6',
+        'dark-on-primary-container': '#FFF8ED',
+        'dark-surface': '#17131F',
+        'dark-surface-container': '#211C2D',
+        'dark-surface-container-low': '#2A2339',
+        'dark-surface-container-high': '#372E4A',
+        'dark-on-surface': '#FFF8ED',
+        'dark-on-surface-variant': '#C9C0DC',
+        'dark-outline': '#443A5C',
+        'dark-outline-variant': '#312945',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '64px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-1px', fontWeight: '800' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.6px', fontWeight: '800' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.6px', fontWeight: '700' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['16px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Spline+Sans+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    .sidebar-collapsed .nav-label, .sidebar-collapsed .sidebar-meta { display: none; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex">
+
+    <!-- Collapsible Desktop Sidebar -->
+    <aside id="desktop-sidebar" class="w-64 shrink-0 bg-light-surface-container border-r border-light-outline-variant p-4 flex flex-col justify-between min-h-screen sticky top-0 transition-all duration-surface-enter">
+      <div class="flex flex-col gap-5">
+        <div class="flex items-center justify-between px-1">
+          <a href="../v2-landing-desktop/LandingBoldGenZDesktop.html" class="flex items-center gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded">
+            <svg width="32" height="32" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <defs><linearGradient id="gDash" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#7138EF"></stop><stop offset="100%" stop-color="#FF8500"></stop></linearGradient></defs>
+              <rect width="40" height="40" rx="12" fill="url(#gDash)"></rect>
+              <ellipse cx="20" cy="22" rx="12.5" ry="5" transform="rotate(-18 20 22)" stroke="#FFF8ED" stroke-width="1.8"></ellipse>
+              <path d="M20 9L29.5 14L20 18.5L10.5 14L20 9Z" fill="#FFF8ED"></path>
+              <path d="M26 27L31 22M31 22H27M31 22V26" stroke="#17131F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+            <span class="nav-label font-display text-headline-md">OUTS<span class="text-brand-purple">11</span></span>
+          </a>
+          <button type="button" onclick="toggleSidebar()" aria-label="Collapse sidebar" class="p-1.5 rounded-full hover:bg-light-surface text-light-on-surface-variant">
+            <span id="collapse-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_left</span>
+          </button>
+        </div>
+
+        <!-- Prominent Create Button -->
+        <button type="button" onclick="document.getElementById(&#39;create-modal&#39;).showModal()" class="w-full py-3 px-4 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-lg shadow-sm hover:bg-brand-purple-deep hover:-translate-y-0.5 transition-all duration-state-change flex items-center justify-center gap-2">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">add_circle</span>
+          <span class="nav-label">Create Listing</span>
+        </button>
+
+        <nav class="flex flex-col gap-1" aria-label="Workspace navigation">
+          <a href="#top" class="flex items-center gap-3 px-3 py-2.5 rounded-md bg-brand-lavender text-on-brand-lavender font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">home</span><span class="nav-label">Home</span>
+          </a>
+          <a href="#recommended" onclick="filterModule(&#39;All&#39;)" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">explore</span><span class="nav-label">Explore</span>
+          </a>
+          <a href="#recommended" onclick="filterModule(&#39;Tasks&#39;)" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">task_alt</span><span class="nav-label">Tasks</span>
+          </a>
+          <a href="#skills" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">school</span><span class="nav-label">Learn</span>
+          </a>
+          <a href="#people" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">diversity_3</span><span class="nav-label">Partner</span>
+          </a>
+          <a href="#rent-section" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">photo_camera</span><span class="nav-label">Rent</span>
+          </a>
+          <a href="#messages-section" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">chat_bubble</span><span class="nav-label">Messages</span>
+          </a>
+          <a href="#saved-section" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark</span><span class="nav-label">Saved</span>
+          </a>
+          <a href="#activity-section" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface font-label text-label-lg">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">receipt_long</span><span class="nav-label">My Activity</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="pt-4 border-t border-light-outline-variant flex items-center gap-3">
+        <span class="w-9 h-9 rounded-full bg-brand-midnight text-on-brand-midnight grid place-items-center font-label text-label-md shrink-0">ST</span>
+        <div class="sidebar-meta flex flex-col min-w-0">
+          <span class="font-title text-label-lg truncate" id="sidebar-user-name">Student Member</span>
+          <span class="font-label text-label-sm text-brand-purple">Verify when ready</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Consumer Discovery Feed -->
+    <main id="top" class="flex-1 p-6 lg:p-8 pb-28 max-w-[1160px] flex flex-col gap-8">
+
+      <!-- 1. Personalized Welcome Banner + Advertiser Entry Point -->
+      <section class="rounded-lg bg-brand-midnight text-on-brand-midnight p-6 lg:p-7 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div class="flex flex-col gap-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange font-label text-label-sm uppercase">Campus Discovery</span>
+            <span class="font-label text-label-md text-brand-lavender">Prototype Preview • Sample Listings Labeled</span>
+          </div>
+          <h1 class="font-display text-headline-lg">Hey, <span id="dash-first-name">friend</span>! Ready for your next move?</h1>
+          <p class="font-body text-body-md text-dark-on-surface-variant">Explore student tasks, peer tutors, gear rentals, and campus partners—or list your own in seconds.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 shrink-0">
+          <a href="../onboarding-discovery/OnboardingDiscovery.html" class="px-4 py-2.5 rounded-full bg-dark-surface-container border border-dark-outline font-label text-label-md text-on-brand-midnight hover:border-brand-orange transition-colors duration-state-change">
+            Change Goals
+          </a>
+          <button type="button" onclick="openAdsModal()" class="px-4 py-2.5 rounded-full bg-brand-orange text-on-brand-orange font-label text-label-md hover:opacity-95 transition-opacity inline-flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">campaign</span>
+            <span>OUTS11 Ads (₹100/day)</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. Universal Search + Live Filter Pills -->
+      <section class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="flex items-center gap-2.5 px-4 py-3 rounded-full bg-light-surface-container border border-light-outline shadow-sm focus-within:border-brand-purple focus-within:ring-2 focus-within:ring-brand-lavender w-full md:max-w-md">
+          <span class="material-symbols-outlined text-light-on-surface-variant text-title-md" aria-hidden="true">search</span>
+          <input id="dash-search" type="search" oninput="applyFilters()" placeholder="Search tasks, skills, cameras, or partners..." class="bg-transparent border-0 p-0 focus:ring-0 text-body-md w-full">
+        </div>
+        <div class="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter by module">
+          <button type="button" data-filter="All" onclick="filterModule(&#39;All&#39;)" class="filter-pill px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-md transition-colors">All</button>
+          <button type="button" data-filter="Tasks" onclick="filterModule(&#39;Tasks&#39;)" class="filter-pill px-4 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-label text-label-md hover:border-brand-purple transition-colors">Tasks</button>
+          <button type="button" data-filter="Learn" onclick="filterModule(&#39;Learn&#39;)" class="filter-pill px-4 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-label text-label-md hover:border-brand-purple transition-colors">Learn</button>
+          <button type="button" data-filter="Rent" onclick="filterModule(&#39;Rent&#39;)" class="filter-pill px-4 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-label text-label-md hover:border-brand-purple transition-colors">Rent</button>
+          <button type="button" data-filter="Partner" onclick="filterModule(&#39;Partner&#39;)" class="filter-pill px-4 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-label text-label-md hover:border-brand-purple transition-colors">Partner</button>
+        </div>
+      </section>
+
+      <!-- 3. Pick Your Next Move (4 Prominent Visual Discovery Cards) -->
+      <section class="flex flex-col gap-4">
+        <h2 class="font-headline text-headline-md text-light-on-surface">Pick Your Next Move</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <button type="button" onclick="filterModule(&#39;Tasks&#39;)" class="group text-left rounded-lg bg-brand-purple text-on-brand-purple p-5 shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change flex flex-col justify-between gap-4">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-sm uppercase">Tasks</span>
+              <span class="material-symbols-outlined text-headline-md transition-transform group-hover:translate-x-0.5" aria-hidden="true">north_east</span>
+            </div>
+            <div>
+              <h3 class="font-headline text-headline-md">Your skills have value.</h3>
+              <p class="font-label text-label-md text-brand-lavender mt-2">Find Paid Tasks →</p>
+            </div>
+          </button>
+
+          <button type="button" onclick="filterModule(&#39;Learn&#39;)" class="group text-left rounded-lg bg-brand-orange text-on-brand-orange p-5 shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change flex flex-col justify-between gap-4">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-sm uppercase">Learn</span>
+              <span class="material-symbols-outlined text-headline-md transition-transform group-hover:translate-x-0.5" aria-hidden="true">north_east</span>
+            </div>
+            <div>
+              <h3 class="font-headline text-headline-md">Learn something new.</h3>
+              <p class="font-label text-label-md mt-2">Book a Peer Tutor →</p>
+            </div>
+          </button>
+
+          <button type="button" onclick="filterModule(&#39;Rent&#39;)" class="group text-left rounded-lg bg-brand-lavender text-on-brand-lavender p-5 shadow-sm border border-light-outline hover:-translate-y-1 hover:shadow-md transition-all duration-state-change flex flex-col justify-between gap-4">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-sm uppercase">Rent</span>
+              <span class="material-symbols-outlined text-headline-md transition-transform group-hover:translate-x-0.5" aria-hidden="true">north_east</span>
+            </div>
+            <div>
+              <h3 class="font-headline text-headline-md">Need it? Rent it.</h3>
+              <p class="font-label text-label-md text-brand-purple mt-2">Check Availability →</p>
+            </div>
+          </button>
+
+          <button type="button" onclick="filterModule(&#39;Partner&#39;)" class="group text-left rounded-lg bg-light-surface-container text-light-on-surface p-5 shadow-sm border border-light-outline hover:-translate-y-1 hover:shadow-md transition-all duration-state-change flex flex-col justify-between gap-4">
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-sm uppercase">Partner</span>
+              <span class="material-symbols-outlined text-headline-md text-brand-purple transition-transform group-hover:translate-x-0.5" aria-hidden="true">north_east</span>
+            </div>
+            <div>
+              <h3 class="font-headline text-headline-md">Find your kind of people.</h3>
+              <p class="font-label text-label-md text-brand-purple mt-2">Find My People →</p>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 4. Recommended Opportunities (Interactive Marketplace Cards) -->
+      <section id="recommended" class="flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="font-headline text-headline-md text-light-on-surface">Recommended Opportunities</h2>
+            <p class="font-body text-body-md text-light-on-surface-variant">Sample campus listings • Click any card to view details &amp; rupee breakdown</p>
+          </div>
+          <span id="match-count" class="font-label text-label-md text-brand-purple">6 sample listings</span>
+        </div>
+
+        <div id="opp-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <!-- Cards populated cleanly in HTML for instant SSR & interactive filtering -->
+          <article data-id="opp1" data-cat="Tasks" data-title="Campus Fest Poster &amp; Reel" data-price="₹1,000" data-fee="₹50 platform fee" data-net="₹950" data-avail="Open • Due in 3 days" data-cta="Apply for Task" class="opp-card group rounded-lg bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change overflow-hidden flex flex-col justify-between cursor-pointer" onclick="openDetail(this)">
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxjQvB12si5osENYOv2RfFuk7hgh02-DC_C9C58wb2IQtkn8UcIYRvL9J-vz3bkScPu6HFQiTulvoEFoW2nJsni328DP_JmFKjs7UMvxzxQfz6xU3Mc8gFP3kaJPNxSA8jXVvr5MNkRg7goR2Q4fCB-vpCH_8hoeRcPPv7yxi11DO34_o2jpLDrf7L3enxda7WydiamI5uqH-eD-tP5GgDdE_-UP09qfqVR1xU9w21620n2kiPTRvRYzJ_PJA" alt="Student editing video reel" class="w-full h-40 object-cover" data-stitch-original-src="72374bbebd041a56===../../images/genz_video_editing.jpg">
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-sm">Sample • Tasks</span>
+              <button type="button" onclick="event.stopPropagation(); toggleSave(&#39;opp1&#39;, &#39;Campus Fest Poster &amp; Reel&#39;, &#39;₹1,000&#39;, this)" aria-label="Save Campus Fest Poster &amp; Reel" class="save-btn absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_border</span>
+              </button>
+            </div>
+            <div class="p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-brand-purple">Design &amp; Video</span>
+                <span class="font-mono text-mono-md tabular-nums">₹1,000</span>
+              </div>
+              <h3 class="font-title text-title-md text-light-on-surface">Campus Fest Poster &amp; Reel</h3>
+              <p class="font-body text-body-md text-light-on-surface-variant">Open • Est. payout ₹950</p>
+              <span class="font-label text-label-md text-brand-purple inline-flex items-center gap-1 pt-1">Apply for Task <span class="material-symbols-outlined text-label-lg" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article data-id="opp2" data-cat="Learn" data-title="Python &amp; DSA 1:1 Peer Session" data-price="₹250/hr" data-fee="₹25 platform fee" data-net="₹225/hr" data-avail="Slots this week" data-cta="Book a Session" class="opp-card group rounded-lg bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change overflow-hidden flex flex-col justify-between cursor-pointer" onclick="openDetail(this)">
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAd4aJBbNzjfS4TdJMgCuF_HV9ZfCIwVEy2N0knAEFr2VFMInuJ1DK2FXajJ13K4ukmQBYq2Szx6F8aaoHncotwibCFnHeYSj3FzaJerrX7VMjl4EPzl_yMPbFdR19yfkQutKKzfnfYPqrE9M18YIxP9hIgna4LAwNhz0scXaIauh_jnY82w-PbADUwdC1M4PD7jZcY1gQVahEaZllda2L42P0n4YhMgu-TQoxWdFhFgJDiKPnYHmcqOU4q8nBGEL0" alt="Peer tutoring on campus" class="w-full h-40 object-cover" data-stitch-original-src="680ca343d206eac4===../../images/module_learn_tutoring.jpg">
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange font-label text-label-sm">Sample • Learn</span>
+              <button type="button" onclick="event.stopPropagation(); toggleSave(&#39;opp2&#39;, &#39;Python &amp; DSA 1:1 Peer Session&#39;, &#39;₹250/hr&#39;, this)" aria-label="Save Python &amp; DSA 1:1 Peer Session" class="save-btn absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_border</span>
+              </button>
+            </div>
+            <div class="p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-brand-purple">Peer Tutoring</span>
+                <span class="font-mono text-mono-md tabular-nums">₹250/hr</span>
+              </div>
+              <h3 class="font-title text-title-md text-light-on-surface">Python &amp; DSA 1:1 Peer Session</h3>
+              <p class="font-body text-body-md text-light-on-surface-variant">Available • Online or Library</p>
+              <span class="font-label text-label-md text-brand-purple inline-flex items-center gap-1 pt-1">Book a Session <span class="material-symbols-outlined text-label-lg" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article data-id="opp3" data-cat="Rent" data-title="Sony Mirrorless + 50mm Lens" data-price="₹250/day" data-fee="₹0 hidden fees" data-net="₹250/day" data-avail="Available Fri–Sun" data-cta="Check Availability" class="opp-card group rounded-lg bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change overflow-hidden flex flex-col justify-between cursor-pointer" onclick="openDetail(this)">
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAhMZ4LYdTSVvTatQwxT0aQjfqvIAr-0t2IlFmaw_8I9aLd21iTA8-QGflss7ObVPLn6gwkJr6CeYoQ2goc5y5wfpZPn0J-zASsCpxe3uFw_M6dRdE5EBH0uQkxgi-eCWUb8u_74rpB_01avTaY5utXwKS-Gkgtcuqkg7fMnZvPwA1rukFhFIUcMw5-QuozanmRV5QrV1KFcsgo82HBFL_SeJU0qghOZsWI_8UsFPOlqYnQjRUosHGGKEAA" alt="Camera rental gear" class="w-full h-40 object-cover" data-stitch-original-src="0b124dc30d72a57a===../../images/module_rent_gear.jpg">
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-sm">Sample • Rent Pilot</span>
+              <button type="button" onclick="event.stopPropagation(); toggleSave(&#39;opp3&#39;, &#39;Sony Mirrorless + 50mm Lens&#39;, &#39;₹250/day&#39;, this)" aria-label="Save Sony Mirrorless + 50mm Lens" class="save-btn absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_border</span>
+              </button>
+            </div>
+            <div class="p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-brand-purple">Camera Gear</span>
+                <span class="font-mono text-mono-md tabular-nums">₹250/day</span>
+              </div>
+              <h3 class="font-title text-title-md text-light-on-surface">Sony Mirrorless + 50mm Lens</h3>
+              <p class="font-body text-body-md text-light-on-surface-variant">Available • Main Gate pickup</p>
+              <span class="font-label text-label-md text-brand-purple inline-flex items-center gap-1 pt-1">Check Availability <span class="material-symbols-outlined text-label-lg" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article data-id="opp4" data-cat="Tasks" data-title="React Landing Page Fixes" data-price="₹800" data-fee="₹40 platform fee" data-net="₹760" data-avail="Open • 2 days" data-cta="View Task" class="opp-card group rounded-lg bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change overflow-hidden flex flex-col justify-between cursor-pointer" onclick="openDetail(this)">
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAghhTVmXCjkVGLsmMRGi5YEK0q2k_8HqjZUAdV6XjXmCAiZBDUz6rkZyRK3GQyzZsP0iHSC1VttgpN1T6urCLKvOQtWij4BwSg4XXYKlQTq3B_843CA_sAALoyJjx3jtfLZIIjn9grVHusX4kyqldMwC85nqFeoppCmfmdFuP-QbIuvM37b079IdtoWkoaCUrqE7sAUUGv8YfMX8BRAnniHZkysPQHclzHhQgLvrR_KImiUCpT7FsPAPd6PJ70" alt="Student coding on laptop" class="w-full h-40 object-cover" data-stitch-original-src="3b420217532eb031===../../images/module_tasks_coding.jpg">
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-sm">Sample • Tasks</span>
+              <button type="button" onclick="event.stopPropagation(); toggleSave(&#39;opp4&#39;, &#39;React Landing Page Fixes&#39;, &#39;₹800&#39;, this)" aria-label="Save React Landing Page Fixes" class="save-btn absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_border</span>
+              </button>
+            </div>
+            <div class="p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-brand-purple">Web Dev</span>
+                <span class="font-mono text-mono-md tabular-nums">₹800</span>
+              </div>
+              <h3 class="font-title text-title-md text-light-on-surface">React Landing Page Fixes</h3>
+              <p class="font-body text-body-md text-light-on-surface-variant">Open • Est. payout ₹760</p>
+              <span class="font-label text-label-md text-brand-purple inline-flex items-center gap-1 pt-1">View Task <span class="material-symbols-outlined text-label-lg" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article data-id="opp5" data-cat="Partner" data-title="Hackathon Frontend Teammate" data-price="Free" data-fee="No fee" data-net="Campus Meetup" data-avail="Open • Public library" data-cta="View Partner Request" class="opp-card group rounded-lg bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change overflow-hidden flex flex-col justify-between cursor-pointer" onclick="openDetail(this)">
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrALhVLVYhZicWm8vqUHgGLqBDQKTEg6-5W17w5ool5LFf16QdE4Uf5rJip2csoKluOS3qw-8m9GpIy08vKyK0D51qn3GH9HVxVJynj-JTHpRcOPpwPcwbRowx0dRZht5CXibfMah_fVv6xmfSnyq-th7x7aZvFXygosnfQRAHeoMYP4Ci8hO64AB5GcdOuMo35_QHyNroHahJTMfDk6r5WcnTx7x9xXA7bBcL5iyn81juJdJrFLsgYTtqWb7EDLxRc" alt="Campus partner meetup" class="w-full h-40 object-cover" data-stitch-original-src="773eff7b461bc1c4===../../images/module_partner_meetup.jpg">
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-sm">Sample • Partner</span>
+              <button type="button" onclick="event.stopPropagation(); toggleSave(&#39;opp5&#39;, &#39;Hackathon Frontend Teammate&#39;, &#39;Free&#39;, this)" aria-label="Save Hackathon Frontend Teammate" class="save-btn absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_border</span>
+              </button>
+            </div>
+            <div class="p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-brand-purple">Hackathon</span>
+                <span class="font-mono text-mono-md tabular-nums">Free</span>
+              </div>
+              <h3 class="font-title text-title-md text-light-on-surface">Hackathon Frontend Teammate</h3>
+              <p class="font-body text-body-md text-light-on-surface-variant">Open • Public campus meetup</p>
+              <span class="font-label text-label-md text-brand-purple inline-flex items-center gap-1 pt-1">View Partner Request <span class="material-symbols-outlined text-label-lg" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article data-id="opp6" data-cat="Learn" data-title="Figma UI Critique 1:1" data-price="₹200/hr" data-fee="₹20 platform fee" data-net="₹180/hr" data-avail="Slots tomorrow" data-cta="Book a Session" class="opp-card group rounded-lg bg-light-surface-container border border-light-outline shadow-sm hover:-translate-y-1 hover:shadow-md transition-all duration-state-change overflow-hidden flex flex-col justify-between cursor-pointer" onclick="openDetail(this)">
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAq6CxFS9Ob8o_Oo-RabKyUS8lymGvw-VRT2NAE1Pe-BiJaWewreEqP07BBwvayhOEOrCbLyNfOC2y0V7C4zD5UUusGIY9Tja6vG3aoEWv0Gp6beafJ3Ssm1lDbSrcmICFVUI9yo-4r_A23eoqbpWsl7s-n6Bel0lfk5lNbCMnfPHViYQ76kEjEnAv86d2qMHSbwvIaMPBegAD7HprwLUhDXRi17RjJ4vxiVej6AZnGIrHiuZrlMM2k-k-2cCGIvF09k4Q" alt="Student UI designer" class="w-full h-40 object-cover" data-stitch-original-src="373343779af83e60===../../images/student_designer_portrait.jpg">
+              <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange font-label text-label-sm">Sample • Learn</span>
+              <button type="button" onclick="event.stopPropagation(); toggleSave(&#39;opp6&#39;, &#39;Figma UI Critique 1:1&#39;, &#39;₹200/hr&#39;, this)" aria-label="Save Figma UI Critique 1:1" class="save-btn absolute top-3 right-3 w-9 h-9 rounded-full bg-light-surface-container text-light-on-surface shadow-sm grid place-items-center hover:text-brand-purple">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_border</span>
+              </button>
+            </div>
+            <div class="p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-brand-purple">Design</span>
+                <span class="font-mono text-mono-md tabular-nums">₹200/hr</span>
+              </div>
+              <h3 class="font-title text-title-md text-light-on-surface">Figma UI Critique 1:1</h3>
+              <p class="font-body text-body-md text-light-on-surface-variant">Available • Video call</p>
+              <span class="font-label text-label-md text-brand-purple inline-flex items-center gap-1 pt-1">Book a Session <span class="material-symbols-outlined text-label-lg" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 5. Natural Feature Discovery Suggestions (Dismissible) -->
+      <section id="skills" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="nudge-teach" class="rounded-lg bg-brand-lavender text-on-brand-lavender border border-light-outline p-5 flex items-start justify-between gap-4">
+          <div class="flex flex-col gap-1.5">
+            <span class="font-label text-label-sm text-brand-purple uppercase">Discover New Skills</span>
+            <h3 class="font-title text-title-md">Good at a skill? You could teach it too.</h3>
+            <p class="font-body text-body-md text-light-on-surface-variant">Peer tutors set their own hourly rate and teach fellow students 1:1.</p>
+            <button type="button" onclick="document.getElementById(&#39;create-modal&#39;).showModal()" class="mt-2 px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-md w-fit">Teach &amp; Earn →</button>
+          </div>
+          <button type="button" onclick="document.getElementById(&#39;nudge-teach&#39;).remove()" aria-label="Dismiss suggestion" class="p-1 text-light-on-surface-variant hover:text-light-on-surface"><span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span></button>
+        </div>
+
+        <div id="rent-section" class="rounded-lg bg-light-surface-container border border-light-outline p-5 flex items-start justify-between gap-4">
+          <div class="flex flex-col gap-1.5">
+            <span class="font-label text-label-sm text-brand-purple uppercase">Rent Instead of Buying</span>
+            <h3 class="font-title text-title-md">Have equipment you rarely use? List it for rent.</h3>
+            <p class="font-body text-body-md text-light-on-surface-variant">Cameras, scientific calculators, and lab kits are popular for weekend projects.</p>
+            <button type="button" onclick="document.getElementById(&#39;create-modal&#39;).showModal()" class="mt-2 px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-md w-fit">Earn From My Stuff →</button>
+          </div>
+          <button type="button" onclick="document.getElementById(&#39;rent-section&#39;).remove()" aria-label="Dismiss suggestion" class="p-1 text-light-on-surface-variant hover:text-light-on-surface"><span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span></button>
+        </div>
+      </section>
+
+      <!-- 6. Saved Opportunities, Recently Viewed, Active Tasks & Messages -->
+      <section id="people" class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Saved & Recently Viewed -->
+        <div id="saved-section" class="rounded-lg bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-title text-title-lg">Saved &amp; Recently Viewed</h2>
+            <span id="saved-badge" class="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-sm">0 saved</span>
+          </div>
+          <div id="saved-list" class="flex flex-col gap-2.5">
+            <div class="p-4 rounded-md bg-light-surface border border-light-outline-variant text-center flex flex-col items-center gap-2">
+              <span class="material-symbols-outlined text-headline-md text-brand-purple" aria-hidden="true">bookmark_add</span>
+              <p class="font-body text-body-md text-light-on-surface-variant">Tap the bookmark icon on any card to save it for later.</p>
+              <a href="#recommended" class="font-label text-label-md text-brand-purple hover:underline">Discover Opportunities →</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Tasks & Bookings (Honest Empty State for New Users) -->
+        <div id="activity-section" class="rounded-lg bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3">
+          <h2 class="font-title text-title-lg">Active Tasks &amp; Bookings</h2>
+          <div class="p-4 rounded-md bg-light-surface border border-light-outline-variant flex flex-col gap-2.5 flex-1 justify-center">
+            <span class="font-label text-label-sm text-brand-purple uppercase">Nothing active yet</span>
+            <p class="font-body text-body-md text-light-on-surface-variant">Your active tasks, tutoring sessions, and rentals will appear here once you apply, book, or publish a listing.</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" onclick="document.getElementById(&#39;create-modal&#39;).showModal()" class="px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-md">Create My First Listing</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Messages & Notifications -->
+        <div id="messages-section" class="rounded-lg bg-light-surface-container border border-light-outline p-5 shadow-sm flex flex-col gap-3">
+          <h2 class="font-title text-title-lg">Messages &amp; Updates</h2>
+          <div class="p-3.5 rounded-md bg-brand-lavender/60 border border-light-outline-variant flex flex-col gap-1">
+            <span class="font-label text-label-sm text-brand-purple">OUTS11 Welcome</span>
+            <p class="font-body text-body-md text-light-on-surface">Verification is optional while browsing—complete it whenever you&#39;re ready to transact.</p>
+          </div>
+          <div class="p-3.5 rounded-md bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2">
+            <div>
+              <p class="font-title text-label-lg">Sponsored • Campus Chai Co.</p>
+              <span class="font-body text-label-md text-light-on-surface-variant">15% student discount near Main Gate</span>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-light-surface-container border border-light-outline font-label text-label-sm">Sponsored</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Listing Details Modal (Interactive Rupee Transparency) -->
+  <dialog id="detail-modal" class="rounded-lg bg-light-surface-container text-light-on-surface border border-light-outline shadow-lg p-6 max-w-lg w-full">
+    <div class="flex items-start justify-between gap-3 mb-3">
+      <div>
+        <span id="det-cat" class="px-2.5 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-label text-label-sm">Sample</span>
+        <h3 id="det-title" class="font-headline text-headline-md mt-2">Listing Title</h3>
+      </div>
+      <button type="button" onclick="document.getElementById(&#39;detail-modal&#39;).close()" aria-label="Close details" class="p-1 rounded hover:bg-light-surface"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+    </div>
+    <p id="det-avail" class="font-body text-body-md text-light-on-surface-variant mb-4">Availability</p>
+    <div class="p-4 rounded-md bg-light-surface border border-light-outline-variant flex flex-col gap-2 mb-5">
+      <div class="flex justify-between text-body-md"><span>Listed Price</span><span id="det-price" class="font-mono tabular-nums font-bold">₹0</span></div>
+      <div class="flex justify-between text-body-md text-light-on-surface-variant"><span>Transparent Fee</span><span id="det-fee" class="font-mono tabular-nums">₹0</span></div>
+      <div class="flex justify-between text-title-md pt-2 border-t border-light-outline-variant"><span>Estimated Net</span><span id="det-net" class="font-mono tabular-nums text-brand-purple">₹0</span></div>
+    </div>
+    <div class="flex items-center justify-between gap-3">
+      <span class="font-label text-label-sm text-light-on-surface-variant">Simulated prototype action</span>
+      <button type="button" id="det-cta" onclick="confirmSimulatedAction()" class="px-6 py-3 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-lg hover:bg-brand-purple-deep transition-colors">Apply</button>
+    </div>
+  </dialog>
+
+  <!-- Create Listing Modal -->
+  <dialog id="create-modal" class="rounded-lg bg-light-surface-container text-light-on-surface border border-light-outline shadow-lg p-6 max-w-md w-full">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="font-headline text-headline-md">Create a Listing</h3>
+      <button type="button" onclick="document.getElementById(&#39;create-modal&#39;).close()" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+    </div>
+    <div class="grid grid-cols-1 gap-2.5">
+      <button type="button" onclick="simulateCreate(&#39;Task Brief&#39;)" class="p-3.5 rounded-md border border-light-outline hover:border-brand-purple hover:bg-brand-lavender/40 text-left font-title text-title-md flex items-center justify-between"><span>Post a Task</span><span class="font-label text-label-sm text-brand-purple">Tasks</span></button>
+      <button type="button" onclick="simulateCreate(&#39;Skill Offer&#39;)" class="p-3.5 rounded-md border border-light-outline hover:border-brand-purple hover:bg-brand-lavender/40 text-left font-title text-title-md flex items-center justify-between"><span>Offer a Skill</span><span class="font-label text-label-sm text-brand-purple">Tasks</span></button>
+      <button type="button" onclick="simulateCreate(&#39;Peer Tutoring&#39;)" class="p-3.5 rounded-md border border-light-outline hover:border-brand-purple hover:bg-brand-lavender/40 text-left font-title text-title-md flex items-center justify-between"><span>Offer Peer Tutoring</span><span class="font-label text-label-sm text-brand-orange">Learn</span></button>
+      <button type="button" onclick="simulateCreate(&#39;Rental Item&#39;)" class="p-3.5 rounded-md border border-light-outline hover:border-brand-purple hover:bg-brand-lavender/40 text-left font-title text-title-md flex items-center justify-between"><span>List an Item for Rent</span><span class="font-label text-label-sm text-brand-purple">Rent Pilot</span></button>
+      <button type="button" onclick="simulateCreate(&#39;Partner Request&#39;)" class="p-3.5 rounded-md border border-light-outline hover:border-brand-purple hover:bg-brand-lavender/40 text-left font-title text-title-md flex items-center justify-between"><span>Create Partner Request</span><span class="font-label text-label-sm text-brand-purple">Partner</span></button>
+    </div>
+  </dialog>
+
+  <!-- Contextual Top-Right Feedback Card ("All done! How was your experience?") -->
+  <div id="quick-feedback" class="hidden fixed top-5 right-5 z-50 w-80 rounded-lg bg-light-surface-container border border-light-outline shadow-lg p-4 flex-col gap-3">
+    <div class="flex items-start justify-between gap-2">
+      <p class="font-title text-title-md">All done! How was your experience?</p>
+      <button type="button" onclick="dismissQuickFeedback()" aria-label="Dismiss" class="text-light-on-surface-variant hover:text-light-on-surface"><span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span></button>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" onclick="dismissQuickFeedback(); showToast(&#39;Thanks for the feedback!&#39;)" class="px-3 py-1.5 rounded-full bg-success-soft text-on-success-soft font-label text-label-md">Smooth and easy</button>
+      <button type="button" onclick="dismissQuickFeedback(); document.getElementById(&#39;feedback-dialog&#39;).showModal()" class="px-3 py-1.5 rounded-full bg-error-soft text-on-error-soft font-label text-label-md">I faced a problem</button>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed bottom-20 right-6 z-50 px-4 py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight shadow-lg font-label text-label-md"></div>
+
+  <!-- Persistent Universal Feedback Button -->
+  <button type="button" onclick="document.getElementById(&#39;feedback-dialog&#39;).showModal()" aria-label="Feedback" class="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-brand-midnight text-on-brand-midnight shadow-lg hover:bg-brand-purple transition-colors font-label text-label-md">
+    <span class="material-symbols-outlined text-title-md text-brand-orange" aria-hidden="true">rate_review</span>
+    <span>Feedback</span>
+  </button>
+
+  <!-- Full Feedback Modal -->
+  <dialog id="feedback-dialog" class="rounded-lg bg-light-surface-container text-light-on-surface border border-light-outline shadow-lg p-6 max-w-md w-full">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="font-headline text-headline-md">Share Feedback</h3>
+      <button type="button" onclick="document.getElementById(&#39;feedback-dialog&#39;).close()" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+    </div>
+    <form method="dialog" onsubmit="showToast(&#39;Feedback recorded (simulated). Thank you!&#39;)" class="flex flex-col gap-3">
+      <select class="rounded border border-light-outline p-2.5 text-body-md bg-light-surface"><option>UI/UX problem</option><option>Payment problem</option><option>Safety concern</option><option>Feature request</option></select>
+      <textarea rows="3" placeholder="Tell us what happened..." class="rounded border border-light-outline p-2.5 text-body-md bg-light-surface"></textarea>
+      <p class="p-2.5 rounded bg-warning-soft text-on-warning-soft text-label-md">Do not include passwords, OTPs, or card numbers.</p>
+      <button type="submit" class="py-3 rounded-full bg-brand-purple text-on-brand-purple font-label text-label-lg">Submit Feedback</button>
+    </form>
+  </dialog>
+
+  <script>
+    try {
+      const n = localStorage.getItem('outs11_first_name');
+      if (n) {
+        document.getElementById('dash-first-name').textContent = n;
+        document.getElementById('sidebar-user-name').textContent = n;
+      }
+    } catch (_) {}
+
+    function toggleSidebar() {
+      const sb = document.getElementById('desktop-sidebar');
+      const icon = document.getElementById('collapse-icon');
+      sb.classList.toggle('sidebar-collapsed');
+      const collapsed = sb.classList.contains('sidebar-collapsed');
+      sb.classList.toggle('w-64', !collapsed);
+      sb.classList.toggle('w-20', collapsed);
+      icon.textContent = collapsed ? 'chevron_right' : 'chevron_left';
+    }
+
+    let currentCat = 'All';
+    function filterModule(cat) {
+      currentCat = cat;
+      document.querySelectorAll('.filter-pill').forEach(p => {
+        const active = p.dataset.filter === cat;
+        p.className = active
+          ? 'filter-pill px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-label text-label-md transition-colors'
+          : 'filter-pill px-4 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-label text-label-md hover:border-brand-purple transition-colors';
+      });
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const q = (document.getElementById('dash-search').value || '').toLowerCase();
+      let visible = 0;
+      document.querySelectorAll('.opp-card').forEach(c => {
+        const matchCat = currentCat === 'All' || c.dataset.cat === currentCat;
+        const matchQ = !q || c.dataset.title.toLowerCase().includes(q) || c.dataset.cat.toLowerCase().includes(q);
+        const show = matchCat && matchQ;
+        c.classList.toggle('hidden', !show);
+        if (show) visible++;
+      });
+      document.getElementById('match-count').textContent = `${visible} sample listing${visible === 1 ? '' : 's'}`;
+    }
+
+    const savedItems = new Map();
+    function toggleSave(id, title, price, btn) {
+      const icon = btn.querySelector('.material-symbols-outlined');
+      if (savedItems.has(id)) {
+        savedItems.delete(id);
+        icon.textContent = 'bookmark_border';
+        showToast('Removed from Saved');
+      } else {
+        savedItems.set(id, { title, price });
+        icon.textContent = 'bookmark';
+        showToast('Saved to your list ✓');
+        triggerQuickFeedback();
+      }
+      renderSaved();
+    }
+
+    function renderSaved() {
+      const list = document.getElementById('saved-list');
+      document.getElementById('saved-badge').textContent = `${savedItems.size} saved`;
+      if (savedItems.size === 0) {
+        list.innerHTML = '<div class="p-4 rounded-md bg-light-surface border border-light-outline-variant text-center flex flex-col items-center gap-2"><span class="material-symbols-outlined text-headline-md text-brand-purple">bookmark_add</span><p class="font-body text-body-md text-light-on-surface-variant">Tap the bookmark icon on any card to save it for later.</p><a href="#recommended" class="font-label text-label-md text-brand-purple hover:underline">Discover Opportunities →</a></div>';
+        return;
+      }
+      list.innerHTML = '';
+      savedItems.forEach((v) => {
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-md bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2';
+        row.innerHTML = `<span class="font-title text-label-lg truncate">${v.title}</span><span class="font-mono text-mono-md tabular-nums text-brand-purple shrink-0">${v.price}</span>`;
+        list.appendChild(row);
+      });
+    }
+
+    function openDetail(card) {
+      document.getElementById('det-cat').textContent = 'Sample • ' + card.dataset.cat;
+      document.getElementById('det-title').textContent = card.dataset.title;
+      document.getElementById('det-avail').textContent = card.dataset.avail;
+      document.getElementById('det-price').textContent = card.dataset.price;
+      document.getElementById('det-fee').textContent = card.dataset.fee;
+      document.getElementById('det-net').textContent = card.dataset.net;
+      document.getElementById('det-cta').textContent = card.dataset.cta;
+      document.getElementById('detail-modal').showModal();
+    }
+
+    function confirmSimulatedAction() {
+      document.getElementById('detail-modal').close();
+      showToast('Simulated action completed ✓');
+      triggerQuickFeedback();
+    }
+
+    function simulateCreate(kind) {
+      document.getElementById('create-modal').close();
+      showToast(`Opened ${kind} draft (simulated)`);
+      triggerQuickFeedback();
+    }
+
+    function openAdsModal() {
+      showToast('OUTS11 Ads: ₹100/day • Labeled Sponsored');
+    }
+
+    let feedbackDismissed = false;
+    function triggerQuickFeedback() {
+      if (feedbackDismissed) return;
+      const box = document.getElementById('quick-feedback');
+      box.classList.remove('hidden');
+      box.classList.add('flex');
+    }
+    function dismissQuickFeedback() {
+      feedbackDismissed = true;
+      const box = document.getElementById('quick-feedback');
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,6 @@
+{
+  "name": "OUTS11",
+  "description": "College life, upgraded — campus tasks, peer tutoring, gear rentals, and student partnerships.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,274 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'firstName', 'fullName', 'goals', 'verified18Plus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'firstName', 'fullName', 'email', 'goals', 'verified18Plus', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 150))
+        && data.goals is list && data.goals.size() <= 6
+        && (data.goals.size() == 0 || data.goals[0] is string)
+        && data.verified18Plus is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedItem(data, userId, listingId) {
+      return data.keys().hasAll(['userId', 'listingId', 'title', 'category', 'priceLabel', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'listingId', 'title', 'category', 'priceLabel', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.listingId)
+        && data.listingId == listingId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 30
+        && data.createdAt is timestamp;
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'category', 'subTag', 'title', 'description',
+          'priceLabel', 'feeLabel', 'netLabel', 'availability', 'ctaLabel',
+          'imageKey', 'isPublic', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'category', 'subTag', 'title', 'description',
+          'priceLabel', 'feeLabel', 'netLabel', 'availability', 'ctaLabel',
+          'imageKey', 'isPublic', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
+        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.subTag is string && data.subTag.size() >= 1 && data.subTag.size() <= 40
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 500
+        && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 30
+        && data.feeLabel is string && data.feeLabel.size() >= 1 && data.feeLabel.size() <= 40
+        && data.netLabel is string && data.netLabel.size() >= 1 && data.netLabel.size() <= 30
+        && data.availability is string && data.availability.size() >= 1 && data.availability.size() <= 80
+        && data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40
+        && data.imageKey in ['video_editing', 'tutoring', 'rent_gear', 'coding', 'partner', 'design', 'cafe']
+        && data.isPublic is bool
+        && data.status in ['open', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll([
+          'userId', 'listingId', 'title', 'category', 'priceLabel',
+          'netLabel', 'actionType', 'status', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'listingId', 'title', 'category', 'priceLabel',
+          'netLabel', 'actionType', 'status', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && isValidId(data.listingId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 30
+        && data.netLabel is string && data.netLabel.size() >= 1 && data.netLabel.size() <= 30
+        && data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 40
+        && data.status in ['active', 'completed', 'cancelled']
+        && data.note is string && data.note.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdCampaign(data) {
+      return data.keys().hasAll(['ownerId', 'businessName', 'offerText', 'dailyBudgetInr', 'days', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'businessName', 'offerText', 'dailyBudgetInr', 'days', 'status', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 80
+        && data.offerText is string && data.offerText.size() >= 4 && data.offerText.size() <= 140
+        && data.dailyBudgetInr is number && data.dailyBudgetInr >= 100 && data.dailyBudgetInr <= 5000
+        && data.days is number && data.days >= 1 && data.days <= 30
+        && data.status in ['active', 'paused']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['userId', 'category', 'message', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'category', 'message', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.category in ['UI/UX problem', 'Payment problem', 'Safety concern', 'Feature request']
+        && data.message is string && data.message.size() >= 3 && data.message.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Users (PII-protected: strictly owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'fullName', 'goals', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      // Saved bookmarks subcollection (Master Gate checks parent /users/{userId})
+      match /saved/{listingId} {
+        allow get: if isValidId(userId) && isValidId(listingId) && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isValidId(userId) && isOwner(userId)
+          && resource.data.userId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(listingId)
+          && isOwner(userId)
+          && isValidSavedItem(incoming(), userId, listingId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId) && isValidId(listingId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // Public Marketplace Listings (zero PII)
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId) && (
+        existing().isPublic == true ||
+        (isSignedIn() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if resource.data.isPublic == true || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'open'
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'priceLabel', 'feeLabel', 'netLabel', 'availability', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isPublic', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(listingId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Student Activities (applications, tutoring bookings, rentals, partner requests)
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(activityId)
+        && isValidActivity(incoming())
+        && existing().userId == request.auth.uid
+        && existing().status == 'active'
+        && incoming().userId == existing().userId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidId(activityId)
+        && existing().userId == request.auth.uid;
+    }
+
+    // OUTS11 Ads Campaigns
+    match /adCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(campaignId)
+        && isValidAdCampaign(incoming())
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(campaignId)
+        && isValidAdCampaign(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isVerifiedUser()
+        && isValidId(campaignId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // User Feedback
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(feedbackId)
+        && isValidFeedback(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

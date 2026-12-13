@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-brand-purple: #7138EF;
+  --color-on-brand-purple: #FFFFFF;
+  --color-brand-purple-deep: #5B21D6;
+  --color-on-brand-purple-deep: #FFFFFF;
+  --color-brand-orange: #FF8500;
+  --color-on-brand-orange: #17131F;
+  --color-brand-lavender: #E8DCFF;
+  --color-on-brand-lavender: #17131F;
+  --color-brand-midnight: #17131F;
+  --color-on-brand-midnight: #FFF8ED;
+  --color-brand-cream: #FFF8ED;
+  --color-on-brand-cream: #17131F;
+
+  --color-success: #16A34A;
+  --color-on-success: #FFFFFF;
+  --color-success-soft: #DCFCE7;
+  --color-on-success-soft: #14532D;
+
+  --color-warning: #F59E0B;
+  --color-on-warning: #17131F;
+  --color-warning-soft: #FEF3C7;
+  --color-on-warning-soft: #78350F;
+
+  --color-error: #DC2626;
+  --color-on-error: #FFFFFF;
+  --color-error-soft: #FEE2E2;
+  --color-on-error-soft: #7F1D1D;
+
+  --color-light-primary: #7138EF;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #E8DCFF;
+  --color-light-on-primary-container: #17131F;
+  --color-light-surface: #FFF8ED;
+  --color-light-surface-container: #FFFFFF;
+  --color-light-surface-container-low: #E8DCFF;
+  --color-light-surface-container-high: #F3EADF;
+  --color-light-on-surface: #17131F;
+  --color-light-on-surface-variant: #574F6B;
+  --color-light-outline: #D8CEE8;
+  --color-light-outline-variant: #ECE4F6;
+
+  --color-dark-primary: #7138EF;
+  --color-dark-on-primary: #FFFFFF;
+  --color-dark-primary-container: #5B21D6;
+  --color-dark-on-primary-container: #FFF8ED;
+  --color-dark-surface: #17131F;
+  --color-dark-surface-container: #211C2D;
+  --color-dark-surface-container-low: #2A2339;
+  --color-dark-surface-container-high: #372E4A;
+  --color-dark-on-surface: #FFF8ED;
+  --color-dark-on-surface-variant: #C9C0DC;
+  --color-dark-outline: #443A5C;
+  --color-dark-outline-variant: #312945;
+
+  --font-display: var(--font-outfit), sans-serif;
+  --font-headline: var(--font-outfit), sans-serif;
+  --font-title: var(--font-plus-jakarta), sans-serif;
+  --font-body: var(--font-plus-jakarta), sans-serif;
+  --font-label: var(--font-plus-jakarta), sans-serif;
+  --font-mono: var(--font-spline-mono), monospace;
+}
+
+@keyframes floatCard {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.float-slow {
+  animation: floatCard 5s ease-in-out infinite;
+}
+
+.float-delay {
+  animation: floatCard 6s ease-in-out 1.2s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float-slow,
+  .float-delay {
+    animation: none;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
