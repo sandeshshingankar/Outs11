@@ -1,5 +1,3 @@
-import { auth } from './firebase';
-
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -9,45 +7,29 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+export const FRIENDLY_GENERIC_ERROR = 'Something went wrong. Please try again.';
+
+export function getFriendlyFirestoreMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('offline') || lower.includes('network') || lower.includes('unavailable')) {
+    return 'You appear to be offline. Check your connection and try again.';
+  }
+  if (lower.includes('quota')) {
+    return 'Service is temporarily busy. Please try again shortly.';
+  }
+  return FRIENDLY_GENERIC_ERROR;
 }
 
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  _path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || 'unknown')
+      : 'unknown';
+  console.error(`[OUTS11 Data Sync] ${operationType} failed (${code}).`);
+  throw new Error(getFriendlyFirestoreMessage(error));
 }

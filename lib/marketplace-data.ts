@@ -13,63 +13,99 @@ export type ImageKey =
   | 'cafe';
 
 export const STITCH_IMAGES = {
-  studentCreator:
-    'https://lh3.googleusercontent.com/aida/ALJJyrAquJuhYQ1qtxYeb4M9p1evMGwJtWCVGJ2ygh7iaZnW7JX28E4Ec_fBmGiODE-tyhfYO63zJ04LrlTF_fp1Ay04Slr46i5U0LNC5hGnbn1KBKLZMk6r1BET_2kBsB5WyDfZBuJiJAU0vwf5Mwuy9UVzmRuV2QxnkxRUQU_MP1UK_2Fa0QZCfT0x1A9qdOZ6J-2nuGF2XZugkjZ-bhFPKNLjw1VqwS8S1yhQqqR2VLkAeBXdq2dkFsHvzIwsRxexjw',
-  campusCollab:
-    'https://lh3.googleusercontent.com/aida/ALJJyrDhDWpiUwrWoeOWW2LVd3dHEA1FV9-cKavJFWMw7n1A9Hsu2ncnc7pDGL3U4NJUY98eD03ilizO1a3dgnNOJv5MIw4n890s_-JoxyD3ZQSYPtcBR400Xs3a7BEJgpHOcU909z-ZsRdabjQw2sF6WVX_PVsmvR8_c6oaBpbvHAsCsiqBQof8WdlG954SEMMQv59p6GBsevMmCF2pH-IKlaHXWy5Ew5mO2ZnLKvnjZrlIjOFGyg2638epQ0dLPgs',
-  designerPortrait:
-    'https://lh3.googleusercontent.com/aida/ALJJyrAq6CxFS9Ob8o_Oo-RabKyUS8lymGvw-VRT2NAE1Pe-BiJaWewreEqP07BBwvayhOEOrCbLyNfOC2y0V7C4zD5UUusGIY9Tja6vG3aoEWv0Gp6beafJ3Ssm1lDbSrcmICFVUI9yo-4r_A23eoqbpWsl7s-n6Bel0lfk5lNbCMnfPHViYQ76kEjEnAv86d2qMHSbwvIaMPBegAD7HprwLUhDXRi17RjJ4vxiVej6AZnGIrHiuZrlMM2k-k-2cCGIvF09k4Q',
-  learnTutoring:
-    'https://lh3.googleusercontent.com/aida/ALJJyrAd4aJBbNzjfS4TdJMgCuF_HV9ZfCIwVEy2N0knAEFr2VFMInuJ1DK2FXajJ13K4ukmQBYq2Szx6F8aaoHncotwibCFnHeYSj3FzaJerrX7VMjl4EPzl_yMPbFdR19yfkQutKKzfnfYPqrE9M18YIxP9hIgna4LAwNhz0scXaIauh_jnY82w-PbADUwdC1M4PD7jZcY1gQVahEaZllda2L42P0n4YhMgu-TQoxWdFhFgJDiKPnYHmcqOU4q8nBGEL0',
-  videoEditing:
-    'https://lh3.googleusercontent.com/aida/ALJJyrCxjQvB12si5osENYOv2RfFuk7hgh02-DC_C9C58wb2IQtkn8UcIYRvL9J-vz3bkScPu6HFQiTulvoEFoW2nJsni328DP_JmFKjs7UMvxzxQfz6xU3Mc8gFP3kaJPNxSA8jXVvr5MNkRg7goR2Q4fCB-vpCH_8hoeRcPPv7yxi11DO34_o2jpLDrf7L3enxda7WydiamI5uqH-eD-tP5GgDdE_-UP09qfqVR1xU9w21620n2kiPTRvRYzJ_PJA',
-  partnerMeetup:
-    'https://lh3.googleusercontent.com/aida/ALJJyrALhVLVYhZicWm8vqUHgGLqBDQKTEg6-5W17w5ool5LFf16QdE4Uf5rJip2csoKluOS3qw-8m9GpIy08vKyK0D51qn3GH9HVxVJynj-JTHpRcOPpwPcwbRowx0dRZht5CXibfMah_fVv6xmfSnyq-th7x7aZvFXygosnfQRAHeoMYP4Ci8hO64AB5GcdOuMo35_QHyNroHahJTMfDk6r5WcnTx7x9xXA7bBcL5iyn81juJdJrFLsgYTtqWb7EDLxRc',
-  rentGear:
-    'https://lh3.googleusercontent.com/aida/ALJJyrAhMZ4LYdTSVvTatQwxT0aQjfqvIAr-0t2IlFmaw_8I9aLd21iTA8-QGflss7ObVPLn6gwkJr6CeYoQ2goc5y5wfpZPn0J-zASsCpxe3uFw_M6dRdE5EBH0uQkxgi-eCWUb8u_74rpB_01avTaY5utXwKS-Gkgtcuqkg7fMnZvPwA1rukFhFIUcMw5-QuozanmRV5QrV1KFcsgo82HBFL_SeJU0qghOZsWI_8UsFPOlqYnQjRUosHGGKEAA',
-  adsCafe:
-    'https://lh3.googleusercontent.com/aida/ALJJyrABmFy7j419CVr_k_22vjR8bHgGzev5jcYRKvYHOIv96AYnX5WDB1l3K-TpbE_mOvvHjb83MToFd4cD6clUi6qW6nLAby35eJv158QNfFcAHeWS54vf86yocJhd7g95sQvibejMi3fqCX2aBkhILeJbVs_n4XEbER0S1qQOI9gIw5YdEer0vaQUv4xTK9ouO8TYLIrh7sn_Op5wbLLKFivtM_zOEjDdjQCJaI3DQBlU4eEP1av2Mkeh91Y',
-  tasksCoding:
-    'https://lh3.googleusercontent.com/aida/ALJJyrAghhTVmXCjkVGLsmMRGi5YEK0q2k_8HqjZUAdV6XjXmCAiZBDUz6rkZyRK3GQyzZsP0iHSC1VttgpN1T6urCLKvOQtWij4BwSg4XXYKlQTq3B_843CA_sAALoyJjx3jtfLZIIjn9grVHusX4kyqldMwC85nqFeoppCmfmdFuP-QbIuvM37b079IdtoWkoaCUrqE7sAUUGv8YfMX8BRAnniHZkysPQHclzHhQgLvrR_KImiUCpT7FsPAPd6PJ70',
+  studentCreator: '/images/campus_design_creative.jpg',
+  campusCollab: '/images/campus_peer_tutoring.jpg',
+  designerPortrait: '/images/campus_design_creative.jpg',
+  learnTutoring: '/images/campus_peer_tutoring.jpg',
+  videoEditing: '/images/campus_video_reel.jpg',
+  partnerMeetup: '/images/campus_hackathon_team.jpg',
+  rentGear: '/images/campus_gear_study_kit.jpg',
+  adsCafe: '/images/campus_hackathon_team.jpg',
+  tasksCoding: '/images/campus_coding_task.jpg',
 } as const;
 
 export const IMAGE_BY_KEY: Record<ImageKey, { src: string; alt: string; attribution: string }> = {
   video_editing: {
     src: STITCH_IMAGES.videoEditing,
-    alt: 'Student editing video reel on campus',
-    attribution: 'OUTS11 Stitch Editorial Asset (Video Editing)',
+    alt: 'Student editing campus event video reel on laptop',
+    attribution: 'OUTS11 Local Campus Visual',
   },
   tutoring: {
     src: STITCH_IMAGES.learnTutoring,
-    alt: 'Peer tutoring session on campus',
-    attribution: 'OUTS11 Stitch Editorial Asset (Peer Tutoring)',
+    alt: 'Indian college students collaborating in peer tutoring session',
+    attribution: 'OUTS11 Local Campus Visual',
   },
   rent_gear: {
     src: STITCH_IMAGES.rentGear,
-    alt: 'Illustrative camera and tripod rental gear (Example only — live listings require actual user photos)',
-    attribution: 'OUTS11 Stitch Editorial Asset (Rental Example)',
+    alt: 'Example camera and study gear kit (live listings require real photos)',
+    attribution: 'OUTS11 Local Campus Visual',
   },
   coding: {
     src: STITCH_IMAGES.tasksCoding,
-    alt: 'Student coding on laptop',
-    attribution: 'OUTS11 Stitch Editorial Asset (Coding Task)',
+    alt: 'College student coding web project on laptop',
+    attribution: 'OUTS11 Local Campus Visual',
   },
   partner: {
     src: STITCH_IMAGES.partnerMeetup,
-    alt: 'Campus partner meetup',
-    attribution: 'OUTS11 Stitch Editorial Asset (Partner Meetup)',
+    alt: 'Indian college students teaming up for a campus hackathon',
+    attribution: 'OUTS11 Local Campus Visual',
   },
   design: {
     src: STITCH_IMAGES.designerPortrait,
-    alt: 'Student UI designer',
-    attribution: 'OUTS11 Stitch Editorial Asset (UI Design)',
+    alt: 'Student designer creating posters and UI work on campus',
+    attribution: 'OUTS11 Local Campus Visual',
   },
   cafe: {
     src: STITCH_IMAGES.adsCafe,
-    alt: 'Campus coffee shop and student workspace',
-    attribution: 'OUTS11 Stitch Editorial Asset (Local Business Ad)',
+    alt: 'Campus student collaboration and promotion spot',
+    attribution: 'OUTS11 Local Campus Visual',
   },
 };
+
+export function inferListingMetadata(
+  category: ModuleCategory,
+  title: string,
+  description: string
+): { subTag: string; imageKey: ImageKey; requiredSkills: string[] } {
+  const haystack = `${title} ${description}`.toLowerCase();
+
+  if (category === 'Rent') {
+    const isCamera = /camera|dslr|sony|canon|lens|tripod|gimbal|mic/.test(haystack);
+    return {
+      subTag: isCamera ? 'Camera Gear' : 'Campus Gear',
+      imageKey: 'rent_gear',
+      requiredSkills: [],
+    };
+  }
+
+  if (category === 'Learn') {
+    const isDesign = /figma|design|ui|ux|illustrator|canva|video/.test(haystack);
+    const isCode = /python|java|c\+\+|dsa|react|code|web|ml|ai|sql/.test(haystack);
+    return {
+      subTag: isDesign ? 'Design' : isCode ? 'Coding & DSA' : 'Peer Tutoring',
+      imageKey: isDesign ? 'design' : 'tutoring',
+      requiredSkills: [],
+    };
+  }
+
+  if (category === 'Partner') {
+    const isHackathon = /hack|sih|build|app|startup|team/.test(haystack);
+    return {
+      subTag: isHackathon ? 'Hackathon' : 'Campus Meetup',
+      imageKey: 'partner',
+      requiredSkills: [],
+    };
+  }
+
+  // Tasks
+  const isVideo = /video|reel|edit|premiere|after effects|shoot|vlog/.test(haystack);
+  const isDesign = /poster|design|figma|logo|flyer|canva|ui|ux/.test(haystack);
+  return {
+    subTag: isVideo ? 'Video Editing' : isDesign ? 'Design' : 'Coding & Tasks',
+    imageKey: isVideo ? 'video_editing' : isDesign ? 'design' : 'coding',
+    requiredSkills: [],
+  };
+}
 
 export interface OpportunityItem {
   id: string;
@@ -100,9 +136,29 @@ export interface OpportunityItem {
   imageKey: ImageKey;
   attachments?: UploadedAttachment[];
   coverFileId?: string;
+  campusArea?: string;
+  fundingStatus?:
+    | 'not_required'
+    | 'unpaid'
+    | 'dev_mock_paid'
+    | 'dev_mock_refunded'
+    | 'verified'
+    | 'refund_processing'
+    | 'refunded';
+  fundingGateway?: 'none' | 'dev_mock' | 'razorpay_test' | 'razorpay_live';
+  fundingOrderId?: string;
+  fundingPaymentId?: string;
   isPublic?: boolean;
   isPaused?: boolean;
-  status?: 'draft' | 'open' | 'paused' | 'in_progress' | 'completed' | 'cancelled' | 'closed';
+  status?:
+    | 'draft'
+    | 'awaiting_payment'
+    | 'open'
+    | 'paused'
+    | 'in_progress'
+    | 'completed'
+    | 'cancelled'
+    | 'closed';
   isSample?: boolean;
 }
 
@@ -177,10 +233,7 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     badgeLabel: 'Sample • Tasks',
     subTag: 'Design & Video',
     title: 'Campus Fest Poster & Reel',
-    description:
-      'Create an Instagram reel (45–60s) and A3 event poster kit for the annual cultural fest kickoff.',
-    requiredSkills: ['Premiere Pro', 'Canva', 'Motion'],
-    deliverables: '1 MP4 Reel + 2 A3 print-ready PDFs',
+    description: '45–60s Instagram reel and A3 event poster kit for the cultural fest.',
     deadline: 'Due in 3 days',
     deliveryMethod: 'Hybrid',
     baseAmountPaise: 100000,
@@ -190,26 +243,25 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     providerPayoutPaise: 95000,
     platformRevenuePaise: 10000,
     price: '₹1,000',
-    fee: '5% customer (₹50) + 5% provider (₹50)',
+    fee: '5% customer + 5% provider',
     net: '₹950',
-    avail: 'Open • Due in 3 days',
-    subtitle: 'Open • Provider payout ₹950',
-    cta: 'Apply for Task',
+    avail: 'Due in 3 days',
+    subtitle: 'Due in 3 days · You earn ₹950',
+    cta: 'Apply',
     imageKey: 'video_editing',
+    campusArea: 'Main Campus',
     isSample: true,
-    ownerName: 'Cultural Council (Example)',
+    ownerName: 'Cultural Council',
     status: 'open',
   },
   {
     id: 'opp2',
     cat: 'Learn',
+    listingMode: 'offer',
     badgeLabel: 'Sample • Learn',
     subTag: 'Peer Tutoring',
-    title: 'Python & DSA 1:1 Peer Session',
-    description:
-      'Hands-on walkthrough of recursion, graphs, and mock coding interview questions with a senior CS mentor.',
-    requiredSkills: ['Python', 'Data Structures'],
-    deliverables: '1-hour live session + practice PDFs',
+    title: 'Python & DSA 1:1 Session',
+    description: 'Hands-on walkthrough of recursion, graphs, and coding interview prep.',
     deadline: 'This week',
     deliveryMethod: 'Online',
     baseAmountPaise: 25000,
@@ -222,22 +274,22 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     fee: '5% learner + 5% tutor',
     net: '₹237.50/hr',
     avail: 'Slots this week',
-    subtitle: 'Available • Online or Library',
-    cta: 'Book a Session',
+    subtitle: 'Slots this week · Online or Library',
+    cta: 'Book Session',
     imageKey: 'tutoring',
+    campusArea: 'Central Library',
     isSample: true,
-    ownerName: 'Aarav M. (Example)',
+    ownerName: 'Aarav M.',
     status: 'open',
   },
   {
     id: 'opp3',
     cat: 'Rent',
-    badgeLabel: 'Sample • Rent Pilot',
+    listingMode: 'offer',
+    badgeLabel: 'Sample • Rent',
     subTag: 'Camera Gear',
     title: 'Sony Mirrorless + 50mm Lens',
-    description:
-      'Example listing: Includes 2 charged batteries, 64GB SD card, and compact tripod. Live rentals require actual owner-uploaded photos.',
-    deliverables: 'Camera kit + handover condition check',
+    description: 'Includes 2 batteries, 64GB SD card, and compact tripod. Main Gate pickup.',
     deadline: 'Fri–Sun',
     deliveryMethod: 'On-Campus',
     baseAmountPaise: 25000,
@@ -249,24 +301,22 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     price: '₹250/day',
     fee: '5% renter + 5% lender',
     net: '₹237.50/day',
-    avail: 'Available Fri–Sun • Main Gate',
-    subtitle: 'Available • Main Gate pickup',
-    cta: 'Check Availability',
+    avail: 'Fri–Sun • Main Gate',
+    subtitle: 'Fri–Sun • Main Gate',
+    cta: 'Rent Item',
     imageKey: 'rent_gear',
+    campusArea: 'Main Gate',
     isSample: true,
-    ownerName: 'Rohan K. (Example)',
+    ownerName: 'Rohan K.',
     status: 'open',
   },
   {
     id: 'opp4',
     cat: 'Tasks',
     badgeLabel: 'Sample • Tasks',
-    subTag: 'Web Dev',
+    subTag: 'Coding',
     title: 'React Landing Page Fixes',
-    description:
-      'Fix mobile responsive grid alignment and add accessible form validation on a 3-section club showcase.',
-    requiredSkills: ['React', 'Tailwind CSS', 'TypeScript'],
-    deliverables: 'GitHub PR + responsive screenshots',
+    description: 'Fix mobile grid alignment and form validation on a 3-section club page.',
     deadline: 'Due in 2 days',
     deliveryMethod: 'Online',
     baseAmountPaise: 80000,
@@ -276,14 +326,15 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     providerPayoutPaise: 76000,
     platformRevenuePaise: 8000,
     price: '₹800',
-    fee: '5% customer (₹40) + 5% provider (₹40)',
+    fee: '5% customer + 5% provider',
     net: '₹760',
-    avail: 'Open • 2 days',
-    subtitle: 'Open • Provider payout ₹760',
-    cta: 'Apply for Task',
+    avail: 'Due in 2 days',
+    subtitle: 'Due in 2 days · You earn ₹760',
+    cta: 'Apply',
     imageKey: 'coding',
+    campusArea: 'Tech Block',
     isSample: true,
-    ownerName: 'Dev Club (Example)',
+    ownerName: 'Dev Club',
     status: 'open',
   },
   {
@@ -292,10 +343,7 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     badgeLabel: 'Sample • Partner',
     subTag: 'Hackathon',
     title: 'Hackathon Frontend Teammate',
-    description:
-      'Looking for 1 UI/Next.js builder to join our 3-person Smart India Hackathon team. Meets at Central Library.',
-    requiredSkills: ['Next.js', 'Figma'],
-    deliverables: 'Team sprint collaboration',
+    description: 'Looking for 1 UI/Next.js builder for our 3-person Smart India Hackathon team.',
     deadline: 'This weekend',
     deliveryMethod: 'On-Campus',
     baseAmountPaise: 0,
@@ -305,26 +353,25 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     providerPayoutPaise: 0,
     platformRevenuePaise: 0,
     price: 'Free',
-    fee: '₹0 fee (Free campus partner)',
-    net: 'Campus Meetup',
-    avail: 'Open • Public library',
-    subtitle: 'Open • Public campus meetup',
-    cta: 'Join Partner Request',
+    fee: '₹0 fee',
+    net: 'Free',
+    avail: 'This weekend • Library',
+    subtitle: 'This weekend • Free collab',
+    cta: 'Join Team',
     imageKey: 'partner',
+    campusArea: 'Central Library',
     isSample: true,
-    ownerName: 'Ananya S. (Example)',
+    ownerName: 'Ananya S.',
     status: 'open',
   },
   {
     id: 'opp6',
     cat: 'Learn',
+    listingMode: 'offer',
     badgeLabel: 'Sample • Learn',
     subTag: 'Design',
     title: 'Figma UI Critique 1:1',
-    description:
-      'Portfolio and mobile flow critique with auto-layout polish and component token cleanup.',
-    requiredSkills: ['Figma', 'UI Systems'],
-    deliverables: '45-min video review + notes PDF',
+    description: 'Portfolio and mobile flow critique with auto-layout polish.',
     deadline: 'Tomorrow',
     deliveryMethod: 'Online',
     baseAmountPaise: 20000,
@@ -336,12 +383,13 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     price: '₹200/hr',
     fee: '5% learner + 5% tutor',
     net: '₹190/hr',
-    avail: 'Slots tomorrow',
-    subtitle: 'Available • Video call',
-    cta: 'Book a Session',
+    avail: 'Tomorrow',
+    subtitle: 'Slots tomorrow · Video call',
+    cta: 'Book Session',
     imageKey: 'design',
+    campusArea: 'Design Studio',
     isSample: true,
-    ownerName: 'Diya R. (Example)',
+    ownerName: 'Diya R.',
     status: 'open',
   },
 ];
@@ -359,45 +407,45 @@ export const GOAL_DETAILS: Record<
   }
 > = {
   earn: {
-    eyebrow: 'Sample Match • Tasks',
+    eyebrow: 'Sample • Tasks',
     title: 'Campus Fest Poster & Reel (₹1,000)',
-    desc: 'Next action: Browse open tasks, review brief details, and submit your proposal with portfolio files.',
+    desc: 'Apply to campus gigs with clear upfront earnings.',
     cta: 'Find Paid Tasks',
     targetFilter: 'Tasks',
   },
   hire: {
-    eyebrow: 'Next Action • Post a Task',
-    title: 'Publish a 4-step task brief in 2 minutes',
-    desc: 'Set your rupee budget, attach references, review transparent 5% + 5% fees, and compare applicants.',
+    eyebrow: 'Next • Post a Task',
+    title: 'Post a task in seconds',
+    desc: 'Set your budget, review the total, pay securely, and pick a student.',
     cta: 'Post a Task',
     targetFilter: 'Tasks',
   },
   learn: {
-    eyebrow: 'Sample Match • Learn',
+    eyebrow: 'Sample • Learn',
     title: 'Python & DSA 1:1 Peer Session (₹250/hr)',
-    desc: 'Next action: Pick a verified peer tutor and access session-specific PDFs and study notes.',
-    cta: 'Learn Something New',
+    desc: 'Learn 1:1 from senior students on your campus.',
+    cta: 'Find a Tutor',
     targetFilter: 'Learn',
   },
   teach: {
-    eyebrow: 'Next Action • Peer Tutor',
-    title: 'Share what you know & set your hourly rate',
-    desc: 'Upload your tutor intro media and study materials, and teach fellow students 1:1.',
-    cta: 'Teach & Earn',
+    eyebrow: 'Next • Teach',
+    title: 'Teach what you know 1:1',
+    desc: 'Set your hourly rate and availability in one quick step.',
+    cta: 'Start Teaching',
     targetFilter: 'Learn',
   },
   rent: {
-    eyebrow: 'Sample Match • Rent Pilot',
+    eyebrow: 'Sample • Rent',
     title: 'Sony Mirrorless + 50mm (₹250/day)',
-    desc: 'Next action: Rent campus gear or list your own with mandatory real product photos.',
-    cta: 'Explore Rent Pilot',
+    desc: 'Rent campus gear for a day or list your own with real photos.',
+    cta: 'Explore Rentals',
     targetFilter: 'Rent',
   },
   partner: {
-    eyebrow: 'Sample Match • Partner',
-    title: 'Smart India Hackathon Frontend Teammate',
-    desc: 'Next action: Attach hackathon posters or project briefs and find teammates on campus.',
-    cta: 'Find My People',
+    eyebrow: 'Sample • Partner',
+    title: 'Hackathon Frontend Teammate',
+    desc: 'Find teammates for hackathons, clubs, and campus projects.',
+    cta: 'Find Partners',
     targetFilter: 'Partner',
   },
 };
@@ -405,19 +453,19 @@ export const GOAL_DETAILS: Record<
 export const TOUR_STEPS = [
   {
     title: 'OUTS11 Tasks',
-    body: 'Post a 4-step task brief with attachments or apply to campus gigs with transparent 5% + 5% rupee pricing.',
+    body: 'Post paid tasks or apply to gigs with clear upfront ₹ pricing.',
   },
   {
     title: 'OUTS11 Learn',
-    body: 'Book 1:1 peer tutoring with fellow students and share session-locked PDFs, notes, and slides.',
+    body: 'Teach or book 1:1 peer sessions with shared study files.',
   },
   {
     title: 'OUTS11 Rent & Partner',
-    body: 'List or rent campus gear with real product & handover condition photos, or team up for hackathons.',
+    body: 'Rent gear with real photos or team up for hackathons.',
   },
   {
-    title: 'OUTS11 Ads & Safety',
-    body: 'Businesses advertise at ₹100/day (+ GST) after moderation review, clearly labeled Sponsored.',
+    title: 'OUTS11 Ads',
+    body: 'Promote on campus from ₹100/day after moderation approval.',
   },
 ];
 
@@ -428,33 +476,33 @@ export const POLICY_SUMMARIES: Record<
   safety: {
     title: 'Safety & Community Guidelines',
     points: [
-      'OUTS11 is strictly for 18+ college students. Google login alone does not verify student status—college ID verification is reviewed separately.',
-      'Academic cheating, exam impersonation, student lending, and prohibited items are blocked.',
-      'Report and block tools are available across listings, chat messages, ads, and attachments.',
+      'OUTS11 is for 18+ college students. Student ID verification is reviewed separately from login.',
+      'Academic cheating, exam proxy work, lending, and prohibited items are not allowed.',
+      'Report and block tools are available across listings, chat messages, and ads.',
     ],
   },
   fees: {
     title: 'Fee & Refund Policy',
     points: [
-      'Paid Tasks, Learn, Rent, and paid Partner engagements apply a transparent 5% customer fee + 5% provider fee on the base amount.',
-      'Free campus Partner meetups carry ₹0 fees. OUTS11 Ads cost ₹100/day base plus applicable taxes before payment.',
-      'Normal cancellations before performer selection carry a ₹0 cancellation fee.',
+      'Paid Tasks, Learn, Rent, and paid Partner gigs include a 5% customer fee and 5% provider fee.',
+      'Free campus Partner meetups have ₹0 fees. OUTS11 Ads start at ₹100/day plus 18% GST.',
+      'Cancelling a funded task before selecting a performer gives a full refund with ₹0 cancellation fee.',
     ],
   },
   privacy: {
     title: 'Privacy (DPDP Act 2023 Aligned)',
     points: [
-      'Only minimal student profile data is collected, with explicit 18+ and policy consent.',
-      'Public images strip EXIF/location metadata automatically; private chat, dispute, and verification files are restricted to authorized participants and admins.',
-      'You can update your profile or report privacy concerns anytime.',
+      'Only essential profile details are stored with your 18+ consent.',
+      'Public photos strip EXIF location metadata automatically; chat and dispute files stay private.',
+      'You can update your profile or request support anytime.',
     ],
   },
   grievance: {
     title: 'Grievance & Student Support',
     points: [
-      'Use the persistent Feedback button anywhere in OUTS11 to attach screenshots or flag issues.',
-      'Dispute evidence is private to transaction participants and platform administrators.',
-      'Never share passwords, OTPs, or card numbers in feedback or chat messages.',
+      'Use Feedback anywhere in OUTS11 to attach a screenshot or report a bug.',
+      'Dispute files are visible only to transaction participants and platform admins.',
+      'Never share passwords, OTPs, or card details in chat.',
     ],
   },
 };

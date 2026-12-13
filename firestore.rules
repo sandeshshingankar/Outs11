@@ -112,8 +112,9 @@ service cloud.firestore {
           'baseAmountPaise', 'customerFeePaise', 'providerFeePaise',
           'customerTotalPaise', 'providerPayoutPaise', 'platformRevenuePaise',
           'priceLabel', 'feeLabel', 'netLabel', 'availability', 'ctaLabel',
-          'imageKey', 'attachments', 'coverFileId', 'isPublic', 'isPaused',
-          'moderationStatus', 'status', 'createdAt', 'updatedAt'
+          'imageKey', 'attachments', 'coverFileId', 'campusArea',
+          'fundingStatus', 'fundingGateway', 'fundingOrderId', 'fundingPaymentId',
+          'isPublic', 'isPaused', 'moderationStatus', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
@@ -140,12 +141,30 @@ service cloud.firestore {
         && data.imageKey in ['video_editing', 'tutoring', 'rent_gear', 'coding', 'partner', 'design', 'cafe']
         && isValidAttachmentList(data.attachments, 8)
         && (!('coverFileId' in data) || (data.coverFileId is string && data.coverFileId.size() <= 128))
+        && (!('campusArea' in data) || (data.campusArea is string && data.campusArea.size() <= 100))
+        && (!('fundingStatus' in data) || data.fundingStatus in ['not_required', 'unpaid', 'dev_mock_paid', 'dev_mock_refunded', 'verified', 'refund_processing', 'refunded'])
+        && (!('fundingGateway' in data) || data.fundingGateway in ['none', 'dev_mock', 'razorpay_test', 'razorpay_live'])
+        && (!('fundingOrderId' in data) || (data.fundingOrderId is string && data.fundingOrderId.size() <= 128))
+        && (!('fundingPaymentId' in data) || (data.fundingPaymentId is string && data.fundingPaymentId.size() <= 128))
         && data.isPublic is bool
         && data.isPaused is bool
         && data.moderationStatus in ['approved', 'pending', 'rejected']
-        && data.status in ['draft', 'open', 'paused', 'in_progress', 'completed', 'cancelled', 'closed']
+        && data.status in ['draft', 'awaiting_payment', 'open', 'paused', 'in_progress', 'completed', 'cancelled', 'closed']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isPaidTaskPublicationAllowed(data) {
+      return (
+        !(data.status in ['draft', 'awaiting_payment']) || data.isPublic == false
+      ) && (
+        data.category != 'Tasks' ||
+        data.baseAmountPaise == 0 ||
+        (
+          !(data.isPublic == true || data.status == 'open') ||
+          (('fundingStatus' in data) && data.fundingStatus in ['verified', 'dev_mock_paid'])
+        )
+      );
     }
 
     function isValidApplication(data) {
@@ -335,7 +354,7 @@ service cloud.firestore {
         && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 80
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
         && data.offerText is string && data.offerText.size() >= 4 && data.offerText.size() <= 260
-        && data.destinationUrl is string && data.destinationUrl.size() >= 8 && data.destinationUrl.size() <= 300
+        && data.destinationUrl is string && data.destinationUrl.size() <= 300
         && data.dailyBudgetInr is number && data.dailyBudgetInr == 100
         && data.days is number && data.days >= 1 && data.days <= 60
         && data.baseAmountPaise is number && data.baseAmountPaise >= 10000
@@ -348,7 +367,7 @@ service cloud.firestore {
         && (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'dev_mock_paid', 'verified', 'refunded'])
         && data.moderationStatus in ['pending', 'approved', 'rejected']
         && (!('moderationNote' in data) || (data.moderationNote is string && data.moderationNote.size() <= 300))
-        && data.status in ['pending_review', 'active', 'paused', 'rejected', 'completed']
+        && data.status in ['pending_review', 'approved_unpaid', 'active', 'paused', 'rejected', 'completed']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -483,6 +502,7 @@ service cloud.firestore {
             && incoming().isSuspended == existing().isSuspended
             && (
               incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'verified18Plus', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'fullName', 'bio', 'skills', 'goals', 'verified18Plus', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['blockedUsers', 'updatedAt']) ||
               (
@@ -495,22 +515,18 @@ service cloud.firestore {
       allow delete: if false;
 
       match /saved/{listingId} {
-        allow get: if isValidId(userId) && isValidId(listingId) && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
+        allow get: if isValidId(userId) && isValidId(listingId) && isOwner(userId);
         allow list: if isValidId(userId) && isOwner(userId)
-          && resource.data.userId == request.auth.uid
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && resource.data.userId == request.auth.uid;
         allow create: if isVerifiedUser()
           && isValidId(userId) && isValidId(listingId)
           && isOwner(userId)
           && isValidSavedItem(incoming(), userId, listingId)
-          && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if isVerifiedUser()
           && isValidId(userId) && isValidId(listingId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && isOwner(userId);
       }
     }
 
@@ -527,14 +543,16 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(listingId)
         && isValidListing(incoming())
+        && isPaidTaskPublicationAllowed(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().moderationStatus == 'approved'
-        && incoming().status in ['draft', 'open']
+        && incoming().status in ['draft', 'awaiting_payment', 'open']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(listingId)
         && isValidListing(incoming())
+        && isPaidTaskPublicationAllowed(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -548,15 +566,16 @@ service cloud.firestore {
               'deadline', 'deliveryMethod', 'baseAmountPaise', 'customerFeePaise',
               'providerFeePaise', 'customerTotalPaise', 'providerPayoutPaise',
               'platformRevenuePaise', 'priceLabel', 'feeLabel', 'netLabel',
-              'availability', 'attachments', 'coverFileId', 'isPublic', 'isPaused',
-              'status', 'updatedAt'
+              'availability', 'attachments', 'coverFileId', 'campusArea',
+              'fundingStatus', 'fundingGateway', 'fundingOrderId', 'fundingPaymentId',
+              'isPublic', 'isPaused', 'status', 'updatedAt'
             ])
           )
         );
       allow delete: if isVerifiedUser()
         && isValidId(listingId)
         && (
-          (existing().ownerId == request.auth.uid && existing().status in ['draft', 'cancelled']) ||
+          (existing().ownerId == request.auth.uid && existing().status in ['draft', 'awaiting_payment', 'cancelled']) ||
           isAdmin()
         );
     }
@@ -753,14 +772,24 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // OUTS11 Ads Campaigns (requires moderation approval before public display)
+    // OUTS11 Ads Campaigns (requires moderation approval AND payment before public display)
     match /adCampaigns/{campaignId} {
       allow get: if isValidId(campaignId) && (
-        (existing().moderationStatus == 'approved' && existing().status == 'active') ||
+        (
+          existing().moderationStatus == 'approved'
+          && existing().status == 'active'
+          && ('paymentStatus' in existing())
+          && existing().paymentStatus in ['verified', 'dev_mock_paid']
+        ) ||
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
         isAdmin()
       );
-      allow list: if (resource.data.moderationStatus == 'approved' && resource.data.status == 'active')
+      allow list: if (
+          resource.data.moderationStatus == 'approved'
+          && resource.data.status == 'active'
+          && ('paymentStatus' in resource.data)
+          && resource.data.paymentStatus in ['verified', 'dev_mock_paid']
+        )
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
       allow create: if isVerifiedUser()
@@ -782,9 +811,11 @@ service cloud.firestore {
           (
             existing().ownerId == request.auth.uid
             && existing().moderationStatus == 'approved'
+            && ('paymentStatus' in incoming())
+            && incoming().paymentStatus in ['verified', 'dev_mock_paid']
             && incoming().moderationStatus == existing().moderationStatus
             && incoming().status in ['active', 'paused']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMode', 'paymentStatus', 'updatedAt'])
           ) ||
           (
             existing().ownerId == request.auth.uid

@@ -17,15 +17,15 @@ export class ErrorBoundary extends React.Component<
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'An unexpected error occurred.',
+      message: 'Something went wrong. Please try again.',
     };
   }
 
-  componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('App ErrorBoundary caught:', error, info);
+  componentDidCatch(error: Error) {
+    console.error('OUTS11 ErrorBoundary caught:', error?.message || 'Unexpected error');
   }
 
   render() {
@@ -37,12 +37,10 @@ export class ErrorBoundary extends React.Component<
               <AlertTriangle className="w-5 h-5" aria-hidden="true" />
             </div>
             <h1 className="font-display text-2xl font-bold text-light-on-surface">
-              Something went sideways
+              Something went wrong
             </h1>
-            <p className="text-sm text-light-on-surface-variant break-words">
-              {this.state.message.startsWith('{')
-                ? 'Permission or data synchronization check failed. Please sign in or reload to retry.'
-                : this.state.message}
+            <p className="text-sm text-light-on-surface-variant">
+              Something went wrong. Please try again.
             </p>
             <button
               type="button"
@@ -50,10 +48,10 @@ export class ErrorBoundary extends React.Component<
                 this.setState({ hasError: false, message: '' });
                 if (typeof window !== 'undefined') window.location.reload();
               }}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm hover:bg-brand-purple-deep transition-colors"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-3 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm hover:bg-brand-purple-deep transition-colors"
             >
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              <span>Reload OUTS11</span>
+              <span>Retry</span>
             </button>
           </div>
         </div>

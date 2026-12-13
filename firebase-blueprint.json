@@ -262,6 +262,29 @@
           "minLength": 0,
           "maxLength": 128
         },
+        "campusArea": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "fundingStatus": {
+          "type": "string",
+          "enum": ["not_required", "unpaid", "dev_mock_paid", "dev_mock_refunded", "verified", "refund_processing", "refunded"]
+        },
+        "fundingGateway": {
+          "type": "string",
+          "enum": ["none", "dev_mock", "razorpay_test", "razorpay_live"]
+        },
+        "fundingOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "fundingPaymentId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
         "isPublic": {
           "type": "boolean"
         },
@@ -274,7 +297,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["draft", "open", "paused", "in_progress", "completed", "cancelled", "closed"]
+          "enum": ["draft", "awaiting_payment", "open", "paused", "in_progress", "completed", "cancelled", "closed"]
         },
         "createdAt": {
           "type": "string",
@@ -717,7 +740,7 @@
         "businessName": { "type": "string", "minLength": 2, "maxLength": 80 },
         "title": { "type": "string", "minLength": 2, "maxLength": 100 },
         "offerText": { "type": "string", "minLength": 4, "maxLength": 260 },
-        "destinationUrl": { "type": "string", "minLength": 8, "maxLength": 300 },
+        "destinationUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
         "dailyBudgetInr": { "type": "number" },
         "days": { "type": "number" },
         "baseAmountPaise": { "type": "number" },
@@ -738,7 +761,7 @@
         "moderationNote": { "type": "string", "minLength": 0, "maxLength": 300 },
         "status": {
           "type": "string",
-          "enum": ["pending_review", "active", "paused", "rejected", "completed"]
+          "enum": ["pending_review", "approved_unpaid", "active", "paused", "rejected", "completed"]
         },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

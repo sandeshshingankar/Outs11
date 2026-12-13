@@ -123,17 +123,23 @@ function OnboardingContent() {
     setSaving(true);
     try {
       await saveGoals(activeSelected, effective18Plus);
+      if (nextSafe) {
+        router.push(nextSafe);
+        return;
+      }
+      const targetModule = effectiveLastPicked
+        ? GOAL_DETAILS[effectiveLastPicked].targetFilter
+        : 'All';
+      router.push(`/dashboard?module=${targetModule}`);
+    } catch (err) {
+      setConsentError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save your preferences. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
-    if (nextSafe) {
-      router.push(nextSafe);
-      return;
-    }
-    const targetModule = effectiveLastPicked
-      ? GOAL_DETAILS[effectiveLastPicked].targetFilter
-      : 'All';
-    router.push(`/dashboard?module=${targetModule}`);
   };
 
   const activeDetail = effectiveLastPicked ? GOAL_DETAILS[effectiveLastPicked] : null;

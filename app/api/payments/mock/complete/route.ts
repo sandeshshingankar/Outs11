@@ -31,22 +31,24 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       transactionId?: string;
-      purpose?: 'transaction' | 'ad';
+      purpose?: 'transaction' | 'ad' | 'listing';
       action?: 'pay' | 'refund';
     };
 
     const recordId = (body.transactionId || '').trim();
-    const purpose = body.purpose === 'ad' ? 'ad' : 'transaction';
+    const purpose =
+      body.purpose === 'ad' ? 'ad' : body.purpose === 'listing' ? 'listing' : 'transaction';
     const action = body.action === 'refund' ? 'refund' : 'pay';
 
     if (!recordId || !/^[a-zA-Z0-9_\-]+$/.test(recordId)) {
       return NextResponse.json(
-        { error: 'INVALID_ID', message: 'Valid transaction or campaign ID is required.' },
+        { error: 'INVALID_ID', message: 'Valid listing, transaction, or campaign ID is required.' },
         { status: 400 }
       );
     }
 
-    const collectionName = purpose === 'ad' ? 'adCampaigns' : 'transactions';
+    const collectionName =
+      purpose === 'ad' ? 'adCampaigns' : purpose === 'listing' ? 'listings' : 'transactions';
     const record = await fetchFirestoreDocAsUser(collectionName, recordId, user.rawToken);
     if (!record) {
       return NextResponse.json(
@@ -56,7 +58,9 @@ export async function POST(req: NextRequest) {
     }
 
     const expectedPayer =
-      purpose === 'ad' ? String(record.ownerId || '') : String(record.customerId || '');
+      purpose === 'ad' || purpose === 'listing'
+        ? String(record.ownerId || '')
+        : String(record.customerId || '');
     if (expectedPayer !== user.uid && !user.isAdmin) {
       return NextResponse.json(
         { error: 'FORBIDDEN', message: 'Only the paying user or an admin can simulate dev mock payment.' },

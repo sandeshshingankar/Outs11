@@ -4,6 +4,9 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
   Edit3,
   Flag,
   Loader2,
@@ -43,6 +46,7 @@ import {
   TransactionRecord,
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
+import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
 
 interface ListingDetailModalProps {
   item: OpportunityItem | null;
@@ -67,9 +71,9 @@ export function ListingDetailModal({
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
   const [myApplication, setMyApplication] = useState<ApplicationRecord | null>(null);
   const [showApplicantsPanel, setShowApplicantsPanel] = useState(false);
+  const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
 
   const [proposal, setProposal] = useState('');
-  const [estimatedDays, setEstimatedDays] = useState(3);
   const [proposedInr, setProposedInr] = useState('');
   const [appAttachments, setAppAttachments] = useState<UploadedAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -84,6 +88,12 @@ export function ListingDetailModal({
   >('Misleading');
   const [reportDetails, setReportDetails] = useState('');
 
+  const [gatewayInfo, setGatewayInfo] = useState<{
+    configured: boolean;
+    devMockEnabled: boolean;
+    mode: string;
+  }>({ configured: false, devMockEnabled: false, mode: 'disabled' });
+
   const isOwner = Boolean(user && item && !item.isSample && item.ownerId === user.uid);
 
   useEffect(() => {
@@ -96,6 +106,11 @@ export function ListingDetailModal({
       setProposal('');
       setAppAttachments([]);
       setShowApplicantsPanel(false);
+      setPriceDetailsOpen(false);
+      setCancelModalOpen(false);
+      setCancelReason('');
+      setReportOpen(false);
+      setReportDetails('');
       setProposedInr(String(Math.round((item.baseAmountPaise || 0) / 100)));
 
       if (!user || item.isSample) {
@@ -103,6 +118,19 @@ export function ListingDetailModal({
         setMyApplication(null);
       }
     });
+
+    fetch('/api/payments/razorpay/order')
+      .then((r) => r.json())
+      .then((data: { configured?: boolean; devMockEnabled?: boolean; mode?: string }) => {
+        if (active) {
+          setGatewayInfo({
+            configured: Boolean(data.configured),
+            devMockEnabled: Boolean(data.devMockEnabled),
+            mode: data.mode || 'disabled',
+          });
+        }
+      })
+      .catch(() => {});
 
     if (!user || item.isSample) {
       return () => {
@@ -162,6 +190,134 @@ export function ListingDetailModal({
       : inrToPaise(Number(proposedInr || item.baseAmountPaise / 100));
   const quote = calculateCommissionQuote({ module: item.cat, baseAmountPaise: basePaise });
 
+  const isOfferListing = item.listingMode === 'offer';
+  const viewerIsCustomer = isOwner ? !isOfferListing : isOfferListing;
+  const needsOwnerTaskFunding =
+    isOwner &&
+    item.cat === 'Tasks' &&
+    item.baseAmountPaise > 0 &&
+    item.fundingStatus !== 'verified' &&
+    item.fundingStatus !== 'dev_mock_paid' &&
+    item.status !== 'cancelled';
+
+  const handlePayUnpaidTask = async () => {
+    if (!user || !isOwner || submitting) return;
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const idToken = await user.getIdToken();
+      if (gatewayInfo.configured) {
+        const orderRes = await fetch('/api/payments/razorpay/order', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ transactionId: item.id, purpose: 'listing' }),
+        });
+        const orderJson = (await orderRes.json()) as {
+          message?: string;
+          keyId?: string;
+          orderId?: string;
+          amountPaise?: number;
+          mode?: 'razorpay_test' | 'razorpay_live';
+        };
+        if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
+          setErrorMsg(orderJson.message || 'Could not start payment.');
+          return;
+        }
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          setErrorMsg('Could not load Razorpay Checkout.');
+          return;
+        }
+        const rzp = new window.Razorpay({
+          key: orderJson.keyId,
+          amount: orderJson.amountPaise,
+          currency: 'INR',
+          name: 'OUTS11',
+          description: item.title,
+          order_id: orderJson.orderId,
+          prefill: { name: firstName, email: user.email || '' },
+          handler: async (resp: RazorpayCheckoutResponse) => {
+            try {
+              const verifyRes = await fetch('/api/payments/razorpay/verify', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify(resp),
+              });
+              const verifyJson = (await verifyRes.json()) as { verified?: boolean };
+              if (!verifyRes.ok || !verifyJson.verified) {
+                setErrorMsg('Payment verification failed.');
+                return;
+              }
+              await updateDoc(doc(db, 'listings', item.id), {
+                status: 'open',
+                isPublic: true,
+                fundingStatus: 'verified',
+                fundingGateway: orderJson.mode || 'razorpay_test',
+                fundingOrderId: resp.razorpay_order_id,
+                fundingPaymentId: resp.razorpay_payment_id,
+                updatedAt: serverTimestamp(),
+              });
+              onListingUpdated();
+              onToast('Task paid and published ✓');
+              onClose();
+            } catch {
+              setErrorMsg('Could not publish task.');
+            }
+          },
+        });
+        rzp.open();
+        return;
+      }
+
+      if (gatewayInfo.devMockEnabled) {
+        const mockRes = await fetch('/api/payments/mock/complete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ transactionId: item.id, purpose: 'listing', action: 'pay' }),
+        });
+        const mockJson = (await mockRes.json()) as {
+          isMock?: boolean;
+          mockOrderId?: string;
+          mockPaymentId?: string;
+          message?: string;
+        };
+        if (!mockRes.ok || !mockJson.isMock) {
+          setErrorMsg(mockJson.message || 'Test payment is unavailable.');
+          return;
+        }
+        await updateDoc(doc(db, 'listings', item.id), {
+          status: 'open',
+          isPublic: true,
+          fundingStatus: 'dev_mock_paid',
+          fundingGateway: 'dev_mock',
+          fundingOrderId: mockJson.mockOrderId || 'dev_mock_order',
+          fundingPaymentId: mockJson.mockPaymentId || 'dev_mock_pay',
+          updatedAt: serverTimestamp(),
+        });
+        onListingUpdated();
+        onToast('Task published (Dev Test Mode) ✓');
+        onClose();
+        return;
+      }
+
+      setErrorMsg('Payments are temporarily unavailable. Your task stays saved as a draft.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
+      setErrorMsg('Payment failed. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -174,13 +330,11 @@ export function ListingDetailModal({
       return;
     }
     if (profile?.isSuspended) {
-      setErrorMsg('Your account is currently suspended from applying.');
+      setErrorMsg('Your account is currently paused from applying.');
       return;
     }
     if (item.isSample) {
-      setErrorMsg(
-        'This is a sample preview listing. Create or select a live campus listing to submit a real application.'
-      );
+      setErrorMsg('This is a sample listing. Pick a live campus listing to apply.');
       return;
     }
     if (isOwner) {
@@ -188,15 +342,15 @@ export function ListingDetailModal({
       return;
     }
     if (item.isPaused || item.status !== 'open') {
-      setErrorMsg('Applications are currently paused or closed for this listing.');
+      setErrorMsg('This listing is not accepting applications right now.');
       return;
     }
     if (myApplication) {
-      setErrorMsg('You already have an active application for this listing.');
+      setErrorMsg('You already applied to this listing.');
       return;
     }
     if (proposal.trim().length < 5) {
-      setErrorMsg('Please write a short proposal (at least 5 characters).');
+      setErrorMsg('Please write a short message (at least 5 characters).');
       return;
     }
 
@@ -212,7 +366,7 @@ export function ListingDetailModal({
         applicantName: (firstName || 'Student').slice(0, 60),
         category: item.cat,
         proposal: proposal.trim().slice(0, 1000),
-        estimatedDays: Math.max(1, Math.min(180, Number(estimatedDays) || 1)),
+        estimatedDays: 3,
         proposedAmountPaise: quote.baseAmountPaise,
         netPayoutPaise: quote.providerPayoutPaise,
         attachments: cleanAttachments,
@@ -231,10 +385,10 @@ export function ListingDetailModal({
         ]);
       }
       setMyApplication({ id: ref.id, ...payload });
-      onToast('Application submitted ✓');
+      onToast('Application sent ✓');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'applications');
-      setErrorMsg('Could not submit application.');
+      setErrorMsg('Could not send application. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -270,7 +424,6 @@ export function ListingDetailModal({
       );
 
       if (decision === 'accepted') {
-        const isOfferListing = item.listingMode === 'offer';
         const customerId = isOfferListing ? app.applicantId : item.ownerId!;
         const customerName = isOfferListing ? app.applicantName : item.ownerName || 'Owner';
         const providerId = isOfferListing ? item.ownerId! : app.applicantId;
@@ -296,10 +449,15 @@ export function ListingDetailModal({
         } catch {
           // Local deterministic fallback already computed
         }
+
         const isFreePartner = item.cat === 'Partner' && txQuote.baseAmountPaise === 0;
-        const initialState: TransactionState = isFreePartner
-          ? 'In Progress'
-          : 'Awaiting Payment';
+        const isPreFundedTask =
+          item.cat === 'Tasks' &&
+          item.baseAmountPaise > 0 &&
+          (item.fundingStatus === 'verified' || item.fundingStatus === 'dev_mock_paid');
+
+        const initialState: TransactionState =
+          isFreePartner || isPreFundedTask ? 'In Progress' : 'Awaiting Payment';
         const nowIso = new Date().toISOString();
 
         const txPayload = {
@@ -319,8 +477,22 @@ export function ListingDetailModal({
           customerTotalPaise: txQuote.customerTotalPaise,
           providerPayoutPaise: txQuote.providerPayoutPaise,
           platformRevenuePaise: txQuote.platformRevenuePaise,
-          paymentGateway: 'none' as const,
-          paymentStatus: isFreePartner ? ('not_required' as const) : ('unpaid' as const),
+          paymentGateway: isPreFundedTask
+            ? item.fundingGateway || ('dev_mock' as const)
+            : ('none' as const),
+          ...(isPreFundedTask && item.fundingOrderId
+            ? { razorpayOrderId: item.fundingOrderId }
+            : {}),
+          ...(isPreFundedTask && item.fundingPaymentId
+            ? { razorpayPaymentId: item.fundingPaymentId }
+            : {}),
+          paymentStatus: isPreFundedTask
+            ? item.fundingStatus === 'verified'
+              ? ('verified' as const)
+              : ('dev_mock_paid' as const)
+            : isFreePartner
+              ? ('not_required' as const)
+              : ('unpaid' as const),
           workAttachments: [],
           revisionAttachments: [],
           handoverPhotos: [],
@@ -338,9 +510,11 @@ export function ListingDetailModal({
               state: initialState,
               actorId: user.uid,
               actorName: firstName,
-              note: isFreePartner
-                ? 'Free partner meetup started'
-                : 'Awaiting Razorpay checkout before work starts',
+              note: isPreFundedTask
+                ? 'Task funded upfront — work started'
+                : isFreePartner
+                  ? 'Free collaboration started'
+                  : 'Waiting for payment before starting',
               timestamp: nowIso,
             },
           ],
@@ -360,7 +534,11 @@ export function ListingDetailModal({
 
         onTransactionCreated({ id: txRef.id, ...txPayload });
         onListingUpdated();
-        onToast('Performer selected! Transaction moved to Awaiting Payment ✓');
+        onToast(
+          isPreFundedTask
+            ? 'Performer selected! Work is now in progress ✓'
+            : 'Performer selected ✓'
+        );
       } else {
         onToast('Application declined.');
       }
@@ -385,16 +563,50 @@ export function ListingDetailModal({
   };
 
   const handleCancelListing = async () => {
-    if (!isOwner || cancelReason.trim().length < 3) return;
-    await updateDoc(doc(db, 'listings', item.id), {
-      status: 'cancelled',
-      isPublic: false,
-      updatedAt: serverTimestamp(),
-    });
-    onListingUpdated();
-    onToast('Listing cancelled (₹0 cancellation fee).');
-    setCancelModalOpen(false);
-    onClose();
+    if (!isOwner || cancelReason.trim().length < 3 || !user) return;
+    setSubmitting(true);
+    try {
+      const wasFunded =
+        item.fundingStatus === 'verified' || item.fundingStatus === 'dev_mock_paid';
+      let nextFundingStatus = item.fundingStatus;
+
+      if (wasFunded) {
+        if (item.fundingGateway === 'dev_mock') {
+          const token = await user.getIdToken();
+          await fetch('/api/payments/mock/complete', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ transactionId: item.id, purpose: 'listing', action: 'refund' }),
+          }).catch(() => {});
+          nextFundingStatus = 'dev_mock_refunded';
+        } else {
+          nextFundingStatus = 'refund_processing';
+        }
+      }
+
+      await updateDoc(doc(db, 'listings', item.id), {
+        status: 'cancelled',
+        isPublic: false,
+        ...(wasFunded && nextFundingStatus ? { fundingStatus: nextFundingStatus } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      onListingUpdated();
+      onToast(
+        wasFunded
+          ? 'Task cancelled & full refund processed (₹0 fee).'
+          : 'Listing cancelled (₹0 fee).'
+      );
+      setCancelModalOpen(false);
+      onClose();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
+      setErrorMsg('Could not cancel listing.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleDeleteDraft = async () => {
@@ -422,7 +634,7 @@ export function ListingDetailModal({
     });
     setReportOpen(false);
     setReportDetails('');
-    onToast('Report submitted to OUTS11 moderation.');
+    onToast('Report sent.');
   };
 
   return (
@@ -433,22 +645,22 @@ export function ListingDetailModal({
       onClick={onClose}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-6 max-w-2xl w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
+        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-5 sm:p-6 max-w-2xl w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-brand-purple">
-              <span>{item.badgeLabel}</span>
-              <span>·</span>
-              <span>{item.subTag}</span>
-              {item.isPaused && (
-                <span className="text-warning">· Applications Paused</span>
+              <span>{item.cat}</span>
+              {item.status === 'awaiting_payment' && (
+                <span className="text-brand-orange">· Awaiting Payment</span>
               )}
+              {item.status === 'draft' && <span>· Draft</span>}
+              {item.isPaused && <span className="text-warning">· Paused</span>}
             </div>
-            <h3 className="font-headline text-[22px] font-bold mt-1">{item.title}</h3>
+            <h3 className="font-headline text-[22px] font-bold mt-0.5">{item.title}</h3>
             <p className="text-xs font-medium text-light-on-surface-variant">
-              Posted by {item.ownerName || 'Student'} · {item.avail}
+              {item.ownerName || 'Student'} · {item.avail}
             </p>
           </div>
 
@@ -458,8 +670,8 @@ export function ListingDetailModal({
                 <button
                   type="button"
                   onClick={() => setMenuOpen((v) => !v)}
-                  aria-label="Manage listing menu"
-                  className="p-2 rounded-full hover:bg-light-surface cursor-pointer"
+                  aria-label="Manage listing"
+                  className="min-w-[44px] min-h-[44px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
                 >
                   <MoreVertical className="w-5 h-5" aria-hidden="true" />
                 </button>
@@ -472,10 +684,10 @@ export function ListingDetailModal({
                         onClose();
                         onEditListing(item);
                       }}
-                      className="px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
+                      className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Edit Listing</span>
+                      <span>Edit</span>
                     </button>
                     <button
                       type="button"
@@ -483,28 +695,30 @@ export function ListingDetailModal({
                         setMenuOpen(false);
                         setShowApplicantsPanel(true);
                       }}
-                      className="px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
+                      className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
                     >
                       <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>View Applicants ({applications.length})</span>
+                      <span>Applicants ({applications.length})</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleTogglePause()}
-                      className="px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
-                    >
-                      {item.isPaused ? (
-                        <PlayCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                      <span>{item.isPaused ? 'Resume Applications' : 'Pause Applications'}</span>
-                    </button>
-                    {item.status === 'draft' ? (
+                    {item.status === 'open' || item.status === 'paused' ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePause()}
+                        className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
+                      >
+                        {item.isPaused ? (
+                          <PlayCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>{item.isPaused ? 'Resume' : 'Pause'}</span>
+                      </button>
+                    ) : null}
+                    {item.status === 'draft' || item.status === 'awaiting_payment' ? (
                       <button
                         type="button"
                         onClick={() => void handleDeleteDraft()}
-                        className="px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
+                        className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Delete Draft</span>
@@ -516,10 +730,10 @@ export function ListingDetailModal({
                           setMenuOpen(false);
                           setCancelModalOpen(true);
                         }}
-                        className="px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
+                        className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Cancel Listing (₹0 fee)</span>
+                        <span>Cancel (₹0 fee)</span>
                       </button>
                     )}
                   </div>
@@ -531,8 +745,8 @@ export function ListingDetailModal({
               <button
                 type="button"
                 onClick={() => setReportOpen((v) => !v)}
-                aria-label="Report listing"
-                className="p-2 rounded-full hover:bg-light-surface text-light-on-surface-variant hover:text-error cursor-pointer"
+                aria-label="Report"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-light-surface text-light-on-surface-variant hover:text-error grid place-items-center cursor-pointer"
               >
                 <Flag className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -541,8 +755,8 @@ export function ListingDetailModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close details"
-              className="p-2 rounded-full hover:bg-light-surface cursor-pointer"
+              aria-label="Close"
+              className="min-w-[44px] min-h-[44px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -551,47 +765,97 @@ export function ListingDetailModal({
 
         <p className="text-sm text-light-on-surface">{item.description}</p>
 
-        {item.deliverables && (
-          <p className="text-xs font-bold text-light-on-surface-variant">
-            Deliverables: {item.deliverables}
-          </p>
-        )}
-
         {item.attachments && item.attachments.length > 0 && (
           <AttachmentGallery attachments={item.attachments} contextId={item.id} />
         )}
 
-        {/* Transparent Commission Breakdown */}
-        <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-1.5 text-sm">
-          <div className="flex justify-between">
-            <span>Listed Base Price</span>
-            <span className="font-mono tabular-nums font-bold">{item.price}</span>
+        {/* Simple Role-Based Pricing Box */}
+        <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-light-on-surface-variant block">
+                {item.baseAmountPaise === 0
+                  ? 'Free collaboration'
+                  : viewerIsCustomer
+                    ? 'Total to pay'
+                    : 'You earn'}
+              </span>
+              <span className="font-mono text-xl font-extrabold text-brand-purple tabular-nums">
+                {item.baseAmountPaise === 0
+                  ? 'Free'
+                  : viewerIsCustomer
+                    ? formatInrFromPaise(item.customerTotalPaise)
+                    : item.net}
+              </span>
+            </div>
+            {item.baseAmountPaise > 0 && (
+              <button
+                type="button"
+                onClick={() => setPriceDetailsOpen((v) => !v)}
+                className="min-h-[36px] px-3 rounded-full bg-light-surface-container border border-light-outline text-xs font-bold text-brand-purple inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Price details</span>
+                {priceDetailsOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
-          <div className="flex justify-between text-xs text-light-on-surface-variant">
-            <span>Customer Fee (5%)</span>
-            <span className="font-mono tabular-nums">
-              +{formatInrFromPaise(item.customerFeePaise)}
-            </span>
-          </div>
-          <div className="flex justify-between text-xs font-bold">
-            <span>Customer Total</span>
-            <span className="font-mono tabular-nums">
-              {item.baseAmountPaise === 0
-                ? 'Free (₹0)'
-                : formatInrFromPaise(item.customerTotalPaise)}
-            </span>
-          </div>
-          <div className="flex justify-between text-xs text-light-on-surface-variant pt-1 border-t border-light-outline-variant">
-            <span>Provider Fee (5%)</span>
-            <span className="font-mono tabular-nums">
-              -{formatInrFromPaise(item.providerFeePaise)}
-            </span>
-          </div>
-          <div className="flex justify-between text-base font-bold text-brand-purple">
-            <span>Provider Net Payout</span>
-            <span className="font-mono tabular-nums">{item.net}</span>
-          </div>
+
+          {priceDetailsOpen && item.baseAmountPaise > 0 && (
+            <div className="pt-2 border-t border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
+              <div className="flex justify-between">
+                <span>Listed price</span>
+                <span className="font-mono font-bold text-light-on-surface">{item.price}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Customer fee (5%)</span>
+                <span className="font-mono">+{formatInrFromPaise(item.customerFeePaise)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Performer fee (5%)</span>
+                <span className="font-mono">-{formatInrFromPaise(item.providerFeePaise)}</span>
+              </div>
+              <p className="text-[11px] pt-1">
+                Cancel before selecting a performer for a full refund (₹0 fee).
+              </p>
+            </div>
+          )}
         </div>
+
+        {/* Resume Unpaid Paid Task */}
+        {needsOwnerTaskFunding && (
+          <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/40 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-light-on-surface">
+                Pay to publish this task
+              </p>
+              <p className="text-xs text-light-on-surface-variant">
+                Total to pay: {formatInrFromPaise(item.customerTotalPaise)}
+              </p>
+            </div>
+            {(gatewayInfo.configured || gatewayInfo.devMockEnabled) && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handlePayUnpaidTask()}
+                className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CreditCard className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>
+                  Pay {formatInrFromPaise(item.customerTotalPaise)}
+                  {!gatewayInfo.configured && gatewayInfo.devMockEnabled ? ' (Dev Test)' : ''}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
         {reportOpen && (
           <form
@@ -604,10 +868,10 @@ export function ListingDetailModal({
               onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
               className="rounded-lg border border-light-outline bg-light-surface p-2 text-xs font-bold"
             >
-              <option value="Misleading">Misleading / Fake Condition</option>
-              <option value="Copyright">Copyright Infringement</option>
-              <option value="Academic Cheating">Academic Cheating / Exam Proxy</option>
-              <option value="Prohibited Item">Prohibited / Illegal Item</option>
+              <option value="Misleading">Misleading</option>
+              <option value="Copyright">Copyright</option>
+              <option value="Academic Cheating">Academic Cheating</option>
+              <option value="Prohibited Item">Prohibited Item</option>
               <option value="Spam">Spam</option>
             </select>
             <textarea
@@ -615,12 +879,12 @@ export function ListingDetailModal({
               required
               value={reportDetails}
               onChange={(e) => setReportDetails(e.target.value)}
-              placeholder="Explain why you are reporting this..."
+              placeholder="Explain the issue..."
               className="rounded-lg border border-light-outline bg-light-surface p-2 text-xs"
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-full bg-error text-on-error text-xs font-bold w-fit cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-full bg-error text-on-error text-xs font-bold w-fit cursor-pointer"
             >
               Submit Report
             </button>
@@ -634,26 +898,26 @@ export function ListingDetailModal({
           </div>
         )}
 
-        {/* Owner Applicant Comparison View */}
+        {/* Owner Applicants View */}
         {isOwner && (
           <div className="flex flex-col gap-2.5 pt-2 border-t border-light-outline-variant">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold">
-                Applicants ({applications.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowApplicantsPanel((v) => !v)}
-                className="text-xs font-bold text-brand-purple hover:underline cursor-pointer"
-              >
-                {showApplicantsPanel ? 'Hide Applicants' : 'Compare Applicants'}
-              </button>
+              <span className="text-sm font-bold">Applicants ({applications.length})</span>
+              {applications.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowApplicantsPanel((v) => !v)}
+                  className="text-xs font-bold text-brand-purple hover:underline cursor-pointer"
+                >
+                  {showApplicantsPanel ? 'Hide' : 'Show'}
+                </button>
+              )}
             </div>
             {(showApplicantsPanel || applications.length > 0) && (
               <div className="flex flex-col gap-2.5">
                 {applications.length === 0 ? (
                   <p className="text-xs text-light-on-surface-variant">
-                    No applications received yet.
+                    No applications yet.
                   </p>
                 ) : (
                   applications.map((app) => (
@@ -664,8 +928,7 @@ export function ListingDetailModal({
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <span className="text-sm font-bold">{app.applicantName}</span>
-                          <span className="text-xs text-light-on-surface-variant ml-2">
-                            {app.estimatedDays} day{app.estimatedDays === 1 ? '' : 's'} · Bid{' '}
+                          <span className="text-xs text-light-on-surface-variant ml-2 font-mono">
                             {formatInrFromPaise(app.proposedAmountPaise)}
                           </span>
                         </div>
@@ -683,7 +946,7 @@ export function ListingDetailModal({
                             type="button"
                             disabled={submitting}
                             onClick={() => void handleDecision(app, 'accepted')}
-                            className="px-4 py-1.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+                            className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
                           >
                             Select Performer
                           </button>
@@ -691,7 +954,7 @@ export function ListingDetailModal({
                             type="button"
                             disabled={submitting}
                             onClick={() => void handleDecision(app, 'rejected')}
-                            className="px-4 py-1.5 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+                            className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
                           >
                             Decline
                           </button>
@@ -705,7 +968,7 @@ export function ListingDetailModal({
           </div>
         )}
 
-        {/* Applicant Action View */}
+        {/* Simplified Applicant Form */}
         {!isOwner && (
           <div className="pt-2 border-t border-light-outline-variant flex flex-col gap-3">
             {myApplication ? (
@@ -713,16 +976,16 @@ export function ListingDetailModal({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-on-success-soft flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    <span>Application Submitted ({myApplication.status})</span>
+                    <span>Applied ({myApplication.status})</span>
                   </span>
                   {myApplication.status === 'pending' && (
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={() => void handleWithdraw()}
-                      className="px-3 py-1 rounded-full bg-light-surface border border-light-outline text-xs font-bold text-error cursor-pointer"
+                      className="min-h-[40px] px-3 py-1 rounded-full bg-light-surface border border-light-outline text-xs font-bold text-error cursor-pointer"
                     >
-                      Withdraw Application
+                      Withdraw
                     </button>
                   )}
                 </div>
@@ -731,57 +994,44 @@ export function ListingDetailModal({
             ) : !user ? (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-bold text-light-on-surface-variant">
-                  Sign in with Google to apply, book, or message.
+                  Sign in to apply.
                 </span>
                 <button
                   type="button"
                   onClick={() => signInGoogle().catch(() => {})}
-                  className="px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
                 >
-                  Sign in to Continue
+                  Sign in
                 </button>
               </div>
             ) : (
               <form onSubmit={handleApply} className="flex flex-col gap-3">
                 <label className="flex flex-col gap-1 text-xs font-bold">
-                  <span>Your Proposal / Message</span>
+                  <span>Message</span>
                   <textarea
                     rows={2}
                     required
                     value={proposal}
                     onChange={(e) => setProposal(e.target.value)}
-                    placeholder="Share relevant experience, proposed schedule, or campus handover spot..."
-                    className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                    placeholder="Introduce yourself or share your availability..."
+                    className="rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
                   />
                 </label>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="flex flex-col gap-1 text-xs font-bold">
-                    <span>Estimated Delivery (days)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      value={estimatedDays}
-                      onChange={(e) => setEstimatedDays(Math.max(1, Number(e.target.value) || 1))}
-                      className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-mono font-bold"
-                    />
-                  </label>
-
+                {!(item.cat === 'Partner' && item.baseAmountPaise === 0) && (
                   <label className="flex flex-col gap-1 text-xs font-bold">
                     <span>
-                      Bid Amount (₹) · Est. Net {formatInrFromPaise(quote.providerPayoutPaise)}
+                      Your quote (₹) · You earn {formatInrFromPaise(quote.providerPayoutPaise)}
                     </span>
                     <input
                       type="number"
                       min={0}
-                      disabled={item.cat === 'Partner' && item.baseAmountPaise === 0}
                       value={proposedInr}
                       onChange={(e) => setProposedInr(e.target.value)}
-                      className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-mono font-bold disabled:opacity-50"
+                      className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-mono font-bold"
                     />
                   </label>
-                </div>
+                )}
 
                 <MediaUploader
                   module={item.cat.toLowerCase() as 'tasks' | 'learn' | 'rent' | 'partner'}
@@ -790,17 +1040,14 @@ export function ListingDetailModal({
                   allowedKinds={['image', 'video', 'document', 'archive']}
                   maxFiles={4}
                   compact
-                  label="Portfolio / Proof Attachments (Optional)"
+                  label="Add photos or files (Optional)"
                 />
 
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <span className="text-xs font-bold text-light-on-surface-variant">
-                    Withdraw anytime before selection (₹0 fee)
-                  </span>
+                <div className="flex items-center justify-end pt-1">
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs hover:bg-brand-purple-deep transition-colors cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
+                    className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs hover:bg-brand-purple-deep transition-colors cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                     <span>{item.cta}</span>
@@ -813,26 +1060,29 @@ export function ListingDetailModal({
 
         {cancelModalOpen && (
           <div className="p-4 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-2">
-            <span className="text-xs font-bold text-error">Cancel Listing (₹0 Fee)</span>
+            <span className="text-xs font-bold text-error">
+              Cancel Listing (Full refund, ₹0 fee)
+            </span>
             <input
               type="text"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Reason for cancellation (required)..."
-              className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-xs"
+              placeholder="Reason for cancellation..."
+              className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3 py-2 text-xs"
             />
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={() => void handleCancelListing()}
-                className="px-4 py-1.5 rounded-full bg-error text-on-error text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-full bg-error text-on-error text-xs font-bold cursor-pointer"
               >
                 Confirm Cancel
               </button>
               <button
                 type="button"
                 onClick={() => setCancelModalOpen(false)}
-                className="px-4 py-1.5 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
               >
                 Keep Open
               </button>

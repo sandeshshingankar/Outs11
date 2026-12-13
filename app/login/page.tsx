@@ -1,9 +1,10 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
@@ -31,6 +32,9 @@ function LoginFormContent() {
     getSafeRedirect(searchParams.get('redirect'));
 
   const {
+    user,
+    authReady,
+    profile,
     signInGoogle,
     signInEmail,
     sendPasswordReset,
@@ -38,6 +42,7 @@ function LoginFormContent() {
     reloadCurrentUser,
   } = useFirebase();
 
+  const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
@@ -49,13 +54,36 @@ function LoginFormContent() {
   const [loadingState, setLoadingState] = useState<'idle' | 'submitting' | 'done'>('idle');
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  const routeAfterAuth = (isNewUser: boolean) => {
-    if (isNewUser) {
-      router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
-    } else {
-      router.push(nextPath || '/dashboard');
-    }
-  };
+  // Forgot-password state
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  const routeAfterAuth = useCallback(
+    (needsOnboarding: boolean) => {
+      if (needsOnboarding) {
+        router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
+      } else {
+        router.push(nextPath || '/dashboard');
+      }
+    },
+    [nextPath, router]
+  );
+
+  // Seamless session & Google redirect completion
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !profile) return;
+    const needsOnboarding = profile.goals.length === 0 || !profile.verified18Plus;
+    routeAfterAuth(needsOnboarding);
+  }, [authReady, user, profile, routeAfterAuth]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
 
   const handleGoogleLogin = async () => {
     setAuthError('');
@@ -70,19 +98,29 @@ function LoginFormContent() {
     }
   };
 
-  const handlePasswordReset = async () => {
+  const handleSendResetLink = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setAuthError('');
     setInfoMsg('');
-    if (!email.trim() || !email.includes('@')) {
+    const clean = email.trim();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
       setEmailError(true);
-      setAuthError('Enter your email address above first to receive a password reset link.');
+      setAuthError('Please enter a valid email address.');
       return;
     }
+    setEmailError(false);
+    setResetLoading(true);
     try {
-      await sendPasswordReset(email);
-      setInfoMsg(`Password reset email sent to ${email.trim()}. Check your inbox and spam folder.`);
+      await sendPasswordReset(clean);
+      setResetSent(true);
+      setResendCooldown(60);
+      setInfoMsg(
+        'If an account exists for that email, a reset link is on the way. Check spam too. Used Google before? Sign in with Continue with Google.'
+      );
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -105,7 +143,7 @@ function LoginFormContent() {
         setLoadingState('idle');
         setNeedsVerification(true);
         setInfoMsg(
-          'Your email is not verified yet. Please click the verification link in your inbox before accessing marketplace transactions.'
+          'Your email is not verified yet. Please click the verification link in your inbox before continuing.'
         );
         return;
       }
@@ -117,6 +155,107 @@ function LoginFormContent() {
     }
   };
 
+  if (mode === 'forgot') {
+    return (
+      <div className="w-full max-w-md bg-light-surface-container border border-light-outline rounded-3xl shadow-lg p-7 lg:p-8 flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('login');
+              setAuthError('');
+              setInfoMsg('');
+              setResetSent(false);
+            }}
+            className="self-start inline-flex items-center gap-1.5 min-h-[44px] text-xs font-bold text-brand-purple hover:underline cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <span>Return to Login</span>
+          </button>
+          <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
+            Reset your password
+          </h2>
+          <p className="text-sm font-medium text-light-on-surface-variant">
+            Enter your account email to receive a reset link. Originally signed in with Google? Use Continue with Google instead.
+          </p>
+        </div>
+
+        {authError && (
+          <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold">
+            {authError}
+          </div>
+        )}
+
+        {infoMsg && (
+          <div className="p-3.5 rounded-xl bg-brand-lavender text-on-brand-lavender text-xs font-bold flex items-start gap-2">
+            <MailCheck className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{infoMsg}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSendResetLink} className="flex flex-col gap-4" noValidate>
+          <label className="flex flex-col gap-1.5 text-xs font-bold text-light-on-surface">
+            <span>Email address</span>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@college.edu.in"
+              className="min-h-[44px] rounded-lg border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender focus:outline-none px-3.5 py-2.5 text-sm font-medium bg-light-surface transition-colors"
+            />
+            {emailError && (
+              <span className="text-error text-xs font-medium">
+                Please enter a valid email address.
+              </span>
+            )}
+          </label>
+
+          <button
+            type="submit"
+            disabled={resetLoading || (resetSent && resendCooldown > 0)}
+            className="w-full min-h-[44px] py-3 px-5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+          >
+            {resetLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : null}
+            <span>
+              {resetLoading
+                ? 'Sending link...'
+                : resetSent
+                  ? resendCooldown > 0
+                    ? `Resend Reset Link (${resendCooldown}s)`
+                    : 'Resend Reset Link'
+                  : 'Send Reset Link'}
+            </span>
+          </button>
+        </form>
+
+        <div className="flex items-center gap-3 text-xs text-light-on-surface-variant">
+          <span className="h-px flex-1 bg-light-outline-variant" />
+          <span>or</span>
+          <span className="h-px flex-1 bg-light-outline-variant" />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleGoogleLogin}
+          disabled={googleLoading}
+          className="w-full min-h-[44px] py-3 px-5 rounded-full bg-light-surface border-2 border-light-outline text-light-on-surface font-bold text-sm hover:border-brand-purple hover:bg-brand-lavender/30 transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+        >
+          {googleLoading ? (
+            <Loader2 className="w-4 h-4 animate-spin text-brand-purple" aria-hidden="true" />
+          ) : (
+            <span className="w-5 h-5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-extrabold grid place-items-center">
+              G
+            </span>
+          )}
+          <span>Continue with Google</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full max-w-md bg-light-surface-container border border-light-outline rounded-3xl shadow-lg p-7 lg:p-8 flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
@@ -124,7 +263,7 @@ function LoginFormContent() {
           Log in to your account
         </h2>
         <p className="text-sm font-medium text-light-on-surface-variant text-balance">
-          Access your saved opportunities, active bookings, and campus messages.
+          Access your campus tasks, bookings, rentals, and messages.
         </p>
       </div>
 
@@ -132,7 +271,7 @@ function LoginFormContent() {
         type="button"
         onClick={handleGoogleLogin}
         disabled={googleLoading}
-        className="w-full py-3 px-5 rounded-full bg-light-surface border-2 border-light-outline text-light-on-surface font-bold text-sm hover:border-brand-purple hover:bg-brand-lavender/30 transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+        className="w-full min-h-[44px] py-3 px-5 rounded-full bg-light-surface border-2 border-light-outline text-light-on-surface font-bold text-sm hover:border-brand-purple hover:bg-brand-lavender/30 transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
       >
         {googleLoading ? (
           <Loader2 className="w-4 h-4 animate-spin text-brand-purple" aria-hidden="true" />
@@ -171,7 +310,7 @@ function LoginFormContent() {
                     .then(() => setInfoMsg('Verification email resent!'))
                     .catch((err) => setAuthError(formatFirebaseAuthError(err)))
                 }
-                className="px-3 py-1 rounded-full bg-brand-purple text-on-brand-purple text-[11px] font-bold cursor-pointer"
+                className="min-h-[36px] px-3 py-1 rounded-full bg-brand-purple text-on-brand-purple text-[11px] font-bold cursor-pointer"
               >
                 Resend Verification Email
               </button>
@@ -179,11 +318,11 @@ function LoginFormContent() {
                 type="button"
                 onClick={() =>
                   reloadCurrentUser().then((ok) => {
-                    if (ok) routeAfterAuth(false);
+                    if (ok) routeAfterAuth(!profile?.verified18Plus || (profile?.goals?.length || 0) === 0);
                     else setAuthError('Email is still unverified. Click the link in your inbox first.');
                   })
                 }
-                className="px-3 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold cursor-pointer"
+                className="min-h-[36px] px-3 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold cursor-pointer"
               >
                 I Verified — Continue
               </button>
@@ -194,14 +333,14 @@ function LoginFormContent() {
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
         <label className="flex flex-col gap-1.5 text-xs font-bold text-light-on-surface">
-          <span>College or personal email</span>
+          <span>Email address</span>
           <input
             type="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@college.edu.in"
-            className="rounded-lg border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender focus:outline-none px-3.5 py-2.5 text-sm font-medium bg-light-surface transition-colors"
+            className="min-h-[44px] rounded-lg border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender focus:outline-none px-3.5 py-2.5 text-sm font-medium bg-light-surface transition-colors"
           />
           {emailError && (
             <span className="text-error text-xs font-medium">
@@ -215,8 +354,14 @@ function LoginFormContent() {
             <span>Password</span>
             <button
               type="button"
-              onClick={handlePasswordReset}
-              className="text-brand-purple hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded cursor-pointer"
+              onClick={() => {
+                setMode('forgot');
+                setAuthError('');
+                setInfoMsg('');
+                setEmailError(false);
+                setResetSent(false);
+              }}
+              className="py-1 text-brand-purple hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded cursor-pointer"
             >
               Forgot password?
             </button>
@@ -229,13 +374,13 @@ function LoginFormContent() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
-              className="w-full rounded-lg border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender focus:outline-none px-3.5 py-2.5 pr-11 text-sm font-medium bg-light-surface transition-colors"
+              className="w-full min-h-[44px] rounded-lg border border-light-outline focus:border-brand-purple focus:ring-2 focus:ring-brand-lavender focus:outline-none px-3.5 py-2.5 pr-11 text-sm font-medium bg-light-surface transition-colors"
             />
             <button
               type="button"
               onClick={() => setShowPwd((v) => !v)}
               aria-label={showPwd ? 'Hide password' : 'Show password'}
-              className="absolute right-3 text-light-on-surface-variant hover:text-light-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded cursor-pointer"
+              className="absolute right-2 p-2 text-light-on-surface-variant hover:text-light-on-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded cursor-pointer"
             >
               {showPwd ? (
                 <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -254,14 +399,14 @@ function LoginFormContent() {
         <button
           type="submit"
           disabled={loadingState !== 'idle'}
-          className="group mt-1 w-full py-3.5 px-5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep hover:-translate-y-0.5 active:translate-y-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-brand-purple transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-80"
+          className="group mt-1 w-full min-h-[44px] py-3.5 px-5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-80"
         >
           <span>
             {loadingState === 'submitting'
               ? 'Signing in...'
               : loadingState === 'done'
                 ? 'Signed in!'
-                : 'Unlock My Campus'}
+                : 'Log In'}
           </span>
           {loadingState === 'submitting' ? (
             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -287,7 +432,7 @@ function LoginFormContent() {
           href={nextPath ? `/register?next=${encodeURIComponent(nextPath)}` : '/register'}
           className="font-bold text-brand-purple hover:underline inline-flex items-center gap-1"
         >
-          <span>Start My Campus Journey</span>
+          <span>Create Account</span>
           <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
         </Link>
       </div>

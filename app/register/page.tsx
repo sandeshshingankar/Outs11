@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -30,7 +30,7 @@ function RegisterFormContent() {
     getSafeRedirect(searchParams.get('next')) ||
     getSafeRedirect(searchParams.get('redirect'));
 
-  const { signInGoogle, registerEmail, reloadCurrentUser, resendVerificationEmail } =
+  const { user, authReady, profile, signInGoogle, registerEmail, reloadCurrentUser, resendVerificationEmail } =
     useFirebase();
 
   const [fullName, setFullName] = useState('');
@@ -59,13 +59,21 @@ function RegisterFormContent() {
 
   const strength = getStrength(password);
 
-  const routeAfterAuth = (isNewUser: boolean) => {
-    if (isNewUser) {
-      router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
-    } else {
-      router.push(nextPath || '/dashboard');
-    }
-  };
+  const routeAfterAuth = useCallback(
+    (needsOnboarding: boolean) => {
+      if (needsOnboarding) {
+        router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
+      } else {
+        router.push(nextPath || '/dashboard');
+      }
+    },
+    [nextPath, router]
+  );
+
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !profile) return;
+    routeAfterAuth(profile.goals.length === 0 || !profile.verified18Plus);
+  }, [authReady, user, profile, routeAfterAuth]);
 
   const handleGoogleSignup = async () => {
     setAuthError('');

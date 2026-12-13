@@ -108,26 +108,29 @@ export function formatFirebaseAuthError(err: unknown): string {
 
   if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
     const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Google sign-in is blocked because "${host}" is not listed in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+    return `Sign-in is blocked because "${host}" is not listed in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
   }
   if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
     return 'Google sign-in window was closed before completing login. Please try again.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Pop-up was blocked by your browser. Please allow pop-ups for OUTS11 or use redirect sign-in.';
+    return 'Pop-up was blocked by your browser. Allow pop-ups or continue with redirect sign-in.';
   }
   if (code === 'auth/cancelled-popup-request') {
-    return 'Another sign-in popup is already open. Complete or close it and try again.';
+    return 'Another sign-in window is already open. Complete or close it and try again.';
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is currently disabled in Firebase Console -> Authentication -> Sign-in method. Enable Email/Password or use Continue with Google.';
+    return 'This sign-in method is disabled in Firebase Console -> Authentication -> Sign-in method.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address.';
   }
   if (
     code === 'auth/invalid-credential' ||
     code === 'auth/wrong-password' ||
     code === 'auth/user-not-found'
   ) {
-    return 'Incorrect email or password. Please check your credentials or reset your password.';
+    return 'Incorrect email or password. If you joined with Google, tap Continue with Google.';
   }
   if (code === 'auth/email-already-in-use') {
     return 'An account with this email already exists. Try logging in or resetting your password.';
@@ -138,7 +141,10 @@ export function formatFirebaseAuthError(err: unknown): string {
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a moment before trying again.';
   }
-  return msg || 'Authentication failed. Please try again.';
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting. Check your internet connection and try again.';
+  }
+  return 'Authentication could not be completed. Please try again.';
 }
 
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
@@ -267,30 +273,41 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    let active = true;
+
     getRedirectResult(auth)
       .then(async (res) => {
-        if (res?.user) {
+        if (res?.user && active) {
           await ensureUserProfile(res.user);
         }
       })
       .catch((err) => {
-        console.error('Redirect sign-in error:', err);
+        console.error('Redirect sign-in note:', err);
       });
 
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
+      if (!active) return;
       if (firebaseUser) {
         try {
           await ensureUserProfile(firebaseUser);
         } catch (err) {
           console.error('Failed loading profile:', err);
         }
+        if (active) {
+          setUser(firebaseUser);
+          setAuthReady(true);
+        }
       } else {
+        setUser(null);
         setProfile(null);
+        setAuthReady(true);
       }
-      setAuthReady(true);
     });
-    return unsubscribe;
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [ensureUserProfile]);
 
   const signInGoogle = useCallback(
@@ -309,14 +326,14 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         });
         return {
           user: cred.user,
-          isNewUser: isNewUser || data.goals.length === 0,
+          isNewUser: isNewUser || data.goals.length === 0 || !data.verified18Plus,
         };
       } catch (err) {
         const code =
           typeof err === 'object' && err !== null && 'code' in err
             ? String((err as { code?: unknown }).code || '')
             : '';
-        if (code === 'auth/popup-blocked' && options?.preferRedirectOnBlock) {
+        if (code === 'auth/popup-blocked' && options?.preferRedirectOnBlock !== false) {
           await signInWithRedirect(auth, googleProvider);
           throw new Error('Redirecting to Google sign-in...');
         }
@@ -332,7 +349,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       const { data, isNewUser } = await ensureUserProfile(cred.user);
       return {
         user: cred.user,
-        isNewUser: isNewUser || data.goals.length === 0,
+        isNewUser: isNewUser || data.goals.length === 0 || !data.verified18Plus,
       };
     },
     [ensureUserProfile]
@@ -371,7 +388,27 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   );
 
   const sendPasswordReset = useCallback(async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    const actionCodeSettings =
+      typeof window !== 'undefined'
+        ? { url: `${window.location.origin}/login`, handleCodeInApp: false }
+        : undefined;
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail, actionCodeSettings);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      // Anti-enumeration: treat unknown email smoothly as if dispatched
+      if (code === 'auth/user-not-found') {
+        return;
+      }
+      throw err;
+    }
   }, []);
 
   const resendVerificationEmail = useCallback(async () => {
@@ -409,6 +446,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       const userRef = doc(db, 'users', safeUid);
       const userPath = `users/${safeUid}`;
       try {
+        await ensureUserProfile(auth.currentUser, { confirm18Plus });
         const patch: Record<string, unknown> = {
           goals: bounded,
           updatedAt: serverTimestamp(),
@@ -431,7 +469,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, userPath);
       }
     },
-    []
+    [ensureUserProfile]
   );
 
   const updateProfileDetails = useCallback(

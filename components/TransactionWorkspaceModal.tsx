@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Info,
   Loader2,
@@ -32,6 +34,7 @@ import {
   TRANSACTION_STATES,
   TransactionState,
 } from '@/lib/transactions';
+import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
 
 interface TransactionWorkspaceModalProps {
   transaction: TransactionRecord | null;
@@ -41,30 +44,7 @@ interface TransactionWorkspaceModalProps {
   onToast: (msg: string) => void;
 }
 
-interface RazorpayCheckoutResponse {
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-}
 
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
-  }
-}
-
-async function loadRazorpayScript(): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
-  if (window.Razorpay) return true;
-  return new Promise((resolve) => {
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
 
 export function TransactionWorkspaceModal({
   transaction,
@@ -100,6 +80,7 @@ export function TransactionWorkspaceModal({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
 
   useEffect(() => {
     if (!transaction) return;
@@ -754,32 +735,79 @@ export function TransactionWorkspaceModal({
           </div>
         </div>
 
-        {/* Rupee & 5%+5% Commission Ledger */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-          <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant">
-            <span className="text-light-on-surface-variant block">Base</span>
-            <span className="font-mono font-bold text-sm">
-              {formatInrFromPaise(transaction.baseAmountPaise)}
-            </span>
+        {/* Simplified Role-Aware Price Summary + Expandable Details */}
+        <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-light-on-surface-variant block">
+                {isFreePartner
+                  ? 'Free collaboration'
+                  : isProvider && !isCustomer
+                    ? 'You earn'
+                    : 'Total to pay'}
+              </span>
+              <span className="font-mono text-xl font-extrabold text-brand-purple tabular-nums">
+                {isFreePartner
+                  ? '₹0'
+                  : isProvider && !isCustomer
+                    ? formatInrFromPaise(transaction.providerPayoutPaise)
+                    : formatInrFromPaise(transaction.customerTotalPaise)}
+              </span>
+            </div>
+
+            {!isFreePartner && (
+              <button
+                type="button"
+                onClick={() => setPriceDetailsOpen((v) => !v)}
+                className="min-h-[36px] px-3 rounded-full bg-light-surface-container border border-light-outline text-xs font-bold text-brand-purple inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Price details</span>
+                {priceDetailsOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
-          <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant">
-            <span className="text-light-on-surface-variant block">Customer Total (+5%)</span>
-            <span className="font-mono font-bold text-sm">
-              {formatInrFromPaise(transaction.customerTotalPaise)}
-            </span>
-          </div>
-          <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant">
-            <span className="text-light-on-surface-variant block">Provider Payout (-5%)</span>
-            <span className="font-mono font-bold text-sm text-brand-purple">
-              {formatInrFromPaise(transaction.providerPayoutPaise)}
-            </span>
-          </div>
-          <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant">
-            <span className="text-light-on-surface-variant block">Platform Fee (10%)</span>
-            <span className="font-mono font-bold text-sm">
-              {formatInrFromPaise(transaction.platformRevenuePaise)}
-            </span>
-          </div>
+
+          {priceDetailsOpen && !isFreePartner && (
+            <div className="pt-2 border-t border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
+              <div className="flex justify-between">
+                <span>Base amount</span>
+                <span className="font-mono font-bold text-light-on-surface">
+                  {formatInrFromPaise(transaction.baseAmountPaise)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Customer fee (5%)</span>
+                <span className="font-mono">
+                  +{formatInrFromPaise(transaction.customerFeePaise)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Total to pay</span>
+                <span className="font-mono font-bold text-light-on-surface">
+                  {formatInrFromPaise(transaction.customerTotalPaise)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Performer fee (5%)</span>
+                <span className="font-mono">
+                  -{formatInrFromPaise(transaction.providerFeePaise)}
+                </span>
+              </div>
+              <div className="flex justify-between font-bold text-brand-purple">
+                <span>Performer earns</span>
+                <span className="font-mono">
+                  {formatInrFromPaise(transaction.providerPayoutPaise)}
+                </span>
+              </div>
+              <p className="text-[11px] pt-1">
+                Cancel before work starts for a full refund (₹0 fee).
+              </p>
+            </div>
+          )}
         </div>
 
         {errorMsg && (
@@ -796,40 +824,30 @@ export function TransactionWorkspaceModal({
               <div>
                 <h4 className="text-sm font-bold flex items-center gap-1.5">
                   <CreditCard className="w-4 h-4 text-brand-purple" aria-hidden="true" />
-                  <span>Checkout Before Work Starts</span>
+                  <span>Total to pay: {formatInrFromPaise(transaction.customerTotalPaise)}</span>
                 </h4>
                 <p className="text-xs text-light-on-surface-variant mt-0.5">
-                  Backend-calculated payable:{' '}
-                  <strong>{formatInrFromPaise(transaction.customerTotalPaise)}</strong> (includes 5%
-                  customer service fee; provider receives{' '}
-                  {formatInrFromPaise(transaction.providerPayoutPaise)} after 5% provider fee).
+                  Pay to begin work. Cancel before completion if needed per refund rules.
                 </p>
               </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-light-surface text-[11px] font-bold shrink-0">
-                Mode: {gatewayInfo?.mode === 'dev_mock' ? 'Dev Mock Only' : gatewayInfo?.mode || 'checking...'}
-              </span>
+              {gatewayInfo?.devMockEnabled && !gatewayInfo?.configured && (
+                <span className="px-2.5 py-0.5 rounded-full bg-warning-soft text-on-warning-soft text-[11px] font-bold shrink-0">
+                  Dev Test Mode
+                </span>
+              )}
             </div>
 
-            {gatewayInfo?.devMockEnabled && (
-              <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex items-start gap-2 border border-warning/40">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <div>
-                  <p className="font-bold">DEVELOPMENT-ONLY MOCK PAYMENT MODE (NOT REAL MONEY)</p>
-                  <p className="mt-0.5">
-                    Razorpay credentials are not configured yet. Simulating checkout tests the 5%+5%
-                    order flow and lets work proceed locally, without charging any real card/UPI or
-                    marking a verified financial settlement.
-                  </p>
-                </div>
-              </div>
+            {gatewayInfo?.devMockEnabled && !gatewayInfo?.configured && (
+              <p className="text-[11px] font-medium text-light-on-surface-variant">
+                Development test payment only — no real money is charged.
+              </p>
             )}
 
             {gatewayInfo && !gatewayInfo.configured && !gatewayInfo.devMockEnabled && (
               <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex items-start gap-2">
                 <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
-                  {gatewayInfo.message ||
-                    'Live payments are disabled until valid Razorpay credentials and marketplace approvals are configured.'}
+                  Payments are temporarily unavailable until gateway approval is complete.
                 </span>
               </div>
             )}
@@ -839,22 +857,24 @@ export function TransactionWorkspaceModal({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleRazorpayCheckout()}
-                className="px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
               >
-                {busy ? 'Creating Razorpay Order...' : 'Proceed to Razorpay Checkout'}
+                {busy
+                  ? 'Opening Checkout...'
+                  : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
               </button>
             )}
 
-            {isCustomer && gatewayInfo?.devMockEnabled && (
+            {isCustomer && gatewayInfo?.devMockEnabled && !gatewayInfo?.configured && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleDevMockCheckout()}
-                className="px-5 py-2.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
               >
                 {busy
-                  ? 'Simulating Dev Mock Payment...'
-                  : 'Simulate Dev Mock Payment (No Real Money)'}
+                  ? 'Processing...'
+                  : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)} (Dev Test)`}
               </button>
             )}
           </div>
@@ -1018,7 +1038,7 @@ export function TransactionWorkspaceModal({
                     contextId={transaction.id}
                     authorizedUserIds={transaction.participantIds}
                     maxFiles={6}
-                    label="Upload Completed Work (Images, Video, PDF, Project ZIP)"
+                    label="Add photos or files"
                   />
                   <button
                     type="button"

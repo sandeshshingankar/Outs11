@@ -288,13 +288,19 @@ export default function AdminConsolePage() {
     decision: 'approved' | 'rejected',
     note?: string
   ) => {
+    const targetAd = ads.find((a) => a.id === adId);
+    const isPaid =
+      targetAd?.paymentStatus === 'verified' || targetAd?.paymentStatus === 'dev_mock_paid';
+    const nextStatus =
+      decision === 'approved' ? (isPaid ? 'active' : 'approved_unpaid') : 'rejected';
+
     await updateDoc(doc(db, 'adCampaigns', adId), {
       moderationStatus: decision,
-      status: decision === 'approved' ? 'active' : 'rejected',
+      status: nextStatus,
       ...(note ? { moderationNote: note.slice(0, 300) } : {}),
       updatedAt: serverTimestamp(),
     });
-    await writeAudit('moderate_ad', 'adCampaign', adId, `${decision} ${note || ''}`);
+    await writeAudit('moderate_ad', 'adCampaign', adId, `${decision} (${nextStatus}) ${note || ''}`);
     setStatusMsg(`Ad campaign ${adId} ${decision}.`);
     void loadAdminData();
   };

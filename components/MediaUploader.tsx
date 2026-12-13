@@ -12,6 +12,7 @@ import {
   FileText,
   Film,
   ImagePlus,
+  Paperclip,
   RefreshCw,
   RotateCcw,
   Star,
@@ -81,7 +82,7 @@ export function MediaUploader({
   enableCrop = true,
   defaultCropRatio = '4:3',
   compact = false,
-  label = 'Attachments & Media',
+  label = 'Add photos or files',
   helperText,
 }: MediaUploaderProps) {
   const { user, signInGoogle } = useFirebase();
@@ -119,30 +120,28 @@ export function MediaUploader({
       return;
     }
     if (!user.emailVerified) {
-      setGlobalError('Please verify your email address before uploading files.');
+      setGlobalError('Please verify your email address before uploading.');
       return;
     }
     if (!rightsConfirmed) {
-      setGlobalError('Please confirm ownership/permission before uploading.');
+      setGlobalError('Please confirm permission to upload.');
       return;
     }
 
     const kind = inferKindFromMimeOrName(rawFile.type, rawFile.name);
     if (!kind || !allowedKinds.includes(kind)) {
-      setGlobalError(
-        `Unsupported or disallowed file "${rawFile.name}". Allowed: ${allowedKinds.join(', ')}.`
-      );
+      setGlobalError(`Unsupported file "${rawFile.name}".`);
       return;
     }
 
     if (!replaceId && attachments.length >= maxFiles) {
-      setGlobalError(`Maximum ${maxFiles} files allowed here.`);
+      setGlobalError(`Max ${maxFiles} files allowed.`);
       return;
     }
 
     const currentImages = attachments.filter((a) => a.kind === 'image').length;
     if (!replaceId && kind === 'image' && currentImages >= maxImages) {
-      setGlobalError(`Maximum ${maxImages} listing images allowed.`);
+      setGlobalError(`Max ${maxImages} images allowed.`);
       return;
     }
 
@@ -160,14 +159,13 @@ export function MediaUploader({
 
     if (processedFile.size > maxBytes) {
       setGlobalError(
-        `"${processedFile.name}" (${formatBytes(processedFile.size)}) exceeds the ${formatBytes(maxBytes)} limit for ${kind}s.`
+        `"${processedFile.name}" (${formatBytes(processedFile.size)}) exceeds the ${formatBytes(maxBytes)} limit.`
       );
       return;
     }
 
-    // Offer crop when user drops/picks single image if crop enabled and not skipped
     if (kind === 'image' && enableCrop && !skipCropPrompt && defaultCropRatio !== 'free') {
-      // Non-blocking: let user upload immediately, plus offer crop button before/via Replace+Crop!
+      // Immediate upload enabled; optional crop picker stays available below
     }
 
     const localId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -235,7 +233,7 @@ export function MediaUploader({
                 ? {
                     ...item,
                     status: 'failed',
-                    error: resJson.message || `Upload rejected (${xhr.status})`,
+                    error: resJson.message || 'Upload failed.',
                   }
                 : item
             )
@@ -245,7 +243,7 @@ export function MediaUploader({
         setQueue((prev) =>
           prev.map((item) =>
             item.localId === localId
-              ? { ...item, status: 'failed', error: 'Unexpected upload response.' }
+              ? { ...item, status: 'failed', error: 'Upload failed.' }
               : item
           )
         );
@@ -256,7 +254,7 @@ export function MediaUploader({
       setQueue((prev) =>
         prev.map((item) =>
           item.localId === localId
-            ? { ...item, status: 'failed', error: 'Network interruption during upload.' }
+            ? { ...item, status: 'failed', error: 'Network error during upload.' }
             : item
         )
       );
@@ -266,7 +264,7 @@ export function MediaUploader({
       setQueue((prev) =>
         prev.map((item) =>
           item.localId === localId
-            ? { ...item, status: 'cancelled', error: 'Upload cancelled.' }
+            ? { ...item, status: 'cancelled', error: 'Cancelled.' }
             : item
         )
       );
@@ -326,37 +324,35 @@ export function MediaUploader({
     onChange(copy);
   };
 
-  const formatLegendParts = [
-    allowedKinds.includes('image') ? 'Images (JPG/PNG/WebP, max 5 MB)' : '',
-    allowedKinds.includes('video') ? 'Videos (MP4/WebM/MOV, max 25 MB)' : '',
-    allowedKinds.includes('document') ? 'Docs (PDF/DOCX/PPTX/TXT, max 10 MB)' : '',
-    allowedKinds.includes('archive') ? 'Project ZIP (max 25 MB)' : '',
-  ].filter(Boolean);
-
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-bold text-light-on-surface">{label}</span>
-        <span className="text-[11px] font-medium text-light-on-surface-variant tabular-nums">
-          {attachments.length}/{maxFiles} attached
+        <span className="text-xs font-bold text-light-on-surface inline-flex items-center gap-1.5">
+          <Paperclip className="w-3.5 h-3.5 text-brand-purple" aria-hidden="true" />
+          <span>{label}</span>
         </span>
+        {attachments.length > 0 && (
+          <span className="text-[11px] font-medium text-light-on-surface-variant tabular-nums">
+            {attachments.length}/{maxFiles}
+          </span>
+        )}
       </div>
 
       {helperText && (
-        <p className="text-xs font-medium text-light-on-surface-variant">{helperText}</p>
+        <p className="text-[11px] font-medium text-light-on-surface-variant">{helperText}</p>
       )}
 
       {!user ? (
-        <div className="p-3.5 rounded-2xl bg-brand-lavender/50 border border-light-outline flex flex-wrap items-center justify-between gap-2">
+        <div className="p-3 rounded-2xl bg-brand-lavender/50 border border-light-outline flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold text-light-on-surface">
-            Sign in with your OUTS11 account to upload verified media files.
+            Sign in to add photos or files.
           </span>
           <button
             type="button"
             onClick={() => signInGoogle().catch(() => {})}
-            className="px-3.5 py-1.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+            className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
           >
-            Sign in to Upload
+            Sign in
           </button>
         </div>
       ) : (
@@ -373,7 +369,7 @@ export function MediaUploader({
               void handleFilesSelected(e.dataTransfer.files);
             }}
             className={`rounded-2xl border-2 border-dashed transition-colors ${
-              compact ? 'p-3' : 'p-4'
+              compact ? 'p-3' : 'p-3.5'
             } ${
               dragActive
                 ? 'border-brand-purple bg-brand-lavender/50'
@@ -417,35 +413,30 @@ export function MediaUploader({
               className="hidden"
             />
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
                 <span className="w-9 h-9 rounded-xl bg-brand-lavender text-brand-purple grid place-items-center shrink-0">
-                  <UploadCloud className="w-5 h-5" aria-hidden="true" />
+                  <UploadCloud className="w-4 h-4" aria-hidden="true" />
                 </span>
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-bold text-light-on-surface">
-                    Drag &amp; drop files here or browse from your device
-                  </span>
-                  <span className="text-[11px] font-medium text-light-on-surface-variant">
-                    {formatLegendParts.join(' · ')}
-                  </span>
-                </div>
+                <span className="text-xs font-medium text-light-on-surface-variant">
+                  Drag &amp; drop or choose files
+                </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-3.5 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep transition-colors whitespace-nowrap"
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep transition-colors whitespace-nowrap"
                 >
                   <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Browse Files</span>
+                  <span>Choose Files</span>
                 </button>
                 {(allowedKinds.includes('image') || allowedKinds.includes('video')) && (
                   <button
                     type="button"
                     onClick={() => cameraInputRef.current?.click()}
-                    className="px-3 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:border-brand-purple transition-colors whitespace-nowrap"
+                    className="min-h-[44px] px-3.5 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:border-brand-purple transition-colors whitespace-nowrap"
                   >
                     <Camera className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Camera</span>
@@ -455,7 +446,7 @@ export function MediaUploader({
             </div>
 
             {enableCrop && allowedKinds.includes('image') && (
-              <div className="mt-2.5 pt-2 border-t border-light-outline-variant flex flex-wrap items-center justify-between gap-2">
+              <div className="mt-2 pt-2 border-t border-light-outline-variant flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-[11px] font-medium text-light-on-surface-variant cursor-pointer">
                   <input
                     type="checkbox"
@@ -463,11 +454,11 @@ export function MediaUploader({
                     onChange={(e) => setRightsConfirmed(e.target.checked)}
                     className="rounded border-light-outline text-brand-purple focus:ring-brand-purple"
                   />
-                  <span>I own or have permission to upload these files</span>
+                  <span>I have permission to upload</span>
                 </label>
                 <label className="text-[11px] font-bold text-brand-purple hover:underline cursor-pointer inline-flex items-center gap-1">
                   <Crop className="w-3 h-3" aria-hidden="true" />
-                  <span>Crop &amp; upload photo</span>
+                  <span>Crop photo</span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -483,14 +474,14 @@ export function MediaUploader({
             )}
 
             {(!enableCrop || !allowedKinds.includes('image')) && (
-              <label className="mt-2.5 pt-2 border-t border-light-outline-variant flex items-center gap-2 text-[11px] font-medium text-light-on-surface-variant cursor-pointer">
+              <label className="mt-2 pt-2 border-t border-light-outline-variant flex items-center gap-2 text-[11px] font-medium text-light-on-surface-variant cursor-pointer">
                 <input
                   type="checkbox"
                   checked={rightsConfirmed}
                   onChange={(e) => setRightsConfirmed(e.target.checked)}
                   className="rounded border-light-outline text-brand-purple focus:ring-brand-purple"
                 />
-                <span>I own or have permission to upload these files</span>
+                <span>I have permission to upload</span>
               </label>
             )}
           </div>

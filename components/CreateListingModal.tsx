@@ -4,8 +4,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
   Loader2,
   X,
 } from 'lucide-react';
@@ -27,7 +29,12 @@ import {
   validateMarketplaceCompliance,
 } from '@/lib/commission';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
-import { ImageKey, ModuleCategory, OpportunityItem } from '@/lib/marketplace-data';
+import {
+  inferListingMetadata,
+  ModuleCategory,
+  OpportunityItem,
+} from '@/lib/marketplace-data';
+import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
 
 export type CreateActionMode =
   | 'post_task'
@@ -45,79 +52,13 @@ interface CreateListingModalProps {
   onPublished: (item: OpportunityItem, isDraft: boolean) => void;
 }
 
-const MODE_META: Record<
-  CreateActionMode,
-  {
-    title: string;
-    category: ModuleCategory;
-    listingMode: 'offer' | 'request';
-    subTagDefault: string;
-    imageKey: ImageKey;
-    ctaLabel: string;
-    uploadModule: 'tasks' | 'learn' | 'rent' | 'partner';
-    allowedKinds: ('image' | 'video' | 'document' | 'archive')[];
-  }
-> = {
-  post_task: {
-    title: 'Post a Task',
-    category: 'Tasks',
-    listingMode: 'request',
-    subTagDefault: 'Design & Dev',
-    imageKey: 'coding',
-    ctaLabel: 'Apply for Task',
-    uploadModule: 'tasks',
-    allowedKinds: ['image', 'video', 'document', 'archive'],
-  },
-  offer_tutoring: {
-    title: 'Offer Peer Tutoring',
-    category: 'Learn',
-    listingMode: 'offer',
-    subTagDefault: 'Peer Tutoring',
-    imageKey: 'tutoring',
-    ctaLabel: 'Book a Session',
-    uploadModule: 'learn',
-    allowedKinds: ['image', 'video', 'document'],
-  },
-  request_learn: {
-    title: 'Request a Learning Session',
-    category: 'Learn',
-    listingMode: 'request',
-    subTagDefault: 'Study Help',
-    imageKey: 'tutoring',
-    ctaLabel: 'Offer to Tutor',
-    uploadModule: 'learn',
-    allowedKinds: ['image', 'document'],
-  },
-  list_rent: {
-    title: 'List an Item for Rent',
-    category: 'Rent',
-    listingMode: 'offer',
-    subTagDefault: 'Campus Gear',
-    imageKey: 'rent_gear',
-    ctaLabel: 'Request Rental',
-    uploadModule: 'rent',
-    allowedKinds: ['image', 'video'],
-  },
-  request_rent: {
-    title: 'Request a Rental Item',
-    category: 'Rent',
-    listingMode: 'request',
-    subTagDefault: 'Gear Needed',
-    imageKey: 'rent_gear',
-    ctaLabel: 'Offer Item',
-    uploadModule: 'rent',
-    allowedKinds: ['image'],
-  },
-  find_partner: {
-    title: 'Find a Campus Partner',
-    category: 'Partner',
-    listingMode: 'request',
-    subTagDefault: 'Hackathon / Meetup',
-    imageKey: 'partner',
-    ctaLabel: 'Join Partner Request',
-    uploadModule: 'partner',
-    allowedKinds: ['image', 'video', 'document'],
-  },
+const CTA_BY_MODE: Record<CreateActionMode, string> = {
+  post_task: 'Apply',
+  offer_tutoring: 'Book Session',
+  request_learn: 'Offer to Tutor',
+  list_rent: 'Rent Item',
+  request_rent: 'Offer Item',
+  find_partner: 'Join Team',
 };
 
 export function CreateListingModal({
@@ -130,19 +71,27 @@ export function CreateListingModal({
   const { user, firstName, signInGoogle } = useFirebase();
 
   const [mode, setMode] = useState<CreateActionMode>(initialMode);
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [view, setView] = useState<'form' | 'checkout'>('form');
   const [title, setTitle] = useState('');
-  const [subTag, setSubTag] = useState('');
   const [description, setDescription] = useState('');
-  const [skillsInput, setSkillsInput] = useState('');
-  const [deliverables, setDeliverables] = useState('');
   const [budgetInr, setBudgetInr] = useState('1000');
-  const [isFreePartner, setIsFreePartner] = useState(true);
+  const [isFreeCollab, setIsFreeCollab] = useState(true);
+  const [isFreeLearn, setIsFreeLearn] = useState(false);
   const [deadline, setDeadline] = useState('In 3 days');
-  const [deliveryMethod, setDeliveryMethod] = useState<'Online' | 'On-Campus' | 'Hybrid'>('Hybrid');
   const [availability, setAvailability] = useState('');
+  const [campusArea, setCampusArea] = useState('');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
   const [coverFileId, setCoverFileId] = useState('');
+  const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
+
+  const [pendingListing, setPendingListing] = useState<OpportunityItem | null>(null);
+  const [gatewayInfo, setGatewayInfo] = useState<{
+    configured: boolean;
+    devMockEnabled: boolean;
+    mode: string;
+    message?: string;
+  }>({ configured: false, devMockEnabled: false, mode: 'disabled' });
+
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -151,6 +100,11 @@ export function CreateListingModal({
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
+      setView('form');
+      setPendingListing(null);
+      setPriceDetailsOpen(false);
+      setErrorMsg('');
+
       if (editItem) {
         const derivedMode: CreateActionMode =
           editItem.cat === 'Learn'
@@ -165,28 +119,20 @@ export function CreateListingModal({
                 ? 'find_partner'
                 : 'post_task';
         setMode(derivedMode);
-        setStep(1);
         setTitle(editItem.title);
-        setSubTag(editItem.subTag);
         setDescription(editItem.description);
-        setSkillsInput((editItem.requiredSkills || []).join(', '));
-        setDeliverables(editItem.deliverables || '');
         setBudgetInr(String(Math.round((editItem.baseAmountPaise || 0) / 100)));
-        setIsFreePartner(editItem.cat === 'Partner' && editItem.baseAmountPaise === 0);
+        setIsFreeCollab(editItem.cat === 'Partner' && editItem.baseAmountPaise === 0);
+        setIsFreeLearn(editItem.cat === 'Learn' && editItem.baseAmountPaise === 0);
         setDeadline(editItem.deadline || 'In 3 days');
-        setDeliveryMethod(editItem.deliveryMethod || 'Hybrid');
-        setAvailability(editItem.avail);
+        setAvailability(editItem.avail || '');
+        setCampusArea(editItem.campusArea || '');
         setAttachments(editItem.attachments || []);
         setCoverFileId(editItem.coverFileId || '');
-        setErrorMsg('');
       } else {
         setMode(initialMode);
-        setStep(1);
         setTitle('');
-        setSubTag(MODE_META[initialMode].subTagDefault);
         setDescription('');
-        setSkillsInput('');
-        setDeliverables('');
         setBudgetInr(
           initialMode === 'post_task'
             ? '1000'
@@ -196,15 +142,37 @@ export function CreateListingModal({
                 ? '300'
                 : '0'
         );
-        setIsFreePartner(initialMode === 'find_partner');
+        setIsFreeCollab(initialMode === 'find_partner');
+        setIsFreeLearn(false);
         setDeadline('In 3 days');
-        setDeliveryMethod('Hybrid');
         setAvailability('');
+        setCampusArea('');
         setAttachments([]);
         setCoverFileId('');
-        setErrorMsg('');
       }
     });
+
+    fetch('/api/payments/razorpay/order')
+      .then((r) => r.json())
+      .then(
+        (data: {
+          configured?: boolean;
+          devMockEnabled?: boolean;
+          mode?: string;
+          message?: string;
+        }) => {
+          if (active) {
+            setGatewayInfo({
+              configured: Boolean(data.configured),
+              devMockEnabled: Boolean(data.devMockEnabled),
+              mode: data.mode || 'disabled',
+              message: data.message,
+            });
+          }
+        }
+      )
+      .catch(() => {});
+
     return () => {
       active = false;
     };
@@ -212,211 +180,486 @@ export function CreateListingModal({
 
   if (!open) return null;
 
-  const meta = MODE_META[mode];
-  const effectiveBasePaise =
-    meta.category === 'Partner' && isFreePartner
-      ? 0
-      : inrToPaise(Math.max(0, Number(budgetInr) || 0));
+  const activeCategory: ModuleCategory =
+    mode === 'offer_tutoring' || mode === 'request_learn'
+      ? 'Learn'
+      : mode === 'list_rent' || mode === 'request_rent'
+        ? 'Rent'
+        : mode === 'find_partner'
+          ? 'Partner'
+          : 'Tasks';
+
+  const listingMode: 'offer' | 'request' =
+    mode === 'offer_tutoring' || mode === 'list_rent' ? 'offer' : 'request';
+
+  const isFree =
+    (activeCategory === 'Partner' && isFreeCollab) ||
+    (activeCategory === 'Learn' && isFreeLearn);
+
+  const effectiveBasePaise = isFree
+    ? 0
+    : inrToPaise(Math.max(0, Number(budgetInr) || 0));
 
   const quote = calculateCommissionQuote({
-    module: meta.category,
+    module: activeCategory,
     baseAmountPaise: effectiveBasePaise,
   });
 
   const priceUnit =
-    meta.category === 'Learn' ? '/hr' : meta.category === 'Rent' ? '/day' : '';
+    activeCategory === 'Learn' ? '/hr' : activeCategory === 'Rent' ? '/day' : '';
 
-  const validateStep1 = (): boolean => {
+  const requiresPrePublicationPayment =
+    activeCategory === 'Tasks' &&
+    quote.baseAmountPaise > 0 &&
+    editItem?.fundingStatus !== 'verified' &&
+    editItem?.fundingStatus !== 'dev_mock_paid';
+
+  const selectCategoryTab = (cat: ModuleCategory) => {
+    setErrorMsg('');
+    if (cat === 'Tasks') {
+      setMode('post_task');
+      setBudgetInr('1000');
+      setIsFreeCollab(false);
+      setIsFreeLearn(false);
+    } else if (cat === 'Learn') {
+      setMode('offer_tutoring');
+      setBudgetInr('250');
+      setIsFreeLearn(false);
+    } else if (cat === 'Rent') {
+      setMode('list_rent');
+      setBudgetInr('300');
+    } else {
+      setMode('find_partner');
+      setIsFreeCollab(true);
+      setBudgetInr('0');
+    }
+  };
+
+  const validateForm = (): boolean => {
     setErrorMsg('');
     if (title.trim().length < 2) {
-      setErrorMsg('Please enter a clear title (at least 2 characters).');
+      setErrorMsg('Please enter a title.');
       return false;
     }
-    const compliance = validateMarketplaceCompliance(
-      `${title} ${description} ${deliverables} ${subTag}`
-    );
+    if (!isFree && effectiveBasePaise < 1000) {
+      setErrorMsg('Minimum paid amount is ₹10.');
+      return false;
+    }
+    const compliance = validateMarketplaceCompliance(`${title} ${description}`);
     if (!compliance.allowed) {
-      setErrorMsg(compliance.reason || 'Listing violates OUTS11 community safety rules.');
+      setErrorMsg(compliance.reason || 'This listing is not allowed on OUTS11.');
       return false;
     }
     if (mode === 'list_rent') {
-      const uploadedImages = attachments.filter((a) => a.kind === 'image');
-      if (uploadedImages.length < 1) {
-        setErrorMsg(
-          'Rent listings require at least 1 actual user-uploaded photo of the item. Stock images cannot be used as proof of condition.'
-        );
+      const realPhotos = attachments.filter((a) => a.kind === 'image');
+      if (realPhotos.length < 1) {
+        setErrorMsg('Please upload at least 1 real photo of your item.');
         return false;
       }
     }
     return true;
   };
 
-  const handleNext = async () => {
-    if (step === 1 && !validateStep1()) return;
-    if (step === 2) {
-      if (!(meta.category === 'Partner' && isFreePartner) && effectiveBasePaise < 1000) {
-        setErrorMsg('Minimum paid amount is ₹10.');
-        return;
-      }
-      setErrorMsg('');
-      // Verify server-side pricing quote before Step 3 review
-      try {
-        const res = await fetch('/api/pricing/quote', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            module: meta.category,
-            baseAmountPaise: effectiveBasePaise,
-            textForComplianceCheck: `${title} ${description} ${deliverables}`,
-          }),
-        });
-        if (!res.ok) {
-          const errJson = (await res.json()) as { message?: string };
-          setErrorMsg(errJson.message || 'Could not verify pricing quote.');
-          return;
-        }
-      } catch {
-        // Offline/network fallback still uses identical integer paise math
-      }
+  const persistListingRecord = async (opts: {
+    asDraft: boolean;
+    awaitingPayment: boolean;
+  }): Promise<OpportunityItem | null> => {
+    if (!user || !user.emailVerified) {
+      setErrorMsg('Please sign in with a verified student account first.');
+      return null;
     }
-    setStep((s) => Math.min(4, s + 1) as 1 | 2 | 3 | 4);
+
+    const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+    const ownerNameClean = (firstName || 'Student').slice(0, 60);
+    const inferred = inferListingMetadata(activeCategory, title, description);
+
+    // Confirm quote via backend pricing route
+    let finalQuote = quote;
+    try {
+      const res = await fetch('/api/pricing/quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          module: activeCategory,
+          baseAmountPaise: effectiveBasePaise,
+          textForComplianceCheck: `${title} ${description}`,
+        }),
+      });
+      if (!res.ok) {
+        const errJson = (await res.json()) as { message?: string };
+        setErrorMsg(errJson.message || 'Please check your listing details.');
+        return null;
+      }
+      const resJson = (await res.json()) as { quote?: typeof quote };
+      if (resJson.quote) finalQuote = resJson.quote;
+    } catch {
+      // Deterministic fallback matches server integer paise math
+    }
+
+    const priceLabel = finalQuote.isFree
+      ? 'Free'
+      : `${formatInrFromPaise(finalQuote.baseAmountPaise)}${priceUnit}`;
+    const feeLabel = finalQuote.isFree
+      ? '₹0 fee'
+      : `5% customer + 5% provider`;
+    const netLabel = finalQuote.isFree
+      ? 'Free'
+      : `${formatInrFromPaise(finalQuote.providerPayoutPaise)}${priceUnit}`;
+
+    const availText =
+      activeCategory === 'Tasks'
+        ? (deadline.trim() || 'Flexible').slice(0, 100)
+        : (availability.trim() || 'Flexible').slice(0, 100);
+
+    const cleanAttachments = attachments.slice(0, 8);
+    const finalCover =
+      coverFileId || cleanAttachments.find((a) => a.kind === 'image')?.fileId || '';
+
+    const nextStatus = opts.asDraft
+      ? 'draft'
+      : opts.awaitingPayment
+        ? 'awaiting_payment'
+        : 'open';
+    const isPublic = !opts.asDraft && !opts.awaitingPayment;
+
+    const alreadyFunded =
+      editItem?.fundingStatus === 'verified' ||
+      editItem?.fundingStatus === 'dev_mock_paid';
+    const fundingStatus = alreadyFunded
+      ? editItem!.fundingStatus!
+      : activeCategory === 'Tasks' && finalQuote.baseAmountPaise > 0
+        ? 'unpaid'
+        : 'not_required';
+    const fundingGateway = alreadyFunded ? editItem!.fundingGateway || 'dev_mock' : 'none';
+
+    const updateFields = {
+      subTag: inferred.subTag.slice(0, 50),
+      title: title.trim().slice(0, 120),
+      description: description.trim().slice(0, 1500),
+      requiredSkills: inferred.requiredSkills,
+      deadline: deadline.trim().slice(0, 60),
+      deliveryMethod: 'Hybrid' as const,
+      baseAmountPaise: finalQuote.baseAmountPaise,
+      customerFeePaise: finalQuote.customerFeePaise,
+      providerFeePaise: finalQuote.providerFeePaise,
+      customerTotalPaise: finalQuote.customerTotalPaise,
+      providerPayoutPaise: finalQuote.providerPayoutPaise,
+      platformRevenuePaise: finalQuote.platformRevenuePaise,
+      priceLabel,
+      feeLabel,
+      netLabel,
+      availability: availText,
+      attachments: cleanAttachments,
+      coverFileId: finalCover,
+      ...(campusArea.trim() ? { campusArea: campusArea.trim().slice(0, 100) } : {}),
+      fundingStatus,
+      fundingGateway,
+      isPublic,
+      isPaused: false,
+      status: nextStatus,
+    };
+
+    let listingId = editItem?.id || '';
+    if (editItem && !editItem.isSample) {
+      await updateDoc(doc(db, 'listings', editItem.id), {
+        ...updateFields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const ref = await addDoc(collection(db, 'listings'), {
+        ...updateFields,
+        ownerId: uid,
+        ownerName: ownerNameClean,
+        category: activeCategory,
+        listingMode,
+        ctaLabel: CTA_BY_MODE[mode],
+        imageKey: inferred.imageKey,
+        moderationStatus: 'approved',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      listingId = ref.id;
+    }
+
+    if (cleanAttachments.length > 0 && listingId) {
+      const idToken = await user.getIdToken();
+      await markAttachmentsAttached(cleanAttachments, idToken, listingId);
+    }
+
+    return {
+      id: listingId,
+      ownerId: uid,
+      ownerName: ownerNameClean,
+      cat: activeCategory,
+      listingMode,
+      badgeLabel: opts.asDraft
+        ? `Draft • ${activeCategory}`
+        : opts.awaitingPayment
+          ? `Awaiting Payment • ${activeCategory}`
+          : `Campus • ${activeCategory}`,
+      subTag: updateFields.subTag,
+      title: updateFields.title,
+      description: updateFields.description,
+      deadline: updateFields.deadline,
+      deliveryMethod: 'Hybrid',
+      baseAmountPaise: finalQuote.baseAmountPaise,
+      customerFeePaise: finalQuote.customerFeePaise,
+      providerFeePaise: finalQuote.providerFeePaise,
+      customerTotalPaise: finalQuote.customerTotalPaise,
+      providerPayoutPaise: finalQuote.providerPayoutPaise,
+      platformRevenuePaise: finalQuote.platformRevenuePaise,
+      price: priceLabel,
+      fee: feeLabel,
+      net: netLabel,
+      avail: availText,
+      subtitle: `${availText} · You earn ${netLabel}`,
+      cta: CTA_BY_MODE[mode],
+      imageKey: inferred.imageKey,
+      attachments: cleanAttachments,
+      coverFileId: finalCover,
+      campusArea: campusArea.trim() || undefined,
+      fundingStatus,
+      fundingGateway,
+      isPublic,
+      isPaused: false,
+      status: nextStatus,
+      isSample: false,
+    };
   };
 
-  const handlePublishOrDraft = async (asDraft: boolean) => {
+  const handlePrimarySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (submitting) return;
-    if (!validateStep1()) return;
+    if (!validateForm()) return;
     if (!user || !user.emailVerified) {
-      setErrorMsg('Please sign in with a verified student account to publish listings.');
+      setErrorMsg('Please sign in first.');
       return;
     }
 
     setSubmitting(true);
     setErrorMsg('');
-
     try {
-      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
-      const ownerNameClean = (firstName || 'Student').slice(0, 60);
-      const parsedSkills = skillsInput
-        .split(',')
-        .map((s) => s.trim().slice(0, 40))
-        .filter(Boolean)
-        .slice(0, 10);
+      const saved = await persistListingRecord({
+        asDraft: false,
+        awaitingPayment: requiresPrePublicationPayment,
+      });
+      if (!saved) return;
 
-      const priceLabel = quote.isFree
-        ? 'Free'
-        : `${formatInrFromPaise(quote.baseAmountPaise)}${priceUnit}`;
-      const feeLabel = quote.isFree
-        ? '₹0 fee'
-        : `5% + 5% (${formatInrFromPaise(quote.customerFeePaise)} buyer / ${formatInrFromPaise(quote.providerFeePaise)} provider)`;
-      const netLabel = quote.isFree
-        ? 'Campus Meetup'
-        : `${formatInrFromPaise(quote.providerPayoutPaise)}${priceUnit}`;
-      const availText = (
-        availability.trim() || `${deliveryMethod} • ${deadline.trim() || 'Flexible'}`
-      ).slice(0, 100);
-
-      const cleanAttachments = attachments.slice(0, 8);
-      const finalCover =
-        coverFileId ||
-        cleanAttachments.find((a) => a.kind === 'image')?.fileId ||
-        '';
-
-      const docPayload = {
-        ownerId: uid,
-        ownerName: ownerNameClean,
-        category: meta.category,
-        listingMode: meta.listingMode,
-        subTag: (subTag.trim() || meta.subTagDefault).slice(0, 50),
-        title: title.trim().slice(0, 120),
-        description: description.trim().slice(0, 1500),
-        requiredSkills: parsedSkills,
-        deliverables: deliverables.trim().slice(0, 500),
-        deadline: deadline.trim().slice(0, 60),
-        deliveryMethod,
-        baseAmountPaise: quote.baseAmountPaise,
-        customerFeePaise: quote.customerFeePaise,
-        providerFeePaise: quote.providerFeePaise,
-        customerTotalPaise: quote.customerTotalPaise,
-        providerPayoutPaise: quote.providerPayoutPaise,
-        platformRevenuePaise: quote.platformRevenuePaise,
-        priceLabel,
-        feeLabel,
-        netLabel,
-        availability: availText,
-        ctaLabel: meta.ctaLabel,
-        imageKey: meta.imageKey,
-        attachments: cleanAttachments,
-        coverFileId: finalCover,
-        isPublic: !asDraft,
-        isPaused: false,
-        moderationStatus: 'approved',
-        status: asDraft ? 'draft' : 'open',
-      };
-
-      let listingId = editItem?.id || '';
-      if (editItem) {
-        await updateDoc(doc(db, 'listings', editItem.id), {
-          ...docPayload,
-          updatedAt: serverTimestamp(),
-        });
+      if (requiresPrePublicationPayment) {
+        setPendingListing(saved);
+        setView('checkout');
       } else {
-        const ref = await addDoc(collection(db, 'listings'), {
-          ...docPayload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        listingId = ref.id;
+        onPublished(saved, false);
+        onClose();
       }
-
-      if (cleanAttachments.length > 0 && listingId) {
-        const idToken = await user.getIdToken();
-        await markAttachmentsAttached(cleanAttachments, idToken, listingId);
-      }
-
-      const resultItem: OpportunityItem = {
-        id: listingId,
-        ownerId: uid,
-        ownerName: ownerNameClean,
-        cat: meta.category,
-        listingMode: meta.listingMode,
-        badgeLabel: asDraft ? `Draft • ${meta.category}` : `Campus • ${meta.category}`,
-        subTag: docPayload.subTag,
-        title: docPayload.title,
-        description: docPayload.description,
-        requiredSkills: parsedSkills,
-        deliverables: docPayload.deliverables,
-        deadline: docPayload.deadline,
-        deliveryMethod,
-        baseAmountPaise: quote.baseAmountPaise,
-        customerFeePaise: quote.customerFeePaise,
-        providerFeePaise: quote.providerFeePaise,
-        customerTotalPaise: quote.customerTotalPaise,
-        providerPayoutPaise: quote.providerPayoutPaise,
-        platformRevenuePaise: quote.platformRevenuePaise,
-        price: priceLabel,
-        fee: feeLabel,
-        net: netLabel,
-        avail: availText,
-        subtitle: `${availText} • Payout ${netLabel}`,
-        cta: meta.ctaLabel,
-        imageKey: meta.imageKey,
-        attachments: cleanAttachments,
-        coverFileId: finalCover,
-        isPublic: !asDraft,
-        isPaused: false,
-        status: asDraft ? 'draft' : 'open',
-        isSample: false,
-      };
-
-      onPublished(resultItem, asDraft);
-      onClose();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'listings');
-      setErrorMsg('Could not save listing. Please try again.');
+      setErrorMsg('Could not save your listing. Please try again.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const handleSaveDraft = async () => {
+    if (submitting) return;
+    if (title.trim().length < 2) {
+      setErrorMsg('Please enter a title before saving a draft.');
+      return;
+    }
+    if (!user || !user.emailVerified) {
+      setErrorMsg('Please sign in first.');
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const saved = await persistListingRecord({
+        asDraft: true,
+        awaitingPayment: false,
+      });
+      if (!saved) return;
+      onPublished(saved, true);
+      onClose();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'listings');
+      setErrorMsg('Could not save draft. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCompletePayment = async () => {
+    if (!pendingListing || !user || submitting) return;
+    setSubmitting(true);
+    setErrorMsg('');
+
+    try {
+      const idToken = await user.getIdToken();
+
+      if (gatewayInfo.configured) {
+        const orderRes = await fetch('/api/payments/razorpay/order', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            transactionId: pendingListing.id,
+            purpose: 'listing',
+          }),
+        });
+        const orderJson = (await orderRes.json()) as {
+          message?: string;
+          keyId?: string;
+          orderId?: string;
+          amountPaise?: number;
+          mode?: 'razorpay_test' | 'razorpay_live';
+        };
+        if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
+          setErrorMsg(orderJson.message || 'Could not start payment. Try again.');
+          return;
+        }
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          setErrorMsg('Could not load Razorpay Checkout.');
+          return;
+        }
+
+        const rzp = new window.Razorpay({
+          key: orderJson.keyId,
+          amount: orderJson.amountPaise,
+          currency: 'INR',
+          name: 'OUTS11',
+          description: pendingListing.title,
+          order_id: orderJson.orderId,
+          prefill: { name: firstName, email: user.email || '' },
+          handler: async (resp: RazorpayCheckoutResponse) => {
+            try {
+              const verifyRes = await fetch('/api/payments/razorpay/verify', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify(resp),
+              });
+              const verifyJson = (await verifyRes.json()) as {
+                verified?: boolean;
+                message?: string;
+              };
+              if (!verifyRes.ok || !verifyJson.verified) {
+                setErrorMsg(verifyJson.message || 'Payment verification failed.');
+                return;
+              }
+              await updateDoc(doc(db, 'listings', pendingListing.id), {
+                status: 'open',
+                isPublic: true,
+                fundingStatus: 'verified',
+                fundingGateway: orderJson.mode || 'razorpay_test',
+                fundingOrderId: resp.razorpay_order_id,
+                fundingPaymentId: resp.razorpay_payment_id,
+                updatedAt: serverTimestamp(),
+              });
+              onPublished(
+                {
+                  ...pendingListing,
+                  badgeLabel: 'Campus • Tasks',
+                  status: 'open',
+                  isPublic: true,
+                  fundingStatus: 'verified',
+                  fundingGateway: orderJson.mode || 'razorpay_test',
+                },
+                false
+              );
+              onClose();
+            } catch {
+              setErrorMsg('Could not publish task after payment.');
+            }
+          },
+        });
+        rzp.open();
+        return;
+      }
+
+      if (gatewayInfo.devMockEnabled) {
+        const mockRes = await fetch('/api/payments/mock/complete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            transactionId: pendingListing.id,
+            purpose: 'listing',
+            action: 'pay',
+          }),
+        });
+        const mockJson = (await mockRes.json()) as {
+          isMock?: boolean;
+          mockOrderId?: string;
+          mockPaymentId?: string;
+          message?: string;
+        };
+        if (!mockRes.ok || !mockJson.isMock) {
+          setErrorMsg(mockJson.message || 'Test payment is currently unavailable.');
+          return;
+        }
+        await updateDoc(doc(db, 'listings', pendingListing.id), {
+          status: 'open',
+          isPublic: true,
+          fundingStatus: 'dev_mock_paid',
+          fundingGateway: 'dev_mock',
+          fundingOrderId: mockJson.mockOrderId || 'dev_mock_order',
+          fundingPaymentId: mockJson.mockPaymentId || 'dev_mock_pay',
+          updatedAt: serverTimestamp(),
+        });
+        onPublished(
+          {
+            ...pendingListing,
+            badgeLabel: 'Campus • Tasks',
+            status: 'open',
+            isPublic: true,
+            fundingStatus: 'dev_mock_paid',
+            fundingGateway: 'dev_mock',
+          },
+          false
+        );
+        onClose();
+        return;
+      }
+
+      // Production payments disabled — keep task safely as draft/awaiting payment
+      onPublished(pendingListing, true);
+      onClose();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${pendingListing.id}`);
+      setErrorMsg('Payment could not be completed. Your task is saved as a draft.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const titleLabel =
+    activeCategory === 'Tasks'
+      ? 'Task Title'
+      : activeCategory === 'Learn'
+        ? 'What do you want to teach or learn?'
+        : activeCategory === 'Rent'
+          ? 'Item name'
+          : 'Title';
+
+  const titlePlaceholder =
+    activeCategory === 'Tasks'
+      ? 'e.g., Design fest poster & reel'
+      : activeCategory === 'Learn'
+        ? 'e.g., Python & DSA 1:1 prep'
+        : activeCategory === 'Rent'
+          ? 'e.g., Sony Mirrorless Camera + 50mm'
+          : 'e.g., Hackathon Frontend Teammate';
+
+  const attachmentLabel =
+    mode === 'list_rent' ? 'Add photos or files' : 'Add photos or files (Optional)';
 
   return (
     <div
@@ -426,80 +669,56 @@ export function CreateListingModal({
       onClick={onClose}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-6 max-w-2xl w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
+        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-5 sm:p-6 max-w-xl w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <span className="text-xs font-bold text-brand-purple uppercase">
-              {editItem ? 'Edit Listing' : meta.title} · Step {step} of 4
+              {view === 'checkout' ? 'Review & Pay' : editItem ? 'Edit Listing' : activeCategory}
             </span>
             <h3 className="font-headline text-[22px] font-bold">
-              {step === 1
-                ? '1. Details & Media Attachments'
-                : step === 2
-                  ? '2. Budget, Deadline & Delivery'
-                  : step === 3
-                    ? '3. Transparent Fee & Payout Review'
-                    : '4. Confirm & Publish'}
+              {view === 'checkout'
+                ? 'Confirm Task Payment'
+                : activeCategory === 'Tasks'
+                  ? 'Post a Task'
+                  : activeCategory === 'Learn'
+                    ? 'Learn or Teach'
+                    : activeCategory === 'Rent'
+                      ? 'Rent on Campus'
+                      : 'Find a Partner'}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close create dialog"
-            className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
+            aria-label="Close"
+            className="min-w-[44px] min-h-[44px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
-        {/* 4-Step Progress Bar */}
-        <div className="grid grid-cols-4 gap-2">
-          {[
-            { n: 1, label: 'Details' },
-            { n: 2, label: 'Budget' },
-            { n: 3, label: 'Fees' },
-            { n: 4, label: 'Publish' },
-          ].map((s) => (
-            <button
-              key={s.n}
-              type="button"
-              onClick={() => s.n < step && setStep(s.n as 1 | 2 | 3 | 4)}
-              className={`py-1.5 px-2 rounded-full text-xs font-bold transition-colors ${
-                step === s.n
-                  ? 'bg-brand-purple text-on-brand-purple'
-                  : step > s.n
-                    ? 'bg-brand-lavender text-on-brand-lavender cursor-pointer'
-                    : 'bg-light-surface border border-light-outline-variant text-light-on-surface-variant'
-              }`}
-            >
-              {s.n}. {s.label}
-            </button>
-          ))}
-        </div>
-
-        {!editItem && step === 1 && (
-          <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(MODE_META) as CreateActionMode[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setMode(k);
-                  setSubTag(MODE_META[k].subTagDefault);
-                  setIsFreePartner(k === 'find_partner');
-                  if (k === 'find_partner') setBudgetInr('0');
-                }}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
-                  mode === k
-                    ? 'bg-brand-midnight text-on-brand-midnight'
-                    : 'bg-light-surface border border-light-outline text-light-on-surface'
-                }`}
-              >
-                {MODE_META[k].title}
-              </button>
-            ))}
+        {/* Simple Module Selector */}
+        {!editItem && view === 'form' && (
+          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-light-surface border border-light-outline-variant">
+            {(['Tasks', 'Learn', 'Rent', 'Partner'] as ModuleCategory[]).map((cat) => {
+              const active = activeCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => selectCategoryTab(cat)}
+                  className={`min-h-[44px] px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-brand-purple text-on-brand-purple'
+                      : 'text-light-on-surface hover:bg-brand-lavender/40'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -510,314 +729,440 @@ export function CreateListingModal({
           </div>
         )}
 
-        {step === 1 && (
-          <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="sm:col-span-2 flex flex-col gap-1 text-xs font-bold">
-                <span>Listing Title</span>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  maxLength={120}
-                  placeholder={
-                    mode === 'list_rent'
-                      ? 'e.g., Canon EOS 200D + 50mm Kit'
-                      : mode === 'offer_tutoring'
-                        ? 'e.g., Linear Algebra & Matrix 1:1 Prep'
-                        : mode === 'find_partner'
-                          ? 'e.g., Smart India Hackathon Backend Partner'
-                          : 'e.g., Club Fest Motion Reel + Poster Kit'
-                  }
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
+        {view === 'form' ? (
+          <form onSubmit={handlePrimarySubmit} className="flex flex-col gap-3.5">
+            {activeCategory === 'Learn' && !editItem && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMode('offer_tutoring')}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                    mode === 'offer_tutoring'
+                      ? 'bg-brand-orange text-on-brand-orange border-brand-orange'
+                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                  }`}
+                >
+                  I want to teach
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('request_learn')}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                    mode === 'request_learn'
+                      ? 'bg-brand-orange text-on-brand-orange border-brand-orange'
+                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                  }`}
+                >
+                  I want to learn
+                </button>
+              </div>
+            )}
 
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Category Tag</span>
-                <input
-                  type="text"
-                  value={subTag}
-                  onChange={(e) => setSubTag(e.target.value)}
-                  maxLength={50}
-                  placeholder={meta.subTagDefault}
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-            </div>
+            {activeCategory === 'Rent' && !editItem && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMode('list_rent')}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                    mode === 'list_rent'
+                      ? 'bg-brand-purple text-on-brand-purple border-brand-purple'
+                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                  }`}
+                >
+                  List item for rent
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('request_rent')}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                    mode === 'request_rent'
+                      ? 'bg-brand-purple text-on-brand-purple border-brand-purple'
+                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                  }`}
+                >
+                  Request an item
+                </button>
+              </div>
+            )}
 
             <label className="flex flex-col gap-1 text-xs font-bold">
-              <span>Description &amp; Scope</span>
+              <span>{titleLabel}</span>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={titlePlaceholder}
+                className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-bold">
+              <span>Description</span>
               <textarea
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={1500}
-                placeholder="Explain expectations, condition/syllabus, and campus logistics clearly..."
-                className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                placeholder="Include details, format, or campus location..."
+                className="rounded-xl border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm font-medium focus:border-brand-purple focus:outline-none"
               />
             </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Skills / Topics (comma separated)</span>
-                <input
-                  type="text"
-                  value={skillsInput}
-                  onChange={(e) => setSkillsInput(e.target.value)}
-                  placeholder="e.g., Figma, React, Premiere Pro"
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Expected Deliverables / Materials</span>
-                <input
-                  type="text"
-                  value={deliverables}
-                  onChange={(e) => setDeliverables(e.target.value)}
-                  maxLength={500}
-                  placeholder="e.g., Source ZIP + 1080p MP4 export"
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-            </div>
+            {activeCategory === 'Partner' && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFreeCollab(true);
+                    setBudgetInr('0');
+                  }}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                    isFreeCollab
+                      ? 'bg-brand-midnight text-on-brand-midnight border-brand-midnight'
+                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                  }`}
+                >
+                  Free collaboration
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFreeCollab(false);
+                    if (Number(budgetInr) <= 0) setBudgetInr('500');
+                  }}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                    !isFreeCollab
+                      ? 'bg-brand-purple text-on-brand-purple border-brand-purple'
+                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                  }`}
+                >
+                  Paid collaboration
+                </button>
+              </div>
+            )}
+
+            {(activeCategory === 'Tasks' ||
+              activeCategory === 'Learn' ||
+              activeCategory === 'Rent' ||
+              (activeCategory === 'Partner' && !isFreeCollab)) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1 text-xs font-bold">
+                  <div className="flex items-center justify-between">
+                    <span>
+                      {activeCategory === 'Tasks'
+                        ? 'Budget (₹)'
+                        : activeCategory === 'Rent'
+                          ? 'Rental price (₹/day)'
+                          : activeCategory === 'Learn'
+                            ? 'Price (₹/hr)'
+                            : 'Budget (₹)'}
+                    </span>
+                    {activeCategory === 'Learn' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !isFreeLearn;
+                          setIsFreeLearn(next);
+                          if (next) setBudgetInr('0');
+                          else if (Number(budgetInr) <= 0) setBudgetInr('250');
+                        }}
+                        className="text-[11px] font-bold text-brand-purple hover:underline cursor-pointer"
+                      >
+                        {isFreeLearn ? 'Set a price' : 'Make free'}
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min={isFree ? 0 : 10}
+                    max={100000}
+                    disabled={isFree}
+                    value={isFree ? '0' : budgetInr}
+                    onChange={(e) => setBudgetInr(e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none disabled:opacity-50"
+                  />
+                </label>
+
+                {activeCategory === 'Tasks' ? (
+                  <label className="flex flex-col gap-1 text-xs font-bold">
+                    <span>Deadline</span>
+                    <input
+                      type="text"
+                      value={deadline}
+                      onChange={(e) => setDeadline(e.target.value)}
+                      maxLength={60}
+                      placeholder="e.g., Friday 6 PM"
+                      className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                    />
+                  </label>
+                ) : (
+                  <label className="flex flex-col gap-1 text-xs font-bold">
+                    <span>Availability</span>
+                    <input
+                      type="text"
+                      value={availability}
+                      onChange={(e) => setAvailability(e.target.value)}
+                      maxLength={100}
+                      placeholder="e.g., Evenings · Main Gate"
+                      className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
 
             <MediaUploader
-              module={meta.uploadModule}
+              module={activeCategory.toLowerCase() as 'tasks' | 'learn' | 'rent' | 'partner'}
               attachments={attachments}
               onChange={setAttachments}
               coverFileId={coverFileId}
               onCoverChange={setCoverFileId}
-              allowedKinds={meta.allowedKinds}
-              maxFiles={6}
-              maxImages={5}
-              enableCoverSelect={mode === 'list_rent' || meta.category === 'Tasks' || meta.category === 'Partner'}
-              enableReorder
-              enableCrop
-              label={
-                mode === 'list_rent'
-                  ? 'Actual Product Photos (Required: min 1 real photo) & Demo Video'
-                  : mode === 'offer_tutoring'
-                    ? 'Tutor Intro Media, Study Notes, PDFs & Presentations'
-                    : mode === 'find_partner'
-                      ? 'Hackathon Posters, Event Images & Project Docs'
-                      : 'Reference Images, Brief PDFs, Videos & Project ZIPs'
+              allowedKinds={
+                activeCategory === 'Rent'
+                  ? mode === 'list_rent'
+                    ? ['image', 'video']
+                    : ['image']
+                  : activeCategory === 'Tasks'
+                    ? ['image', 'video', 'document', 'archive']
+                    : ['image', 'video', 'document']
               }
+              maxFiles={5}
+              maxImages={5}
+              enableCoverSelect={mode === 'list_rent'}
+              enableReorder={mode === 'list_rent'}
+              enableCrop
+              compact
+              label={attachmentLabel}
               helperText={
                 mode === 'list_rent'
-                  ? 'Do not upload stock photos. Select your main cover photo with Set Cover.'
-                  : 'EXIF/location metadata is stripped automatically from public images.'
+                  ? 'Upload at least 1 real photo of your item.'
+                  : undefined
               }
             />
-          </div>
-        )}
 
-        {step === 2 && (
-          <div className="flex flex-col gap-3">
-            {meta.category === 'Partner' && (
-              <label className="flex items-center gap-2 p-3 rounded-2xl bg-brand-lavender/50 border border-light-outline text-xs font-bold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isFreePartner}
-                  onChange={(e) => {
-                    setIsFreePartner(e.target.checked);
-                    if (e.target.checked) setBudgetInr('0');
-                  }}
-                  className="rounded border-light-outline text-brand-purple"
-                />
-                <span>Free Campus Meetup / Hackathon Team-Up (₹0 platform fee)</span>
-              </label>
+            {!isFree && quote.baseAmountPaise > 0 && (
+              <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between text-xs">
+                <span className="font-bold text-light-on-surface">
+                  {activeCategory === 'Tasks'
+                    ? `Total to pay: ${formatInrFromPaise(quote.customerTotalPaise)}`
+                    : mode === 'offer_tutoring' || mode === 'list_rent'
+                      ? `You earn: ${formatInrFromPaise(quote.providerPayoutPaise)}${priceUnit}`
+                      : `Total: ${formatInrFromPaise(quote.customerTotalPaise)}${priceUnit}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPriceDetailsOpen((v) => !v)}
+                  className="font-bold text-brand-purple inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Price details</span>
+                  {priceDetailsOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>
-                  Base Budget (₹{priceUnit})
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={100000}
-                  disabled={meta.category === 'Partner' && isFreePartner}
-                  value={meta.category === 'Partner' && isFreePartner ? '0' : budgetInr}
-                  onChange={(e) => setBudgetInr(e.target.value)}
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none disabled:opacity-50"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Deadline / Schedule</span>
-                <input
-                  type="text"
-                  value={deadline}
-                  onChange={(e) => setDeadline(e.target.value)}
-                  maxLength={60}
-                  placeholder="e.g., Fri 6 PM / 3 days"
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Delivery Mode</span>
-                <select
-                  value={deliveryMethod}
-                  onChange={(e) =>
-                    setDeliveryMethod(e.target.value as 'Online' | 'On-Campus' | 'Hybrid')
-                  }
-                  className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-                >
-                  <option value="Online">Online</option>
-                  <option value="On-Campus">On-Campus (Public Spot)</option>
-                  <option value="Hybrid">Hybrid</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="flex flex-col gap-1 text-xs font-bold">
-              <span>Pickup / Slot Availability</span>
-              <input
-                type="text"
-                value={availability}
-                onChange={(e) => setAvailability(e.target.value)}
-                maxLength={100}
-                placeholder="e.g., Main Gate / Central Library 4–7 PM"
-                className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
-              />
-            </label>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="flex flex-col gap-3">
-            <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-2">
-              <div className="flex justify-between text-sm">
-                <span>Base Listed Amount</span>
-                <span className="font-mono font-bold tabular-nums">
-                  {quote.isFree ? 'Free (₹0)' : `${formatInrFromPaise(quote.baseAmountPaise)}${priceUnit}`}
-                </span>
+            {priceDetailsOpen && !isFree && (
+              <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
+                <div className="flex justify-between">
+                  <span>Base amount</span>
+                  <span className="font-mono font-bold text-light-on-surface">
+                    {formatInrFromPaise(quote.baseAmountPaise)}
+                    {priceUnit}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Customer service fee (5%)</span>
+                  <span className="font-mono">
+                    +{formatInrFromPaise(quote.customerFeePaise)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Performer platform fee (5%)</span>
+                  <span className="font-mono">
+                    -{formatInrFromPaise(quote.providerFeePaise)}
+                  </span>
+                </div>
+                <div className="flex justify-between font-bold text-brand-purple pt-1 border-t border-light-outline-variant">
+                  <span>Performer earns</span>
+                  <span className="font-mono">
+                    {formatInrFromPaise(quote.providerPayoutPaise)}
+                    {priceUnit}
+                  </span>
+                </div>
+                <p className="text-[11px] pt-1">
+                  Cancel before selecting a performer for a full refund (₹0 fee).
+                </p>
               </div>
-              <div className="flex justify-between text-sm text-light-on-surface-variant">
-                <span>Customer Service Fee (5%)</span>
-                <span className="font-mono tabular-nums">
-                  +{formatInrFromPaise(quote.customerFeePaise)}
-                </span>
-              </div>
-              <div className="flex justify-between text-sm font-bold">
-                <span>Customer Total Payable</span>
-                <span className="font-mono tabular-nums text-brand-midnight">
-                  {formatInrFromPaise(quote.customerTotalPaise)}{priceUnit}
-                </span>
-              </div>
-              <div className="border-t border-light-outline-variant my-1" />
-              <div className="flex justify-between text-sm text-light-on-surface-variant">
-                <span>Provider Platform Fee (5%)</span>
-                <span className="font-mono tabular-nums">
-                  -{formatInrFromPaise(quote.providerFeePaise)}
-                </span>
-              </div>
-              <div className="flex justify-between text-base font-bold text-brand-purple">
-                <span>Provider Estimated Net Payout</span>
-                <span className="font-mono tabular-nums">
-                  {formatInrFromPaise(quote.providerPayoutPaise)}{priceUnit}
-                </span>
-              </div>
-              <div className="flex justify-between text-xs text-light-on-surface-variant pt-1">
-                <span>OUTS11 Gross Commission (5% + 5%)</span>
-                <span className="font-mono tabular-nums">
-                  {formatInrFromPaise(quote.platformRevenuePaise)}
-                </span>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-brand-lavender/60 text-on-brand-lavender text-xs font-medium">
-              Payment is only collected after you review and select a performer/provider, and normal cancellations before selection carry a ₹0 fee.
-            </div>
-          </div>
-        )}
-
-        {step === 4 && (
-          <div className="flex flex-col gap-3">
-            <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-2">
-              <span className="text-xs font-bold text-brand-purple uppercase">
-                {meta.category} · {subTag || meta.subTagDefault}
-              </span>
-              <h4 className="font-headline text-lg font-bold">{title}</h4>
-              <p className="text-sm text-light-on-surface-variant">{description || 'No additional notes.'}</p>
-              <div className="flex flex-wrap gap-3 text-xs font-bold pt-2 border-t border-light-outline-variant">
-                <span>Price: {quote.isFree ? 'Free' : `${formatInrFromPaise(quote.baseAmountPaise)}${priceUnit}`}</span>
-                <span>Mode: {deliveryMethod}</span>
-                <span>Attachments: {attachments.length}</span>
-              </div>
-            </div>
+            )}
 
             {!user && (
-              <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft flex items-center justify-between gap-2 text-xs font-bold">
-                <span>Sign in with Google to save and publish this listing.</span>
+              <div className="p-3 rounded-xl bg-brand-lavender text-on-brand-lavender flex items-center justify-between gap-2 text-xs font-bold">
+                <span>Sign in to save and publish.</span>
                 <button
                   type="button"
                   onClick={() => signInGoogle().catch(() => {})}
-                  className="px-3 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple cursor-pointer"
                 >
                   Sign in
                 </button>
               </div>
             )}
-          </div>
-        )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-light-outline-variant">
-          {step > 1 ? (
-            <button
-              type="button"
-              onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4)}
-              className="px-4 py-2.5 rounded-full border border-light-outline text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Back</span>
-            </button>
-          ) : (
-            <span className="text-xs font-medium text-light-on-surface-variant">
-              ₹0 cancellation before performer selection
-            </span>
-          )}
-
-          <div className="flex items-center gap-2 ml-auto">
-            {step < 4 ? (
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-light-outline-variant">
               <button
                 type="button"
-                onClick={() => void handleNext()}
-                className="px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep"
+                disabled={submitting}
+                onClick={() => void handleSaveDraft()}
+                className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                <span>Continue</span>
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                Save Draft
               </button>
-            ) : (
-              <>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>
+                  {activeCategory === 'Tasks'
+                    ? requiresPrePublicationPayment
+                      ? 'Pay & Post Task'
+                      : editItem
+                        ? 'Save Changes'
+                        : 'Post Task'
+                    : activeCategory === 'Learn'
+                      ? 'Post Learn Listing'
+                      : activeCategory === 'Rent'
+                        ? 'Publish Rental'
+                        : 'Find Partner'}
+                </span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          /* Conditional Checkout Step for Paid Tasks */
+          pendingListing && (
+            <div className="flex flex-col gap-4">
+              <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/30 flex flex-col gap-2">
+                <span className="text-xs font-bold text-brand-purple uppercase">
+                  {pendingListing.title}
+                </span>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-sm font-bold text-light-on-surface">
+                    Total to pay:
+                  </span>
+                  <span className="font-mono text-2xl font-extrabold text-brand-midnight tabular-nums">
+                    {formatInrFromPaise(pendingListing.customerTotalPaise)}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  disabled={submitting}
-                  onClick={() => void handlePublishOrDraft(true)}
-                  className="px-4 py-2.5 rounded-full border border-light-outline text-xs font-bold cursor-pointer disabled:opacity-50"
+                  onClick={() => setPriceDetailsOpen((v) => !v)}
+                  className="text-xs font-bold text-brand-purple inline-flex items-center gap-1 w-fit cursor-pointer"
                 >
-                  Save Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void handlePublishOrDraft(false)}
-                  className="px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
-                >
-                  {submitting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <span>Price details</span>
+                  {priceDetailsOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  <span>{editItem ? 'Save Changes' : 'Publish Listing'}</span>
                 </button>
-              </>
-            )}
-          </div>
-        </div>
+
+                {priceDetailsOpen && (
+                  <div className="mt-1 pt-2 border-t border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
+                    <div className="flex justify-between">
+                      <span>Task budget</span>
+                      <span className="font-mono font-bold text-light-on-surface">
+                        {formatInrFromPaise(pendingListing.baseAmountPaise)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Service fee (5%)</span>
+                      <span className="font-mono">
+                        +{formatInrFromPaise(pendingListing.customerFeePaise)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Performer earns (after 5% fee)</span>
+                      <span className="font-mono font-bold text-brand-purple">
+                        {formatInrFromPaise(pendingListing.providerPayoutPaise)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] pt-1">
+                      Full refund (₹0 fee) if cancelled before selecting a performer.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {gatewayInfo.devMockEnabled && !gatewayInfo.configured && (
+                <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium border border-warning/40">
+                  <strong>Dev Test Mode:</strong> No real money is charged. Live payments
+                  will activate once payment credentials are added.
+                </div>
+              )}
+
+              {!gatewayInfo.configured && !gatewayInfo.devMockEnabled && (
+                <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium">
+                  Payments are temporarily unavailable. Your task is saved as a draft.
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant">
+                <button
+                  type="button"
+                  onClick={() => setView('form')}
+                  className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Edit</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPublished(pendingListing, true);
+                      onClose();
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+                  >
+                    Keep as Draft
+                  </button>
+
+                  {(gatewayInfo.configured || gatewayInfo.devMockEnabled) && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleCompletePayment()}
+                      className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
+                    >
+                      {submitting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CreditCard className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {gatewayInfo.configured
+                          ? `Pay ${formatInrFromPaise(pendingListing.customerTotalPaise)}`
+                          : `Pay ${formatInrFromPaise(pendingListing.customerTotalPaise)} (Dev Test)`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        )}
       </div>
     </div>
   );

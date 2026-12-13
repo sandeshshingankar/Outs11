@@ -33,26 +33,34 @@ export async function POST(req: NextRequest) {
   const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
 
   try {
-    const body = (await req.json()) as { transactionId?: string; purpose?: 'transaction' | 'ad' };
+    const body = (await req.json()) as {
+      transactionId?: string;
+      purpose?: 'transaction' | 'ad' | 'listing';
+    };
     const txId = (body.transactionId || '').trim();
+    const purpose =
+      body.purpose === 'ad' ? 'ad' : body.purpose === 'listing' ? 'listing' : 'transaction';
     if (!txId || !/^[a-zA-Z0-9_\-]+$/.test(txId)) {
       return NextResponse.json(
-        { error: 'INVALID_ID', message: 'Valid transaction ID is required.' },
+        { error: 'INVALID_ID', message: 'Valid record ID is required.' },
         { status: 400 }
       );
     }
 
-    const collectionName = body.purpose === 'ad' ? 'adCampaigns' : 'transactions';
+    const collectionName =
+      purpose === 'ad' ? 'adCampaigns' : purpose === 'listing' ? 'listings' : 'transactions';
     const record = await fetchFirestoreDocAsUser(collectionName, txId, user.rawToken);
     if (!record) {
       return NextResponse.json(
-        { error: 'NOT_FOUND', message: 'Transaction or campaign not found or access denied.' },
+        { error: 'NOT_FOUND', message: 'Record not found or access denied.' },
         { status: 404 }
       );
     }
 
     const expectedPayer =
-      body.purpose === 'ad' ? String(record.ownerId || '') : String(record.customerId || '');
+      purpose === 'ad' || purpose === 'listing'
+        ? String(record.ownerId || '')
+        : String(record.customerId || '');
     if (expectedPayer !== user.uid && !user.isAdmin) {
       return NextResponse.json(
         { error: 'FORBIDDEN', message: 'Only the paying customer or advertiser can create an order.' },
@@ -61,7 +69,7 @@ export async function POST(req: NextRequest) {
     }
 
     const amountPaise =
-      body.purpose === 'ad'
+      purpose === 'ad'
         ? Number(record.totalPaise || 0)
         : Number(record.customerTotalPaise || 0);
 
