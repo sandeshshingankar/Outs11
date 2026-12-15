@@ -39,8 +39,8 @@ const ONBOARDING_CARDS: {
     title: 'I need something done.',
     desc: 'Post a 4-step task brief and compare verified student applicants.',
     cta: 'Post a Task',
-    image: STITCH_IMAGES.tasksCoding,
-    imageAlt: 'Student developer working on a project',
+    image: STITCH_IMAGES.reactDarkCode,
+    imageAlt: 'Web application code on a developer laptop',
   },
   {
     key: 'learn',
@@ -206,6 +206,7 @@ function OnboardingContent() {
                         src={card.image}
                         alt={card.imageAlt || card.title}
                         className="w-16 h-16"
+                        sizes="64px"
                       />
                     </div>
                   ) : (

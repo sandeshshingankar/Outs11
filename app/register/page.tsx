@@ -429,7 +429,7 @@ export default function RegisterPage() {
               <div className="rounded-3xl overflow-hidden shadow-lg border border-brand-lavender/40">
                 <CampusImage
                   src={STITCH_IMAGES.campusCollab}
-                  alt="Adult Indian college students collaborating on campus"
+                  alt="Adult Indian college students collaborating on campus quad with camera and laptop"
                   className="w-full h-56"
                   priority
                 />
@@ -456,8 +456,8 @@ export default function RegisterPage() {
               </div>
               <div className="rounded-3xl overflow-hidden shadow-md border border-brand-lavender/40">
                 <CampusImage
-                  src={STITCH_IMAGES.partnerMeetup}
-                  alt="Indian students connecting for a campus meetup"
+                  src={STITCH_IMAGES.creativeStudio}
+                  alt="Student designer working at campus studio"
                   className="w-full h-32"
                 />
               </div>

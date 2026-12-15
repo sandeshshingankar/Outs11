@@ -13,15 +13,23 @@ export type ImageKey =
   | 'cafe';
 
 export const STITCH_IMAGES = {
-  studentCreator: '/images/campus_design_creative.jpg',
-  campusCollab: '/images/campus_peer_tutoring.jpg',
-  designerPortrait: '/images/campus_design_creative.jpg',
+  studentCreator: '/images/student_photographer_portrait.jpg',
+  campusCollab: '/images/campus_festival_crew.jpg',
+  designerPortrait: '/images/student_tablet_designer.jpg',
   learnTutoring: '/images/campus_peer_tutoring.jpg',
   videoEditing: '/images/campus_video_reel.jpg',
   partnerMeetup: '/images/campus_hackathon_team.jpg',
   rentGear: '/images/campus_gear_study_kit.jpg',
-  adsCafe: '/images/campus_hackathon_team.jpg',
+  adsCafe: '/images/campus_cafe_promotion.jpg',
   tasksCoding: '/images/campus_coding_task.jpg',
+  pythonStudy: '/images/python_study_desk.jpg',
+  podcastAudioKit: '/images/podcast_mic_audio_kit.jpg',
+  reactWorkspace: '/images/unsplash_coding_workspace.jpg',
+  reactDarkCode: '/images/unsplash_react_dark_code.jpg',
+  figmaWireframe: '/images/unsplash_figma_wireframe.jpg',
+  premiereTimeline: '/images/unsplash_premiere_edit.jpg',
+  videoTimeline: '/images/unsplash_video_timeline.jpg',
+  creativeStudio: '/images/campus_design_creative.jpg',
 } as const;
 
 export const IMAGE_BY_KEY: Record<ImageKey, { src: string; alt: string; attribution: string }> = {
@@ -37,7 +45,7 @@ export const IMAGE_BY_KEY: Record<ImageKey, { src: string; alt: string; attribut
   },
   rent_gear: {
     src: STITCH_IMAGES.rentGear,
-    alt: 'Example camera and study gear kit (live listings require real photos)',
+    alt: 'Mirrorless camera, 50mm lens, and tripod rental gear',
     attribution: 'OUTS11 Local Campus Visual',
   },
   coding: {
@@ -57,10 +65,158 @@ export const IMAGE_BY_KEY: Record<ImageKey, { src: string; alt: string; attribut
   },
   cafe: {
     src: STITCH_IMAGES.adsCafe,
-    alt: 'Campus student collaboration and promotion spot',
+    alt: 'Campus coffee shop and student hangout spot',
     attribution: 'OUTS11 Local Campus Visual',
   },
 };
+
+const SAMPLE_LISTING_VISUALS: Record<string, { src: string; alt: string }> = {
+  opp1: {
+    src: STITCH_IMAGES.videoEditing,
+    alt: 'Student editing cultural fest reel and poster kit on laptop',
+  },
+  opp2: {
+    src: STITCH_IMAGES.pythonStudy,
+    alt: 'Python and DSA 1:1 study desk with algorithm notes and code',
+  },
+  opp3: {
+    src: STITCH_IMAGES.rentGear,
+    alt: 'Sony mirrorless camera with 50mm lens and tripod gear kit',
+  },
+  opp4: {
+    src: STITCH_IMAGES.reactWorkspace,
+    alt: 'React component code open in VS Code on a student laptop',
+  },
+  opp5: {
+    src: STITCH_IMAGES.partnerMeetup,
+    alt: 'Student hackathon team collaborating around laptops',
+  },
+  opp6: {
+    src: STITCH_IMAGES.designerPortrait,
+    alt: 'Student designer polishing mobile UI wireframes on tablet',
+  },
+};
+
+const TOPIC_IMAGE_POOLS: Record<
+  | 'coding'
+  | 'design'
+  | 'video'
+  | 'tutoring_code'
+  | 'tutoring_general'
+  | 'rent_camera'
+  | 'rent_audio_lab'
+  | 'partner',
+  { src: string; alt: string }[]
+> = {
+  coding: [
+    { src: STITCH_IMAGES.reactWorkspace, alt: 'React and TypeScript code open on developer laptop' },
+    { src: STITCH_IMAGES.reactDarkCode, alt: 'Dark-mode web application code editor on MacBook Pro' },
+    { src: STITCH_IMAGES.tasksCoding, alt: 'College student developing software project on laptop' },
+  ],
+  design: [
+    { src: STITCH_IMAGES.designerPortrait, alt: 'Student designer creating posters and mobile UI on tablet' },
+    { src: STITCH_IMAGES.figmaWireframe, alt: 'UI/UX wireframes and design sprint sticky notes' },
+    { src: STITCH_IMAGES.creativeStudio, alt: 'Graphic design studio setup on campus' },
+  ],
+  video: [
+    { src: STITCH_IMAGES.videoEditing, alt: 'Student editing campus event video reel' },
+    { src: STITCH_IMAGES.premiereTimeline, alt: 'Event video clips arranged on editing timeline' },
+    { src: STITCH_IMAGES.videoTimeline, alt: 'Multi-track color and audio video editing workspace' },
+  ],
+  tutoring_code: [
+    { src: STITCH_IMAGES.pythonStudy, alt: 'Python and algorithms study session with laptop and notebook' },
+    { src: STITCH_IMAGES.tasksCoding, alt: 'Coding mentorship walkthrough on laptop' },
+  ],
+  tutoring_general: [
+    { src: STITCH_IMAGES.learnTutoring, alt: 'Peer tutoring session on university campus' },
+    { src: STITCH_IMAGES.pythonStudy, alt: 'Student studying notes and textbook in library' },
+  ],
+  rent_camera: [
+    { src: STITCH_IMAGES.rentGear, alt: 'Mirrorless camera, lens, and tripod available to rent' },
+    { src: STITCH_IMAGES.studentCreator, alt: 'Student creator holding mirrorless camera on campus' },
+  ],
+  rent_audio_lab: [
+    { src: STITCH_IMAGES.podcastAudioKit, alt: 'Studio condenser microphone, headphones, ring light, and calculator' },
+    { src: STITCH_IMAGES.rentGear, alt: 'Campus equipment kit ready for student rental' },
+  ],
+  partner: [
+    { src: STITCH_IMAGES.partnerMeetup, alt: 'Hackathon teammates collaborating around laptops' },
+    { src: STITCH_IMAGES.campusCollab, alt: 'College students connecting on campus quad' },
+  ],
+};
+
+function stableSeedHash(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function resolveListingVisual(item: OpportunityItem): {
+  src: string;
+  alt: string;
+  isUserUploaded: boolean;
+  coverAttachmentId?: string;
+} {
+  const coverAtt =
+    item.attachments?.find((a) => a.fileId === item.coverFileId && a.kind === 'image') ||
+    item.attachments?.find((a) => a.kind === 'image');
+
+  if (coverAtt?.url) {
+    return {
+      src: coverAtt.url,
+      alt: item.title,
+      isUserUploaded: true,
+      coverAttachmentId: coverAtt.fileId,
+    };
+  }
+
+  if (SAMPLE_LISTING_VISUALS[item.id]) {
+    return {
+      ...SAMPLE_LISTING_VISUALS[item.id],
+      isUserUploaded: false,
+    };
+  }
+
+  const haystack = `${item.title} ${item.description} ${item.subTag || ''}`.toLowerCase();
+  let poolKey: keyof typeof TOPIC_IMAGE_POOLS = 'coding';
+
+  if (item.cat === 'Rent') {
+    const isAudioOrCalc = /mic|podcast|audio|headphone|speaker|ring|light|calc|calculator|lab|ipad|tablet/.test(
+      haystack
+    );
+    poolKey = isAudioOrCalc ? 'rent_audio_lab' : 'rent_camera';
+  } else if (item.cat === 'Partner') {
+    poolKey = 'partner';
+  } else if (item.cat === 'Learn') {
+    if (/figma|ui|ux|design|poster|canva|illustrator/.test(haystack)) {
+      poolKey = 'design';
+    } else if (/python|java|c\+\+|dsa|react|code|coding|web|sql|ml|ai|algo/.test(haystack)) {
+      poolKey = 'tutoring_code';
+    } else {
+      poolKey = 'tutoring_general';
+    }
+  } else {
+    // Tasks
+    if (/video|reel|edit|premiere|aftermovie|vlog|shoot|film/.test(haystack)) {
+      poolKey = 'video';
+    } else if (/poster|design|figma|logo|flyer|canva|ui|ux|wireframe|thumbnail/.test(haystack)) {
+      poolKey = 'design';
+    } else {
+      poolKey = 'coding';
+    }
+  }
+
+  const pool = TOPIC_IMAGE_POOLS[poolKey];
+  const pick = pool[stableSeedHash(`${item.id}|${item.title}`) % pool.length];
+  return {
+    src: pick.src,
+    alt: `${item.title} — ${pick.alt}`,
+    isUserUploaded: false,
+  };
+}
 
 export function inferListingMetadata(
   category: ModuleCategory,
@@ -141,11 +297,21 @@ export interface OpportunityItem {
     | 'not_required'
     | 'unpaid'
     | 'dev_mock_paid'
+    | 'sandbox_paid'
+    | 'under_review'
+    | 'expired'
     | 'dev_mock_refunded'
+    | 'sandbox_refunded'
     | 'verified'
     | 'refund_processing'
     | 'refunded';
-  fundingGateway?: 'none' | 'dev_mock' | 'razorpay_test' | 'razorpay_live';
+  fundingGateway?:
+    | 'none'
+    | 'dev_mock'
+    | 'upi_gateway'
+    | 'upi_gateway_sandbox'
+    | 'razorpay_test'
+    | 'razorpay_live';
   fundingOrderId?: string;
   fundingPaymentId?: string;
   isPublic?: boolean;
@@ -197,14 +363,24 @@ export interface TransactionRecord {
   customerTotalPaise: number;
   providerPayoutPaise: number;
   platformRevenuePaise: number;
-  paymentGateway: 'none' | 'dev_mock' | 'razorpay_test' | 'razorpay_live';
+  paymentGateway:
+    | 'none'
+    | 'dev_mock'
+    | 'upi_gateway'
+    | 'upi_gateway_sandbox'
+    | 'razorpay_test'
+    | 'razorpay_live';
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   paymentStatus:
     | 'unpaid'
     | 'order_created'
+    | 'under_review'
+    | 'expired'
     | 'dev_mock_paid'
+    | 'sandbox_paid'
     | 'dev_mock_refunded'
+    | 'sandbox_refunded'
     | 'verified'
     | 'refund_processing'
     | 'refunded'

@@ -65,15 +65,16 @@ import {
 import { formatInrFromPaise } from '@/lib/commission';
 import {
   ApplicationRecord,
-  IMAGE_BY_KEY,
   ImageKey,
   ModuleCategory,
   OpportunityItem,
+  resolveListingVisual,
   SAMPLE_OPPORTUNITIES,
   TransactionRecord,
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
 import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
+import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 
 type FilterTab = 'All' | ModuleCategory;
 type WorkspaceTab = 'discover' | 'my_listings' | 'applications' | 'transactions';
@@ -83,6 +84,17 @@ interface SavedEntry {
   title: string;
   category: ModuleCategory;
   priceLabel: string;
+}
+
+interface ActivityEntry {
+  id: string;
+  listingId: string;
+  title: string;
+  category: ModuleCategory;
+  priceLabel: string;
+  actionType: string;
+  status: 'active' | 'completed' | 'cancelled';
+  note: string;
 }
 
 function sanitizeId(raw: string): string {
@@ -135,6 +147,7 @@ export function DashboardView() {
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [approvedAds, setApprovedAds] = useState<AdCampaignRecord[]>([]);
   const [myAds, setMyAds] = useState<AdCampaignRecord[]>([]);
+  const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [loadError, setLoadError] = useState('');
 
   // Dropdown & Modals
@@ -164,6 +177,7 @@ export function DashboardView() {
   const [quickFeedbackDismissed, setQuickFeedbackDismissed] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [payingAdId, setPayingAdId] = useState<string | null>(null);
+  const [activePayAd, setActivePayAd] = useState<AdCampaignRecord | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -184,23 +198,47 @@ export function DashboardView() {
 
   const [gatewayMode, setGatewayMode] = useState<{
     configured: boolean;
+    upiGatewayConfigured: boolean;
+    razorpayConfigured: boolean;
     devMockEnabled: boolean;
     mode: string;
-  }>({ configured: false, devMockEnabled: false, mode: 'disabled' });
+    message?: string;
+    setupInstructions?: string[];
+  }>({
+    configured: false,
+    upiGatewayConfigured: false,
+    razorpayConfigured: false,
+    devMockEnabled: false,
+    mode: 'disabled',
+  });
 
   useEffect(() => {
     let active = true;
-    fetch('/api/payments/razorpay/order')
+    fetch('/api/payments/config')
       .then((r) => r.json())
-      .then((data: { configured?: boolean; devMockEnabled?: boolean; mode?: string }) => {
-        if (active) {
-          setGatewayMode({
-            configured: Boolean(data.configured),
-            devMockEnabled: Boolean(data.devMockEnabled),
-            mode: data.mode || 'disabled',
-          });
+      .then(
+        (data: {
+          configured?: boolean;
+          upiGatewayConfigured?: boolean;
+          razorpayConfigured?: boolean;
+          devMockEnabled?: boolean;
+          mode?: string;
+          message?: string;
+          setupInstructions?: string[];
+        }) => {
+          if (active) {
+            setGatewayMode({
+              configured: Boolean(data.configured),
+              upiGatewayConfigured: Boolean(data.upiGatewayConfigured),
+              razorpayConfigured: Boolean(data.razorpayConfigured),
+              devMockEnabled: Boolean(data.devMockEnabled),
+              mode: data.mode || 'disabled',
+              message: data.message,
+              setupInstructions: data.setupInstructions,
+            });
+          }
         }
-      })
+      )
       .catch(() => {});
     return () => {
       active = false;
@@ -227,11 +265,13 @@ export function DashboardView() {
       cat,
       listingMode: (data.listingMode as 'offer' | 'request') || 'request',
       badgeLabel:
-        status === 'draft'
-          ? `Draft • ${cat}`
-          : status === 'awaiting_payment'
-            ? `Unpaid • ${cat}`
-            : `Campus • ${cat}`,
+        status === 'cancelled'
+          ? `Cancelled • ${cat}`
+          : status === 'draft'
+            ? `Draft • ${cat}`
+            : status === 'awaiting_payment'
+              ? `Unpaid • ${cat}`
+              : `Campus • ${cat}`,
       subTag: String(data.subTag || cat),
       title: String(data.title || 'Campus Listing'),
       description: String(data.description || ''),
@@ -292,7 +332,7 @@ export function DashboardView() {
         collection(db, 'adCampaigns'),
         where('moderationStatus', '==', 'approved'),
         where('status', '==', 'active'),
-        where('paymentStatus', 'in', ['verified', 'dev_mock_paid']),
+        where('paymentStatus', 'in', ['verified', 'dev_mock_paid', 'sandbox_paid']),
         limit(12)
       );
       const adsSnap = await getDocs(adsQ);
@@ -391,6 +431,32 @@ export function DashboardView() {
       hadError = true;
     }
 
+    try {
+      const actQ = query(
+        collection(db, 'activities'),
+        where('userId', '==', uid),
+        limit(30)
+      );
+      const actSnap = await getDocs(actQ);
+      setActivities(
+        actSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            listingId: String(data.listingId || ''),
+            title: String(data.title || 'Activity'),
+            category: (data.category as ModuleCategory) || 'Tasks',
+            priceLabel: String(data.priceLabel || '₹0'),
+            actionType: String(data.actionType || ''),
+            status: (data.status as ActivityEntry['status']) || 'active',
+            note: String(data.note || ''),
+          };
+        })
+      );
+    } catch {
+      hadError = true;
+    }
+
     if (hadError) {
       setLoadError('Something went wrong. Please try again.');
     }
@@ -454,6 +520,7 @@ export function DashboardView() {
   const filteredOpportunities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allOpportunities.filter((item) => {
+      if (item.status === 'cancelled' || item.status === 'closed') return false;
       const matchCat = currentFilter === 'All' || item.cat === currentFilter;
       const matchCampus =
         !nearCampusActive ||
@@ -539,103 +606,106 @@ export function DashboardView() {
 
   const handlePayAd = async (ad: AdCampaignRecord) => {
     if (!user || payingAdId) return;
+
+    // Default to direct UPI Gateway Checkout (live, sandbox, dev simulation, or setup notice)
+    if (
+      gatewayMode.upiGatewayConfigured ||
+      gatewayMode.devMockEnabled ||
+      !gatewayMode.razorpayConfigured
+    ) {
+      setActivePayAd(ad);
+      return;
+    }
+
+    // Optional Razorpay adapter fallback when explicitly configured instead of UPI Gateway
     setPayingAdId(ad.id);
     try {
       const idToken = await user.getIdToken();
-      if (gatewayMode.configured) {
-        const orderRes = await fetch('/api/payments/razorpay/order', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ transactionId: ad.id, purpose: 'ad' }),
-        });
-        const orderJson = (await orderRes.json()) as {
-          keyId?: string;
-          orderId?: string;
-          amountPaise?: number;
-          mode?: 'razorpay_test' | 'razorpay_live';
-          message?: string;
-        };
-        if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-          showToast(orderJson.message || 'Could not start payment.');
-          return;
-        }
-        const loaded = await loadRazorpayScript();
-        if (!loaded || !window.Razorpay) {
-          showToast('Could not load Razorpay Checkout.');
-          return;
-        }
-        const rzp = new window.Razorpay({
-          key: orderJson.keyId,
-          amount: orderJson.amountPaise,
-          currency: 'INR',
-          name: 'OUTS11 Ads',
-          description: ad.title,
-          order_id: orderJson.orderId,
-          prefill: { name: firstName, email: user.email || '' },
-          handler: async (resp: RazorpayCheckoutResponse) => {
-            try {
-              const verifyRes = await fetch('/api/payments/razorpay/verify', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${idToken}`,
-                },
-                body: JSON.stringify(resp),
-              });
-              const verifyJson = (await verifyRes.json()) as { verified?: boolean };
-              if (!verifyRes.ok || !verifyJson.verified) {
-                showToast('Payment verification failed.');
-                return;
-              }
-              await updateDoc(doc(db, 'adCampaigns', ad.id), {
-                paymentMode: orderJson.mode || 'razorpay_test',
-                paymentStatus: 'verified',
-                status: 'active',
-                updatedAt: serverTimestamp(),
-              });
-              showToast('Ad paid and published ✓');
-              void refreshMarketplaceData();
-            } catch {
-              showToast('Something went wrong. Please try again.');
+      const orderRes = await fetch('/api/payments/razorpay/order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ transactionId: ad.id, purpose: 'ad' }),
+      });
+      const orderJson = (await orderRes.json()) as {
+        keyId?: string;
+        orderId?: string;
+        amountPaise?: number;
+        mode?: 'razorpay_test' | 'razorpay_live';
+        message?: string;
+      };
+      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
+        showToast(orderJson.message || 'Could not start payment.');
+        return;
+      }
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        showToast('Could not load Razorpay Checkout.');
+        return;
+      }
+      const rzp = new window.Razorpay({
+        key: orderJson.keyId,
+        amount: orderJson.amountPaise,
+        currency: 'INR',
+        name: 'OUTS11 Ads',
+        description: ad.title,
+        order_id: orderJson.orderId,
+        prefill: { name: firstName, email: user.email || '' },
+        handler: async (resp: RazorpayCheckoutResponse) => {
+          try {
+            const verifyRes = await fetch('/api/payments/razorpay/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify(resp),
+            });
+            const verifyJson = (await verifyRes.json()) as { verified?: boolean };
+            if (!verifyRes.ok || !verifyJson.verified) {
+              showToast('Payment verification failed.');
+              return;
             }
-          },
-        });
-        rzp.open();
-        return;
-      }
-
-      if (gatewayMode.devMockEnabled) {
-        const res = await fetch('/api/payments/mock/complete', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ transactionId: ad.id, purpose: 'ad', action: 'pay' }),
-        });
-        if (!res.ok) {
-          showToast('Something went wrong. Please try again.');
-          return;
-        }
-        await updateDoc(doc(db, 'adCampaigns', ad.id), {
-          paymentMode: 'dev_mock',
-          paymentStatus: 'dev_mock_paid',
-          status: 'active',
-          updatedAt: serverTimestamp(),
-        });
-        showToast('Ad activated (Dev Test Mode) ✓');
-        void refreshMarketplaceData();
-        return;
-      }
-
-      showToast('Payments are temporarily unavailable.');
+            await updateDoc(doc(db, 'adCampaigns', ad.id), {
+              paymentMode: orderJson.mode || 'razorpay_test',
+              paymentStatus: 'verified',
+              status: 'active',
+              updatedAt: serverTimestamp(),
+            });
+            showToast('Ad paid and published ✓');
+            void refreshMarketplaceData();
+          } catch {
+            showToast('Something went wrong. Please try again.');
+          }
+        },
+      });
+      rzp.open();
     } catch {
       showToast('Something went wrong. Please try again.');
     } finally {
       setPayingAdId(null);
+    }
+  };
+
+  const handleUpiAdPaid = async (ad: AdCampaignRecord, result: UpiPaymentSuccessResult) => {
+    try {
+      await updateDoc(doc(db, 'adCampaigns', ad.id), {
+        paymentMode: result.fundingGateway,
+        paymentStatus: result.fundingStatus,
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+      setActivePayAd(null);
+      showToast(
+        result.isSimulation
+          ? `Ad activated (${result.fundingGateway === 'upi_gateway_sandbox' ? 'UPI Sandbox' : 'Dev Test'}) ✓`
+          : 'Ad paid and published ✓'
+      );
+      void refreshMarketplaceData();
+    } catch {
+      showToast('Payment verified, but updating ad status failed. Please refresh.');
     }
   };
 
@@ -697,22 +767,21 @@ export function DashboardView() {
   const initials = (firstName || 'ST').slice(0, 2).toUpperCase();
 
   const renderCardCover = (item: OpportunityItem) => {
-    const coverAtt =
-      item.attachments?.find((a) => a.fileId === item.coverFileId && a.kind === 'image') ||
-      item.attachments?.find((a) => a.kind === 'image');
-    if (coverAtt?.url) {
+    const visual = resolveListingVisual(item);
+    if (visual.isUserUploaded) {
       return (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={coverAtt.url}
-          alt={item.title}
+          src={visual.src}
+          alt={visual.alt}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-40 object-cover bg-light-surface"
         />
       );
     }
-    const imgMeta = IMAGE_BY_KEY[item.imageKey] || IMAGE_BY_KEY.coding;
-    return <CampusImage src={imgMeta.src} alt={imgMeta.alt} className="w-full h-40" />;
+    return <CampusImage src={visual.src} alt={visual.alt} className="w-full h-40" />;
   };
 
   return (
@@ -1169,35 +1238,65 @@ export function DashboardView() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {myListings.map((item) => (
-                    <article
-                      key={item.id}
-                      onClick={() => setDetailItem(item)}
-                      className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col justify-between gap-3 cursor-pointer hover:border-brand-purple"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between text-xs font-bold">
-                          <span className="text-brand-purple uppercase">
-                            {item.cat} ·{' '}
-                            {item.status === 'awaiting_payment' ? 'Unpaid' : item.status}
-                          </span>
-                          <span className="font-mono">{item.price}</span>
+                  {myListings.map((item) => {
+                    const refundBadge =
+                      item.fundingStatus === 'refund_processing'
+                        ? 'Refund processing'
+                        : item.fundingStatus === 'refunded'
+                          ? 'Refunded'
+                          : item.fundingStatus === 'sandbox_refunded'
+                            ? 'Sandbox refunded'
+                            : item.fundingStatus === 'dev_mock_refunded'
+                              ? 'Dev refund recorded'
+                              : null;
+                    return (
+                      <article
+                        key={item.id}
+                        onClick={() => setDetailItem(item)}
+                        className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col justify-between gap-3 cursor-pointer hover:border-brand-purple"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between text-xs font-bold gap-2">
+                            <span
+                              className={`uppercase ${
+                                item.status === 'cancelled'
+                                  ? 'text-error'
+                                  : 'text-brand-purple'
+                              }`}
+                            >
+                              {item.cat} ·{' '}
+                              {item.status === 'awaiting_payment'
+                                ? 'Unpaid'
+                                : item.status === 'cancelled'
+                                  ? 'Cancelled'
+                                  : item.status}
+                            </span>
+                            <span className="font-mono shrink-0">{item.price}</span>
+                          </div>
+                          <h3 className="text-base font-bold mt-1">{item.title}</h3>
+                          {refundBadge && (
+                            <p className="text-[11px] font-bold text-brand-purple mt-1">
+                              {refundBadge}
+                            </p>
+                          )}
                         </div>
-                        <h3 className="text-base font-bold mt-1">{item.title}</h3>
-                      </div>
-                      <span className="text-xs font-bold text-brand-purple">
-                        {item.status === 'awaiting_payment' ? 'Pay & Publish →' : 'Manage →'}
-                      </span>
-                    </article>
-                  ))}
+                        <span className="text-xs font-bold text-brand-purple">
+                          {item.status === 'awaiting_payment'
+                            ? 'Pay & Publish →'
+                            : item.status === 'cancelled'
+                              ? 'View Status →'
+                              : 'Manage →'}
+                        </span>
+                      </article>
+                    );
+                  })}
 
                   {myAds.map((ad) => {
                     const isPaid =
-                      ad.paymentStatus === 'verified' || ad.paymentStatus === 'dev_mock_paid';
-                    const canPay =
-                      ad.moderationStatus === 'approved' &&
-                      !isPaid &&
-                      (gatewayMode.configured || gatewayMode.devMockEnabled);
+                      ad.paymentStatus === 'verified' ||
+                      ad.paymentStatus === 'dev_mock_paid' ||
+                      ad.paymentStatus === 'sandbox_paid';
+                    const canPay = ad.moderationStatus === 'approved' && !isPaid;
 
                     return (
                       <div
@@ -1234,10 +1333,14 @@ export function DashboardView() {
                             <span>
                               {payingAdId === ad.id
                                 ? 'Processing...'
-                                : `Pay ${formatInrFromPaise(ad.totalPaise)}${
-                                    !gatewayMode.configured && gatewayMode.devMockEnabled
+                                : `Pay via UPI ${formatInrFromPaise(ad.totalPaise)}${
+                                    !gatewayMode.upiGatewayConfigured &&
+                                    !gatewayMode.razorpayConfigured &&
+                                    gatewayMode.devMockEnabled
                                       ? ' (Dev Test)'
-                                      : ''
+                                      : gatewayMode.mode === 'upi_gateway_sandbox'
+                                        ? ' (Sandbox)'
+                                        : ''
                                   }`}
                             </span>
                           </button>
@@ -1441,8 +1544,10 @@ export function DashboardView() {
                               <img
                                 src={creative.url}
                                 alt={ad.title}
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
-                                className="w-full max-h-48 rounded-2xl object-cover"
+                                className="w-full h-44 rounded-2xl object-cover bg-light-surface"
                               />
                             ))}
                           <p className="text-xs text-light-on-surface-variant">{ad.offerText}</p>
@@ -1481,7 +1586,7 @@ export function DashboardView() {
           )}
 
           {/* 6. My Activities Summary */}
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold">Saved</h2>
@@ -1533,6 +1638,49 @@ export function DashboardView() {
                       <span className="font-bold truncate">{tx.title}</span>
                       <span className="text-brand-purple font-bold shrink-0">{tx.state}</span>
                     </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">Activity History</h2>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('my_listings')}
+                  className="text-xs font-bold text-brand-purple hover:underline cursor-pointer"
+                >
+                  My Posts →
+                </button>
+              </div>
+              {activities.length === 0 ? (
+                <p className="text-xs text-light-on-surface-variant">
+                  Published, cancelled, and refund updates appear here.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {activities.slice(0, 3).map((act) => (
+                    <div
+                      key={act.id}
+                      className="p-2.5 rounded-xl bg-light-surface flex flex-col gap-0.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold truncate">{act.title}</span>
+                        <span
+                          className={`font-bold shrink-0 uppercase text-[10px] ${
+                            act.status === 'cancelled' ? 'text-error' : 'text-brand-purple'
+                          }`}
+                        >
+                          {act.status}
+                        </span>
+                      </div>
+                      {act.note && (
+                        <span className="text-[11px] text-light-on-surface-variant line-clamp-1">
+                          {act.note}
+                        </span>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}
@@ -1688,8 +1836,55 @@ export function DashboardView() {
           setActiveTx(tx);
           triggerQuickFeedback('Order started!', 'transaction_start');
         }}
+        onOpenOrderForListing={(listingId) => {
+          setDetailItem(null);
+          const found = transactions.find((t) => t.listingId === listingId);
+          if (found) {
+            setActiveTx(found);
+          } else {
+            setWorkspaceTab('transactions');
+          }
+        }}
         onToast={showToast}
       />
+
+      {activePayAd && (
+        <div
+          className="fixed inset-0 z-50 bg-brand-midnight/65 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pay for Sponsored Ad via UPI"
+          onClick={() => setActivePayAd(null)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-light-surface-container border border-light-outline shadow-2xl p-6 flex flex-col gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-headline text-lg font-bold">Activate Sponsored Ad</h2>
+                <p className="text-xs text-light-on-surface-variant">{activePayAd.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePayAd(null)}
+                aria-label="Close"
+                className="min-w-[40px] min-h-[40px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <UpiPaymentPanel
+              purpose="ad"
+              recordId={activePayAd.id}
+              title={`Sponsored Ad: ${activePayAd.title}`}
+              amountPaise={activePayAd.totalPaise}
+              setupInstructions={gatewayMode.setupInstructions}
+              onPaid={(res) => void handleUpiAdPaid(activePayAd, res)}
+            />
+          </div>
+        </div>
+      )}
 
       <TransactionWorkspaceModal
         transaction={activeTx}

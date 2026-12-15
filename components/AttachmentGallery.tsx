@@ -64,8 +64,10 @@ export function AttachmentGallery({
               <img
                 src={mediaUrl}
                 alt={att.name}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
-                className="w-full max-h-48 object-cover rounded-xl bg-light-surface-container"
+                className="w-full h-44 object-cover rounded-xl bg-light-surface-container"
               />
             )}
             {att.kind === 'video' && (

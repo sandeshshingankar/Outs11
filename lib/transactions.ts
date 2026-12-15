@@ -54,8 +54,9 @@ export function canTransitionTransaction(params: {
   role: ActorRole;
   isFreePartner?: boolean;
   isDevMock?: boolean;
+  hasVerifiedPaymentProof?: boolean;
 }): { ok: boolean; reason?: string } {
-  const { from, to, role, isFreePartner, isDevMock } = params;
+  const { from, to, role, isFreePartner, isDevMock, hasVerifiedPaymentProof } = params;
   if (from === to) {
     return { ok: false, reason: 'Transaction is already in this state.' };
   }
@@ -70,17 +71,25 @@ export function canTransitionTransaction(params: {
   }
 
   // Only verified payment verification / webhook or admin can move Awaiting Payment -> Payment Verified.
-  // Development mock checkouts NEVER mark a transaction as Payment Verified.
+  // Development mock and sandbox checkouts NEVER mark a transaction as Payment Verified.
   if (from === 'Awaiting Payment' && to === 'Payment Verified') {
-    return {
-      ok: false,
-      reason: 'Payment verification requires a verified payment gateway signature.',
-    };
+    if (!hasVerifiedPaymentProof) {
+      return {
+        ok: false,
+        reason: 'Payment verification requires a verified payment gateway signature.',
+      };
+    }
+    if (role !== 'customer') {
+      return {
+        ok: false,
+        reason: 'Only the paying customer or an admin can apply verified payment confirmation.',
+      };
+    }
   }
 
-  // Awaiting Payment -> In Progress directly is permitted only in development mock payment mode
+  // Awaiting Payment -> In Progress directly is permitted in dev/sandbox mock mode OR right after verified proof
   if (from === 'Awaiting Payment' && to === 'In Progress') {
-    if (!isDevMock) {
+    if (!isDevMock && !hasVerifiedPaymentProof) {
       return {
         ok: false,
         reason: 'Paid engagements must complete payment checkout before work starts.',
@@ -89,7 +98,7 @@ export function canTransitionTransaction(params: {
     if (role !== 'customer') {
       return {
         ok: false,
-        reason: 'Only the paying customer or an admin can complete dev mock checkout.',
+        reason: 'Only the paying customer or an admin can complete checkout.',
       };
     }
   }

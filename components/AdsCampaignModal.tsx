@@ -41,8 +41,22 @@ export interface AdCampaignRecord {
   aspectRatio: '1:1' | '16:9' | '9:16';
   logoAttachment: UploadedAttachment[];
   mediaAttachments: UploadedAttachment[];
-  paymentMode?: 'none' | 'dev_mock' | 'razorpay_test' | 'razorpay_live';
-  paymentStatus?: 'unpaid' | 'dev_mock_paid' | 'verified' | 'refunded';
+  paymentMode?:
+    | 'none'
+    | 'dev_mock'
+    | 'upi_gateway'
+    | 'upi_gateway_sandbox'
+    | 'razorpay_test'
+    | 'razorpay_live';
+  paymentStatus?:
+    | 'unpaid'
+    | 'order_created'
+    | 'under_review'
+    | 'expired'
+    | 'dev_mock_paid'
+    | 'sandbox_paid'
+    | 'verified'
+    | 'refunded';
   moderationStatus: 'pending' | 'approved' | 'rejected';
   moderationNote?: string;
   status: 'pending_review' | 'approved_unpaid' | 'active' | 'paused' | 'rejected' | 'completed';

@@ -469,8 +469,8 @@ export default function LoginPage() {
             <div className="col-span-7 relative">
               <div className="rounded-3xl overflow-hidden border border-dark-outline shadow-lg">
                 <CampusImage
-                  src={STITCH_IMAGES.studentCreator}
-                  alt="Indian college student creator working on campus"
+                  src={STITCH_IMAGES.figmaWireframe}
+                  alt="Student designers reviewing UI wireframe sprints on laptop and paper"
                   className="w-full h-56 sm:h-60"
                   priority
                 />
@@ -498,8 +498,8 @@ export default function LoginPage() {
               </div>
               <div className="rounded-3xl overflow-hidden border border-dark-outline shadow-md">
                 <CampusImage
-                  src={STITCH_IMAGES.designerPortrait}
-                  alt="Indian student designer portrait"
+                  src={STITCH_IMAGES.pythonStudy}
+                  alt="Student studying Python algorithms with laptop and spiral notebook"
                   className="w-full h-32"
                 />
               </div>

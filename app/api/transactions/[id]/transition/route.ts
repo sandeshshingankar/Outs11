@@ -8,6 +8,7 @@ import {
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
+import { verifySettlementProofToken } from '@/lib/upi-gateway';
 
 export async function POST(
   req: NextRequest,
@@ -28,6 +29,7 @@ export async function POST(
       nextState?: TransactionState;
       note?: string;
       isDevMock?: boolean;
+      settlementProofToken?: string;
     };
     const nextState = body.nextState;
     if (!nextState) {
@@ -54,11 +56,33 @@ export async function POST(
       return NextResponse.json({ error: 'FORBIDDEN' }, { status: 403 });
     }
 
+    const verifiedProof = body.settlementProofToken
+      ? verifySettlementProofToken(body.settlementProofToken, {
+          recordId: id,
+          purpose: 'transaction',
+          payerUid: customerId,
+        })
+      : null;
+
+    const isLiveProofValid = Boolean(
+      verifiedProof &&
+        verifiedProof.environment === 'live' &&
+        !verifiedProof.isTest &&
+        verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
+    );
+
+    const isTestOrMockProofValid = Boolean(
+      verifiedProof &&
+        (verifiedProof.isTest || verifiedProof.environment !== 'live') &&
+        verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
+    );
+
     const isDevMockAllowed =
-      process.env.NODE_ENV !== 'production' &&
-      body.isDevMock === true &&
-      (String(tx.paymentGateway || '') === 'dev_mock' ||
-        (currentState === 'Awaiting Payment' && nextState === 'In Progress'));
+      (process.env.NODE_ENV !== 'production' &&
+        body.isDevMock === true &&
+        (String(tx.paymentGateway || '') === 'dev_mock' ||
+          (currentState === 'Awaiting Payment' && nextState === 'In Progress'))) ||
+      isTestOrMockProofValid;
 
     const verdict = canTransitionTransaction({
       from: currentState,
@@ -66,6 +90,7 @@ export async function POST(
       role: actorRole,
       isFreePartner,
       isDevMock: isDevMockAllowed,
+      hasVerifiedPaymentProof: isLiveProofValid,
     });
 
     if (!verdict.ok) {

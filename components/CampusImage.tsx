@@ -9,12 +9,20 @@ interface CampusImageProps {
   alt: string;
   className?: string;
   priority?: boolean;
+  sizes?: string;
 }
 
-export function CampusImage({ src, alt, className = '', priority = false }: CampusImageProps) {
-  const [failed, setFailed] = useState(false);
+export function CampusImage({
+  src,
+  alt,
+  className = '',
+  priority = false,
+  sizes = '(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw',
+}: CampusImageProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = failedSrc === src;
 
-  if (failed) {
+  if (failed || !src) {
     return (
       <div
         role="img"
@@ -35,11 +43,11 @@ export function CampusImage({ src, alt, className = '', priority = false }: Camp
         src={src}
         alt={alt}
         fill
-        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+        sizes={sizes}
         referrerPolicy="no-referrer"
         priority={priority}
         className="object-cover"
-        onError={() => setFailed(true)}
+        onError={() => setFailedSrc(src)}
       />
     </div>
   );

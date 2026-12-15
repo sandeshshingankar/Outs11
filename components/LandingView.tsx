@@ -114,8 +114,8 @@ const DISCOVER_EXAMPLES = [
     fee: '₹40 platform fee',
     net: '₹760',
     avail: 'Open • 2 days turnaround',
-    image: STITCH_IMAGES.videoEditing,
-    alt: 'Aftermovie video editing',
+    image: STITCH_IMAGES.premiereTimeline,
+    alt: 'Campus aftermovie timeline with live stage clips',
   },
   {
     id: 'ex2',
@@ -126,8 +126,8 @@ const DISCOVER_EXAMPLES = [
     fee: '₹20 platform fee',
     net: '₹180',
     avail: 'Slots this week • Library or Online',
-    image: STITCH_IMAGES.learnTutoring,
-    alt: 'Python peer tutoring',
+    image: STITCH_IMAGES.tasksCoding,
+    alt: 'Student practicing Python coding on laptop',
   },
   {
     id: 'ex3',
@@ -139,7 +139,7 @@ const DISCOVER_EXAMPLES = [
     net: '₹250/day',
     avail: 'Available Fri–Sun • Main Gate',
     image: STITCH_IMAGES.rentGear,
-    alt: 'DSLR and tripod rental',
+    alt: 'DSLR camera, lens, and tripod rental kit',
   },
   {
     id: 'ex4',
@@ -150,8 +150,8 @@ const DISCOVER_EXAMPLES = [
     fee: '₹45 platform fee',
     net: '₹855',
     avail: 'Open • Due in 48 hours',
-    image: STITCH_IMAGES.tasksCoding,
-    alt: 'Coding prototype task',
+    image: STITCH_IMAGES.reactWorkspace,
+    alt: 'React component code open in VS Code editor',
   },
 ];
 
@@ -486,8 +486,8 @@ export function LandingView() {
                   </h3>
                 </div>
                 <CampusImage
-                  src={STITCH_IMAGES.learnTutoring}
-                  alt="Student peer tutor explaining concepts in library"
+                  src={STITCH_IMAGES.pythonStudy}
+                  alt="Student studying Python and algorithms with laptop and textbook in library"
                   className="w-full h-44 md:h-56 rounded-2xl"
                 />
               </div>
@@ -504,7 +504,7 @@ export function LandingView() {
                 </div>
                 <CampusImage
                   src={STITCH_IMAGES.partnerMeetup}
-                  alt="College students meeting on campus courtyard"
+                  alt="College students teaming up for a campus hackathon"
                   className="w-full h-44 rounded-xl"
                 />
               </div>
@@ -520,8 +520,8 @@ export function LandingView() {
                   </h3>
                 </div>
                 <CampusImage
-                  src={STITCH_IMAGES.rentGear}
-                  alt="Camera, tripod, and calculator rental gear"
+                  src={STITCH_IMAGES.podcastAudioKit}
+                  alt="Studio podcast mic, headphones, ring light, and calculator gear for rent"
                   className="w-full h-36 rounded-xl"
                 />
                 <div className="flex flex-wrap gap-2 pt-1">

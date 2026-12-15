@@ -19,9 +19,14 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
+import {
+  getFriendlyFirestoreMessage,
+  handleFirestoreError,
+  OperationType,
+} from '@/lib/firestore-errors';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { MediaUploader } from '@/components/MediaUploader';
+import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 import {
   calculateCommissionQuote,
   formatInrFromPaise,
@@ -87,10 +92,19 @@ export function CreateListingModal({
   const [pendingListing, setPendingListing] = useState<OpportunityItem | null>(null);
   const [gatewayInfo, setGatewayInfo] = useState<{
     configured: boolean;
+    upiGatewayConfigured: boolean;
+    razorpayConfigured: boolean;
     devMockEnabled: boolean;
     mode: string;
     message?: string;
-  }>({ configured: false, devMockEnabled: false, mode: 'disabled' });
+    setupInstructions?: string[];
+  }>({
+    configured: false,
+    upiGatewayConfigured: false,
+    razorpayConfigured: false,
+    devMockEnabled: false,
+    mode: 'disabled',
+  });
 
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -152,21 +166,29 @@ export function CreateListingModal({
       }
     });
 
-    fetch('/api/payments/razorpay/order')
+    fetch('/api/payments/config', { cache: 'no-store' })
       .then((r) => r.json())
       .then(
         (data: {
           configured?: boolean;
+          upiGatewayConfigured?: boolean;
+          razorpayConfigured?: boolean;
           devMockEnabled?: boolean;
           mode?: string;
           message?: string;
+          setupInstructions?: string[];
         }) => {
           if (active) {
             setGatewayInfo({
               configured: Boolean(data.configured),
+              upiGatewayConfigured: Boolean(data.upiGatewayConfigured),
+              razorpayConfigured: Boolean(data.razorpayConfigured),
               devMockEnabled: Boolean(data.devMockEnabled),
               mode: data.mode || 'disabled',
               message: data.message,
+              setupInstructions: Array.isArray(data.setupInstructions)
+                ? data.setupInstructions
+                : undefined,
             });
           }
         }
@@ -212,6 +234,7 @@ export function CreateListingModal({
     activeCategory === 'Tasks' &&
     quote.baseAmountPaise > 0 &&
     editItem?.fundingStatus !== 'verified' &&
+    editItem?.fundingStatus !== 'sandbox_paid' &&
     editItem?.fundingStatus !== 'dev_mock_paid';
 
   const selectCategoryTab = (cat: ModuleCategory) => {
@@ -324,6 +347,7 @@ export function CreateListingModal({
 
     const alreadyFunded =
       editItem?.fundingStatus === 'verified' ||
+      editItem?.fundingStatus === 'sandbox_paid' ||
       editItem?.fundingStatus === 'dev_mock_paid';
     const fundingStatus = alreadyFunded
       ? editItem!.fundingStatus!
@@ -489,149 +513,147 @@ export function CreateListingModal({
     }
   };
 
-  const handleCompletePayment = async () => {
-    if (!pendingListing || !user || submitting) return;
+  const handleUpiListingPaid = async (result: UpiPaymentSuccessResult) => {
+    if (!pendingListing || !user) return;
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const paymentRef = (result.utr || result.txnId || result.orderId).slice(0, 128);
+      await updateDoc(doc(db, 'listings', pendingListing.id), {
+        status: 'open',
+        isPublic: true,
+        fundingStatus: result.fundingStatus,
+        fundingGateway: result.fundingGateway,
+        fundingOrderId: result.orderId.slice(0, 128),
+        fundingPaymentId: paymentRef,
+        updatedAt: serverTimestamp(),
+      });
+
+      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+      await addDoc(collection(db, 'activities'), {
+        userId: uid,
+        listingId: pendingListing.id,
+        title: pendingListing.title.slice(0, 120),
+        category: pendingListing.cat,
+        priceLabel: (pendingListing.price || '₹0').slice(0, 30),
+        netLabel: (pendingListing.net || pendingListing.price || '₹0').slice(0, 30),
+        actionType: 'task_published',
+        status: 'active',
+        note: `Funded via ${result.fundingGateway} (${result.orderId})`.slice(0, 300),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      onPublished(
+        {
+          ...pendingListing,
+          badgeLabel: 'Campus • Tasks',
+          status: 'open',
+          isPublic: true,
+          fundingStatus: result.fundingStatus,
+          fundingGateway: result.fundingGateway,
+          fundingOrderId: result.orderId,
+          fundingPaymentId: paymentRef,
+        },
+        false
+      );
+      onClose();
+    } catch (err) {
+      console.error('[OUTS11 CreateListing Publish]', err);
+      setErrorMsg(getFriendlyFirestoreMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRazorpayFallbackCheckout = async () => {
+    if (!pendingListing || !user || submitting || !gatewayInfo.razorpayConfigured) return;
     setSubmitting(true);
     setErrorMsg('');
 
     try {
       const idToken = await user.getIdToken();
+      const orderRes = await fetch('/api/payments/razorpay/order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          transactionId: pendingListing.id,
+          purpose: 'listing',
+        }),
+      });
+      const orderJson = (await orderRes.json()) as {
+        message?: string;
+        keyId?: string;
+        orderId?: string;
+        amountPaise?: number;
+        mode?: 'razorpay_test' | 'razorpay_live';
+      };
+      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
+        setErrorMsg(orderJson.message || 'Could not start payment. Try again.');
+        return;
+      }
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        setErrorMsg('Could not load Razorpay Checkout.');
+        return;
+      }
 
-      if (gatewayInfo.configured) {
-        const orderRes = await fetch('/api/payments/razorpay/order', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            transactionId: pendingListing.id,
-            purpose: 'listing',
-          }),
-        });
-        const orderJson = (await orderRes.json()) as {
-          message?: string;
-          keyId?: string;
-          orderId?: string;
-          amountPaise?: number;
-          mode?: 'razorpay_test' | 'razorpay_live';
-        };
-        if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-          setErrorMsg(orderJson.message || 'Could not start payment. Try again.');
-          return;
-        }
-        const loaded = await loadRazorpayScript();
-        if (!loaded || !window.Razorpay) {
-          setErrorMsg('Could not load Razorpay Checkout.');
-          return;
-        }
-
-        const rzp = new window.Razorpay({
-          key: orderJson.keyId,
-          amount: orderJson.amountPaise,
-          currency: 'INR',
-          name: 'OUTS11',
-          description: pendingListing.title,
-          order_id: orderJson.orderId,
-          prefill: { name: firstName, email: user.email || '' },
-          handler: async (resp: RazorpayCheckoutResponse) => {
-            try {
-              const verifyRes = await fetch('/api/payments/razorpay/verify', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${idToken}`,
-                },
-                body: JSON.stringify(resp),
-              });
-              const verifyJson = (await verifyRes.json()) as {
-                verified?: boolean;
-                message?: string;
-              };
-              if (!verifyRes.ok || !verifyJson.verified) {
-                setErrorMsg(verifyJson.message || 'Payment verification failed.');
-                return;
-              }
-              await updateDoc(doc(db, 'listings', pendingListing.id), {
+      const rzp = new window.Razorpay({
+        key: orderJson.keyId,
+        amount: orderJson.amountPaise,
+        currency: 'INR',
+        name: 'OUTS11',
+        description: pendingListing.title,
+        order_id: orderJson.orderId,
+        prefill: { name: firstName, email: user.email || '' },
+        handler: async (resp: RazorpayCheckoutResponse) => {
+          try {
+            const verifyRes = await fetch('/api/payments/razorpay/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify(resp),
+            });
+            const verifyJson = (await verifyRes.json()) as {
+              verified?: boolean;
+              message?: string;
+            };
+            if (!verifyRes.ok || !verifyJson.verified) {
+              setErrorMsg(verifyJson.message || 'Payment verification failed.');
+              return;
+            }
+            await updateDoc(doc(db, 'listings', pendingListing.id), {
+              status: 'open',
+              isPublic: true,
+              fundingStatus: 'verified',
+              fundingGateway: orderJson.mode || 'razorpay_test',
+              fundingOrderId: resp.razorpay_order_id,
+              fundingPaymentId: resp.razorpay_payment_id,
+              updatedAt: serverTimestamp(),
+            });
+            onPublished(
+              {
+                ...pendingListing,
+                badgeLabel: 'Campus • Tasks',
                 status: 'open',
                 isPublic: true,
                 fundingStatus: 'verified',
                 fundingGateway: orderJson.mode || 'razorpay_test',
-                fundingOrderId: resp.razorpay_order_id,
-                fundingPaymentId: resp.razorpay_payment_id,
-                updatedAt: serverTimestamp(),
-              });
-              onPublished(
-                {
-                  ...pendingListing,
-                  badgeLabel: 'Campus • Tasks',
-                  status: 'open',
-                  isPublic: true,
-                  fundingStatus: 'verified',
-                  fundingGateway: orderJson.mode || 'razorpay_test',
-                },
-                false
-              );
-              onClose();
-            } catch {
-              setErrorMsg('Could not publish task after payment.');
-            }
-          },
-        });
-        rzp.open();
-        return;
-      }
-
-      if (gatewayInfo.devMockEnabled) {
-        const mockRes = await fetch('/api/payments/mock/complete', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            transactionId: pendingListing.id,
-            purpose: 'listing',
-            action: 'pay',
-          }),
-        });
-        const mockJson = (await mockRes.json()) as {
-          isMock?: boolean;
-          mockOrderId?: string;
-          mockPaymentId?: string;
-          message?: string;
-        };
-        if (!mockRes.ok || !mockJson.isMock) {
-          setErrorMsg(mockJson.message || 'Test payment is currently unavailable.');
-          return;
-        }
-        await updateDoc(doc(db, 'listings', pendingListing.id), {
-          status: 'open',
-          isPublic: true,
-          fundingStatus: 'dev_mock_paid',
-          fundingGateway: 'dev_mock',
-          fundingOrderId: mockJson.mockOrderId || 'dev_mock_order',
-          fundingPaymentId: mockJson.mockPaymentId || 'dev_mock_pay',
-          updatedAt: serverTimestamp(),
-        });
-        onPublished(
-          {
-            ...pendingListing,
-            badgeLabel: 'Campus • Tasks',
-            status: 'open',
-            isPublic: true,
-            fundingStatus: 'dev_mock_paid',
-            fundingGateway: 'dev_mock',
-          },
-          false
-        );
-        onClose();
-        return;
-      }
-
-      // Production payments disabled — keep task safely as draft/awaiting payment
-      onPublished(pendingListing, true);
-      onClose();
+              },
+              false
+            );
+            onClose();
+          } catch {
+            setErrorMsg('Could not publish task after payment.');
+          }
+        },
+      });
+      rzp.open();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `listings/${pendingListing.id}`);
       setErrorMsg('Payment could not be completed. Your task is saved as a draft.');
@@ -1104,16 +1126,47 @@ export function CreateListingModal({
                 )}
               </div>
 
-              {gatewayInfo.devMockEnabled && !gatewayInfo.configured && (
-                <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium border border-warning/40">
-                  <strong>Dev Test Mode:</strong> No real money is charged. Live payments
-                  will activate once payment credentials are added.
+              {(gatewayInfo.upiGatewayConfigured || gatewayInfo.devMockEnabled) ? (
+                <UpiPaymentPanel
+                  purpose="listing"
+                  recordId={pendingListing.id}
+                  amountPaise={pendingListing.customerTotalPaise}
+                  title={pendingListing.title}
+                  setupInstructions={gatewayInfo.setupInstructions}
+                  onPaid={handleUpiListingPaid}
+                  onError={setErrorMsg}
+                />
+              ) : gatewayInfo.razorpayConfigured ? (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleRazorpayFallbackCheckout()}
+                    className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CreditCard className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>Pay {formatInrFromPaise(pendingListing.customerTotalPaise)}</span>
+                  </button>
                 </div>
-              )}
-
-              {!gatewayInfo.configured && !gatewayInfo.devMockEnabled && (
-                <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium">
-                  Payments are temporarily unavailable. Your task is saved as a draft.
+              ) : (
+                <div className="p-4 rounded-2xl bg-warning-soft text-on-warning-soft text-xs flex flex-col gap-2 border border-warning/40">
+                  <span className="font-bold">
+                    {gatewayInfo.message ||
+                      'Live UPI Gateway credentials are not configured yet. Your task is saved as a draft.'}
+                  </span>
+                  {gatewayInfo.setupInstructions && (
+                    <div className="p-3 rounded-xl bg-light-surface-container text-light-on-surface border border-light-outline-variant flex flex-col gap-1">
+                      {gatewayInfo.setupInstructions.map((step) => (
+                        <span key={step} className="text-[11px] text-light-on-surface-variant">
+                          {step}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1127,38 +1180,16 @@ export function CreateListingModal({
                   <span>Edit</span>
                 </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onPublished(pendingListing, true);
-                      onClose();
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
-                  >
-                    Keep as Draft
-                  </button>
-
-                  {(gatewayInfo.configured || gatewayInfo.devMockEnabled) && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleCompletePayment()}
-                      className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
-                    >
-                      {submitting ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <CreditCard className="w-4 h-4" aria-hidden="true" />
-                      )}
-                      <span>
-                        {gatewayInfo.configured
-                          ? `Pay ${formatInrFromPaise(pendingListing.customerTotalPaise)}`
-                          : `Pay ${formatInrFromPaise(pendingListing.customerTotalPaise)} (Dev Test)`}
-                      </span>
-                    </button>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPublished(pendingListing, true);
+                    onClose();
+                  }}
+                  className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+                >
+                  Keep as Draft
+                </button>
               </div>
             </div>
           )

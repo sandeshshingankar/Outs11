@@ -30,10 +30,16 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
+import {
+  getFriendlyFirestoreMessage,
+  handleFirestoreError,
+  OperationType,
+} from '@/lib/firestore-errors';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
+import { CampusImage } from '@/components/CampusImage';
 import { MediaUploader } from '@/components/MediaUploader';
+import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 import {
   calculateCommissionQuote,
   formatInrFromPaise,
@@ -43,6 +49,7 @@ import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client'
 import {
   ApplicationRecord,
   OpportunityItem,
+  resolveListingVisual,
   TransactionRecord,
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
@@ -54,6 +61,7 @@ interface ListingDetailModalProps {
   onEditListing: (item: OpportunityItem) => void;
   onListingUpdated: () => void;
   onTransactionCreated: (tx: TransactionRecord) => void;
+  onOpenOrderForListing?: (listingId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -63,6 +71,7 @@ export function ListingDetailModal({
   onEditListing,
   onListingUpdated,
   onTransactionCreated,
+  onOpenOrderForListing,
   onToast,
 }: ListingDetailModalProps) {
   const { user, firstName, profile, signInGoogle } = useFirebase();
@@ -72,6 +81,7 @@ export function ListingDetailModal({
   const [myApplication, setMyApplication] = useState<ApplicationRecord | null>(null);
   const [showApplicantsPanel, setShowApplicantsPanel] = useState(false);
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
+  const [showUpiCheckout, setShowUpiCheckout] = useState(false);
 
   const [proposal, setProposal] = useState('');
   const [proposedInr, setProposedInr] = useState('');
@@ -90,9 +100,19 @@ export function ListingDetailModal({
 
   const [gatewayInfo, setGatewayInfo] = useState<{
     configured: boolean;
+    upiGatewayConfigured: boolean;
+    razorpayConfigured: boolean;
     devMockEnabled: boolean;
     mode: string;
-  }>({ configured: false, devMockEnabled: false, mode: 'disabled' });
+    message?: string;
+    setupInstructions?: string[];
+  }>({
+    configured: false,
+    upiGatewayConfigured: false,
+    razorpayConfigured: false,
+    devMockEnabled: false,
+    mode: 'disabled',
+  });
 
   const isOwner = Boolean(user && item && !item.isSample && item.ownerId === user.uid);
 
@@ -107,6 +127,7 @@ export function ListingDetailModal({
       setAppAttachments([]);
       setShowApplicantsPanel(false);
       setPriceDetailsOpen(false);
+      setShowUpiCheckout(false);
       setCancelModalOpen(false);
       setCancelReason('');
       setReportOpen(false);
@@ -119,17 +140,33 @@ export function ListingDetailModal({
       }
     });
 
-    fetch('/api/payments/razorpay/order')
+    fetch('/api/payments/config', { cache: 'no-store' })
       .then((r) => r.json())
-      .then((data: { configured?: boolean; devMockEnabled?: boolean; mode?: string }) => {
-        if (active) {
-          setGatewayInfo({
-            configured: Boolean(data.configured),
-            devMockEnabled: Boolean(data.devMockEnabled),
-            mode: data.mode || 'disabled',
-          });
+      .then(
+        (data: {
+          configured?: boolean;
+          upiGatewayConfigured?: boolean;
+          razorpayConfigured?: boolean;
+          devMockEnabled?: boolean;
+          mode?: string;
+          message?: string;
+          setupInstructions?: string[];
+        }) => {
+          if (active) {
+            setGatewayInfo({
+              configured: Boolean(data.configured),
+              upiGatewayConfigured: Boolean(data.upiGatewayConfigured),
+              razorpayConfigured: Boolean(data.razorpayConfigured),
+              devMockEnabled: Boolean(data.devMockEnabled),
+              mode: data.mode || 'disabled',
+              message: data.message,
+              setupInstructions: Array.isArray(data.setupInstructions)
+                ? data.setupInstructions
+                : undefined,
+            });
+          }
         }
-      })
+      )
       .catch(() => {});
 
     if (!user || item.isSample) {
@@ -190,6 +227,11 @@ export function ListingDetailModal({
       : inrToPaise(Number(proposedInr || item.baseAmountPaise / 100));
   const quote = calculateCommissionQuote({ module: item.cat, baseAmountPaise: basePaise });
 
+  const coverVisual = resolveListingVisual(item);
+  const extraAttachments = (item.attachments || []).filter(
+    (a) => a.fileId !== coverVisual.coverAttachmentId
+  );
+
   const isOfferListing = item.listingMode === 'offer';
   const viewerIsCustomer = isOwner ? !isOfferListing : isOfferListing;
   const needsOwnerTaskFunding =
@@ -197,119 +239,153 @@ export function ListingDetailModal({
     item.cat === 'Tasks' &&
     item.baseAmountPaise > 0 &&
     item.fundingStatus !== 'verified' &&
+    item.fundingStatus !== 'sandbox_paid' &&
     item.fundingStatus !== 'dev_mock_paid' &&
-    item.status !== 'cancelled';
+    item.status !== 'cancelled' &&
+    item.status !== 'completed' &&
+    item.status !== 'closed';
+
+  const canOwnerCancel =
+    isOwner &&
+    !item.isSample &&
+    item.status !== 'cancelled' &&
+    item.status !== 'completed' &&
+    item.status !== 'closed';
+
+  const handleUpiTaskPaid = async (result: UpiPaymentSuccessResult) => {
+    if (!user || !isOwner) return;
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const paymentRef = (result.utr || result.txnId || result.orderId).slice(0, 128);
+      await updateDoc(doc(db, 'listings', item.id), {
+        status: 'open',
+        isPublic: true,
+        fundingStatus: result.fundingStatus,
+        fundingGateway: result.fundingGateway,
+        fundingOrderId: result.orderId.slice(0, 128),
+        fundingPaymentId: paymentRef,
+        updatedAt: serverTimestamp(),
+      });
+
+      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+      await addDoc(collection(db, 'activities'), {
+        userId: uid,
+        listingId: item.id,
+        title: item.title.slice(0, 120),
+        category: item.cat,
+        priceLabel: (item.price || '₹0').slice(0, 30),
+        netLabel: (item.net || item.price || '₹0').slice(0, 30),
+        actionType: 'task_published',
+        status: 'active',
+        note: `Funded via ${result.fundingGateway} (${result.orderId})`.slice(0, 300),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      onListingUpdated();
+      onToast(
+        result.isSimulation
+          ? 'Task published (Dev UPI Simulation) ✓'
+          : result.sandboxPaid
+            ? 'Task published (UPI Sandbox) ✓'
+            : 'UPI payment verified & task published ✓'
+      );
+      onClose();
+    } catch (err) {
+      console.error('[OUTS11 Task Publish]', err);
+      setErrorMsg(getFriendlyFirestoreMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handlePayUnpaidTask = async () => {
     if (!user || !isOwner || submitting) return;
+    if (gatewayInfo.upiGatewayConfigured || gatewayInfo.devMockEnabled) {
+      setShowUpiCheckout(true);
+      setErrorMsg('');
+      return;
+    }
+
+    if (!gatewayInfo.razorpayConfigured) {
+      setShowUpiCheckout(true);
+      setErrorMsg(
+        gatewayInfo.message ||
+          'Live UPI Gateway credentials are not configured yet. Your task stays saved as a draft.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg('');
     try {
       const idToken = await user.getIdToken();
-      if (gatewayInfo.configured) {
-        const orderRes = await fetch('/api/payments/razorpay/order', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ transactionId: item.id, purpose: 'listing' }),
-        });
-        const orderJson = (await orderRes.json()) as {
-          message?: string;
-          keyId?: string;
-          orderId?: string;
-          amountPaise?: number;
-          mode?: 'razorpay_test' | 'razorpay_live';
-        };
-        if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-          setErrorMsg(orderJson.message || 'Could not start payment.');
-          return;
-        }
-        const loaded = await loadRazorpayScript();
-        if (!loaded || !window.Razorpay) {
-          setErrorMsg('Could not load Razorpay Checkout.');
-          return;
-        }
-        const rzp = new window.Razorpay({
-          key: orderJson.keyId,
-          amount: orderJson.amountPaise,
-          currency: 'INR',
-          name: 'OUTS11',
-          description: item.title,
-          order_id: orderJson.orderId,
-          prefill: { name: firstName, email: user.email || '' },
-          handler: async (resp: RazorpayCheckoutResponse) => {
-            try {
-              const verifyRes = await fetch('/api/payments/razorpay/verify', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${idToken}`,
-                },
-                body: JSON.stringify(resp),
-              });
-              const verifyJson = (await verifyRes.json()) as { verified?: boolean };
-              if (!verifyRes.ok || !verifyJson.verified) {
-                setErrorMsg('Payment verification failed.');
-                return;
-              }
-              await updateDoc(doc(db, 'listings', item.id), {
-                status: 'open',
-                isPublic: true,
-                fundingStatus: 'verified',
-                fundingGateway: orderJson.mode || 'razorpay_test',
-                fundingOrderId: resp.razorpay_order_id,
-                fundingPaymentId: resp.razorpay_payment_id,
-                updatedAt: serverTimestamp(),
-              });
-              onListingUpdated();
-              onToast('Task paid and published ✓');
-              onClose();
-            } catch {
-              setErrorMsg('Could not publish task.');
+      const orderRes = await fetch('/api/payments/razorpay/order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ transactionId: item.id, purpose: 'listing' }),
+      });
+      const orderJson = (await orderRes.json()) as {
+        message?: string;
+        keyId?: string;
+        orderId?: string;
+        amountPaise?: number;
+        mode?: 'razorpay_test' | 'razorpay_live';
+      };
+      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
+        setErrorMsg(orderJson.message || 'Could not start payment.');
+        return;
+      }
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        setErrorMsg('Could not load Razorpay Checkout.');
+        return;
+      }
+      const rzp = new window.Razorpay({
+        key: orderJson.keyId,
+        amount: orderJson.amountPaise,
+        currency: 'INR',
+        name: 'OUTS11',
+        description: item.title,
+        order_id: orderJson.orderId,
+        prefill: { name: firstName, email: user.email || '' },
+        handler: async (resp: RazorpayCheckoutResponse) => {
+          try {
+            const verifyRes = await fetch('/api/payments/razorpay/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify(resp),
+            });
+            const verifyJson = (await verifyRes.json()) as { verified?: boolean };
+            if (!verifyRes.ok || !verifyJson.verified) {
+              setErrorMsg('Payment verification failed.');
+              return;
             }
-          },
-        });
-        rzp.open();
-        return;
-      }
-
-      if (gatewayInfo.devMockEnabled) {
-        const mockRes = await fetch('/api/payments/mock/complete', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ transactionId: item.id, purpose: 'listing', action: 'pay' }),
-        });
-        const mockJson = (await mockRes.json()) as {
-          isMock?: boolean;
-          mockOrderId?: string;
-          mockPaymentId?: string;
-          message?: string;
-        };
-        if (!mockRes.ok || !mockJson.isMock) {
-          setErrorMsg(mockJson.message || 'Test payment is unavailable.');
-          return;
-        }
-        await updateDoc(doc(db, 'listings', item.id), {
-          status: 'open',
-          isPublic: true,
-          fundingStatus: 'dev_mock_paid',
-          fundingGateway: 'dev_mock',
-          fundingOrderId: mockJson.mockOrderId || 'dev_mock_order',
-          fundingPaymentId: mockJson.mockPaymentId || 'dev_mock_pay',
-          updatedAt: serverTimestamp(),
-        });
-        onListingUpdated();
-        onToast('Task published (Dev Test Mode) ✓');
-        onClose();
-        return;
-      }
-
-      setErrorMsg('Payments are temporarily unavailable. Your task stays saved as a draft.');
+            await updateDoc(doc(db, 'listings', item.id), {
+              status: 'open',
+              isPublic: true,
+              fundingStatus: 'verified',
+              fundingGateway: orderJson.mode || 'razorpay_test',
+              fundingOrderId: resp.razorpay_order_id,
+              fundingPaymentId: resp.razorpay_payment_id,
+              updatedAt: serverTimestamp(),
+            });
+            onListingUpdated();
+            onToast('Task paid and published ✓');
+            onClose();
+          } catch {
+            setErrorMsg('Could not publish task.');
+          }
+        },
+      });
+      rzp.open();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
       setErrorMsg('Payment failed. Please try again.');
@@ -454,7 +530,9 @@ export function ListingDetailModal({
         const isPreFundedTask =
           item.cat === 'Tasks' &&
           item.baseAmountPaise > 0 &&
-          (item.fundingStatus === 'verified' || item.fundingStatus === 'dev_mock_paid');
+          (item.fundingStatus === 'verified' ||
+            item.fundingStatus === 'sandbox_paid' ||
+            item.fundingStatus === 'dev_mock_paid');
 
         const initialState: TransactionState =
           isFreePartner || isPreFundedTask ? 'In Progress' : 'Awaiting Payment';
@@ -489,7 +567,9 @@ export function ListingDetailModal({
           paymentStatus: isPreFundedTask
             ? item.fundingStatus === 'verified'
               ? ('verified' as const)
-              : ('dev_mock_paid' as const)
+              : item.fundingStatus === 'sandbox_paid'
+                ? ('sandbox_paid' as const)
+                : ('dev_mock_paid' as const)
             : isFreePartner
               ? ('not_required' as const)
               : ('unpaid' as const),
@@ -563,58 +643,92 @@ export function ListingDetailModal({
   };
 
   const handleCancelListing = async () => {
-    if (!isOwner || cancelReason.trim().length < 3 || !user) return;
-    setSubmitting(true);
-    try {
-      const wasFunded =
-        item.fundingStatus === 'verified' || item.fundingStatus === 'dev_mock_paid';
-      let nextFundingStatus = item.fundingStatus;
+    if (!isOwner || !user || submitting) return;
+    if (item.status === 'cancelled') {
+      setErrorMsg('This task is already cancelled.');
+      return;
+    }
 
-      if (wasFunded) {
-        if (item.fundingGateway === 'dev_mock') {
-          const token = await user.getIdToken();
-          await fetch('/api/payments/mock/complete', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ transactionId: item.id, purpose: 'listing', action: 'refund' }),
-          }).catch(() => {});
-          nextFundingStatus = 'dev_mock_refunded';
-        } else {
-          nextFundingStatus = 'refund_processing';
-        }
+    setSubmitting(true);
+    setErrorMsg('');
+    const effectiveReason = (cancelReason.trim() || 'Cancelled by task owner').slice(0, 300);
+
+    try {
+      const token = await user.getIdToken();
+      const cancelRes = await fetch(`/api/listings/${encodeURIComponent(item.id)}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: effectiveReason }),
+      });
+
+      const cancelJson = (await cancelRes.json()) as {
+        allowed?: boolean;
+        error?: string;
+        message?: string;
+        wasFunded?: boolean;
+        nextFundingStatus?: OpportunityItem['fundingStatus'];
+      };
+
+      if (!cancelRes.ok || !cancelJson.allowed) {
+        setErrorMsg(cancelJson.message || 'Could not cancel this task.');
+        return;
       }
 
       await updateDoc(doc(db, 'listings', item.id), {
         status: 'cancelled',
         isPublic: false,
-        ...(wasFunded && nextFundingStatus ? { fundingStatus: nextFundingStatus } : {}),
+        isPaused: false,
+        ...(cancelJson.wasFunded && cancelJson.nextFundingStatus
+          ? { fundingStatus: cancelJson.nextFundingStatus }
+          : {}),
         updatedAt: serverTimestamp(),
       });
+
+      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+      await addDoc(collection(db, 'activities'), {
+        userId: uid,
+        listingId: item.id,
+        title: item.title.slice(0, 120),
+        category: item.cat,
+        priceLabel: (item.price || '₹0').slice(0, 30),
+        netLabel: (item.net || item.price || '₹0').slice(0, 30),
+        actionType: 'task_cancelled',
+        status: 'cancelled',
+        note: (cancelJson.message || effectiveReason).slice(0, 300),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
       onListingUpdated();
-      onToast(
-        wasFunded
-          ? 'Task cancelled & full refund processed (₹0 fee).'
-          : 'Listing cancelled (₹0 fee).'
-      );
+      onToast(cancelJson.message || 'Task cancelled (₹0 fee) ✓');
       setCancelModalOpen(false);
       onClose();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
-      setErrorMsg('Could not cancel listing.');
+      console.error('[OUTS11 Task Cancel]', err);
+      setErrorMsg(getFriendlyFirestoreMessage(err));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDeleteDraft = async () => {
-    if (!isOwner) return;
-    await deleteDoc(doc(db, 'listings', item.id));
-    onListingUpdated();
-    onToast('Draft deleted.');
-    onClose();
+    if (!isOwner || submitting) return;
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      await deleteDoc(doc(db, 'listings', item.id));
+      onListingUpdated();
+      onToast('Draft deleted.');
+      onClose();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `listings/${item.id}`);
+      setErrorMsg('Could not delete draft.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSubmitReport = async (e: React.FormEvent) => {
@@ -656,6 +770,7 @@ export function ListingDetailModal({
                 <span className="text-brand-orange">· Awaiting Payment</span>
               )}
               {item.status === 'draft' && <span>· Draft</span>}
+              {item.status === 'cancelled' && <span className="text-error">· Cancelled</span>}
               {item.isPaused && <span className="text-warning">· Paused</span>}
             </div>
             <h3 className="font-headline text-[22px] font-bold mt-0.5">{item.title}</h3>
@@ -664,7 +779,20 @@ export function ListingDetailModal({
             </p>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 relative">
+          <div className="flex items-center gap-1.5 shrink-0 relative">
+            {canOwnerCancel && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setCancelModalOpen(true);
+                }}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-full border border-error/50 text-error text-xs font-bold hover:bg-error-soft/40 cursor-pointer"
+              >
+                Cancel Task
+              </button>
+            )}
+
             {isOwner && (
               <div className="relative">
                 <button
@@ -677,18 +805,20 @@ export function ListingDetailModal({
                 </button>
                 {menuOpen && (
                   <div className="absolute right-0 mt-1 w-48 rounded-2xl bg-light-surface-container border border-light-outline shadow-xl p-1.5 z-20 flex flex-col gap-0.5 text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onClose();
-                        onEditListing(item);
-                      }}
-                      className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Edit</span>
-                    </button>
+                    {item.status !== 'cancelled' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onClose();
+                          onEditListing(item);
+                        }}
+                        className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-light-surface text-left flex items-center gap-2 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Edit</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -714,16 +844,7 @@ export function ListingDetailModal({
                         <span>{item.isPaused ? 'Resume' : 'Pause'}</span>
                       </button>
                     ) : null}
-                    {item.status === 'draft' || item.status === 'awaiting_payment' ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteDraft()}
-                        className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Delete Draft</span>
-                      </button>
-                    ) : (
+                    {canOwnerCancel && (
                       <button
                         type="button"
                         onClick={() => {
@@ -733,7 +854,17 @@ export function ListingDetailModal({
                         className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Cancel (₹0 fee)</span>
+                        <span>Cancel Task (₹0 fee)</span>
+                      </button>
+                    )}
+                    {(item.status === 'draft' || item.status === 'awaiting_payment') && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteDraft()}
+                        className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Delete Permanently</span>
                       </button>
                     )}
                   </div>
@@ -763,10 +894,30 @@ export function ListingDetailModal({
           </div>
         </div>
 
+        <div className="rounded-2xl overflow-hidden border border-light-outline-variant bg-light-surface">
+          {coverVisual.isUserUploaded ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={coverVisual.src}
+              alt={coverVisual.alt}
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="w-full h-52 sm:h-60 object-cover"
+            />
+          ) : (
+            <CampusImage
+              src={coverVisual.src}
+              alt={coverVisual.alt}
+              className="w-full h-52 sm:h-60"
+              sizes="(max-width: 768px) 100vw, 640px"
+            />
+          )}
+        </div>
+
         <p className="text-sm text-light-on-surface">{item.description}</p>
 
-        {item.attachments && item.attachments.length > 0 && (
-          <AttachmentGallery attachments={item.attachments} contextId={item.id} />
+        {extraAttachments.length > 0 && (
+          <AttachmentGallery attachments={extraAttachments} contextId={item.id} />
         )}
 
         {/* Simple Role-Based Pricing Box */}
@@ -825,34 +976,66 @@ export function ListingDetailModal({
           )}
         </div>
 
+        {item.status === 'cancelled' && (
+          <div className="p-4 rounded-2xl bg-error-soft/50 border border-error/40 text-xs font-bold text-on-error-soft flex flex-col gap-1">
+            <span>
+              {item.fundingStatus === 'dev_mock_refunded'
+                ? 'Task Cancelled · Development Simulation Refunded (₹0 fee; Not real money)'
+                : item.fundingStatus === 'sandbox_refunded'
+                  ? 'Task Cancelled · UPI Sandbox Refund Recorded (₹0 fee)'
+                  : item.fundingStatus === 'refund_processing'
+                    ? 'Task Cancelled · Full Refund Processing (₹0 cancellation fee)'
+                    : item.fundingStatus === 'refunded'
+                      ? 'Task Cancelled · Full Refund Completed (₹0 cancellation fee)'
+                      : 'Task Cancelled · Removed from marketplace (₹0 fee)'}
+            </span>
+            <span className="text-[11px] font-medium text-light-on-surface-variant">
+              Cancelled listings stay saved in your Activity History for reference.
+            </span>
+          </div>
+        )}
+
         {/* Resume Unpaid Paid Task */}
         {needsOwnerTaskFunding && (
-          <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/40 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-bold text-light-on-surface">
-                Pay to publish this task
-              </p>
-              <p className="text-xs text-light-on-surface-variant">
-                Total to pay: {formatInrFromPaise(item.customerTotalPaise)}
-              </p>
+          <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/40 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-light-on-surface">
+                  Pay via UPI to publish this task
+                </p>
+                <p className="text-xs text-light-on-surface-variant">
+                  Total to pay: {formatInrFromPaise(item.customerTotalPaise)}
+                </p>
+              </div>
+              {!showUpiCheckout && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handlePayUnpaidTask()}
+                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CreditCard className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    Pay &amp; Post Task ({formatInrFromPaise(item.customerTotalPaise)})
+                  </span>
+                </button>
+              )}
             </div>
-            {(gatewayInfo.configured || gatewayInfo.devMockEnabled) && (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handlePayUnpaidTask()}
-                className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <CreditCard className="w-4 h-4" aria-hidden="true" />
-                )}
-                <span>
-                  Pay {formatInrFromPaise(item.customerTotalPaise)}
-                  {!gatewayInfo.configured && gatewayInfo.devMockEnabled ? ' (Dev Test)' : ''}
-                </span>
-              </button>
+
+            {showUpiCheckout && (
+              <UpiPaymentPanel
+                purpose="listing"
+                recordId={item.id}
+                amountPaise={item.customerTotalPaise}
+                title={item.title}
+                setupInstructions={gatewayInfo.setupInstructions}
+                onPaid={handleUpiTaskPaid}
+                onError={setErrorMsg}
+              />
             )}
           </div>
         )}
@@ -1058,35 +1241,83 @@ export function ListingDetailModal({
           </div>
         )}
 
-        {cancelModalOpen && (
-          <div className="p-4 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-2">
-            <span className="text-xs font-bold text-error">
-              Cancel Listing (Full refund, ₹0 fee)
-            </span>
-            <input
-              type="text"
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Reason for cancellation..."
-              className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3 py-2 text-xs"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleCancelListing()}
-                className="min-h-[44px] px-4 py-2 rounded-full bg-error text-on-error text-xs font-bold cursor-pointer"
-              >
-                Confirm Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => setCancelModalOpen(false)}
-                className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
-              >
-                Keep Open
-              </button>
-            </div>
+        {cancelModalOpen && canOwnerCancel && (
+          <div className="p-4 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-3">
+            {item.status === 'in_progress' ? (
+              <>
+                <span className="text-xs font-bold text-error">
+                  Performer Already Assigned
+                </span>
+                <p className="text-xs text-light-on-surface">
+                  This task has an active order with a selected performer. Use Orders to cancel
+                  before work starts or raise a private dispute.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onOpenOrderForListing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCancelModalOpen(false);
+                        onClose();
+                        onOpenOrderForListing(item.id);
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+                    >
+                      Open Order Cancellation / Dispute
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCancelModalOpen(false)}
+                    className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+                  >
+                    Keep Open
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="text-xs font-bold text-error">
+                  {item.fundingStatus === 'verified' ||
+                  item.fundingStatus === 'sandbox_paid' ||
+                  item.fundingStatus === 'dev_mock_paid'
+                    ? `Cancel Task & Full Refund (${formatInrFromPaise(item.customerTotalPaise)}, ₹0 fee)`
+                    : 'Confirm Task Cancellation (₹0 fee)'}
+                </span>
+                <p className="text-xs text-light-on-surface-variant">
+                  {item.fundingStatus === 'verified' ||
+                  item.fundingStatus === 'sandbox_paid' ||
+                  item.fundingStatus === 'dev_mock_paid'
+                    ? 'This removes your task from active listings, initiates a full ₹0-fee refund, and keeps it in your Activity History.'
+                    : 'Your draft or unpaid task will be cancelled immediately with ₹0 fee and kept in your Activity History.'}
+                </p>
+                <input
+                  type="text"
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Optional reason for cancellation..."
+                  className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3 py-2 text-xs"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleCancelListing()}
+                    className="min-h-[44px] px-4 py-2 rounded-full bg-error text-on-error text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                    <span>Confirm Cancel Task</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCancelModalOpen(false)}
+                    className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+                  >
+                    Keep Open
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>

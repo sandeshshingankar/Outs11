@@ -269,11 +269,11 @@
         },
         "fundingStatus": {
           "type": "string",
-          "enum": ["not_required", "unpaid", "dev_mock_paid", "dev_mock_refunded", "verified", "refund_processing", "refunded"]
+          "enum": ["not_required", "unpaid", "dev_mock_paid", "sandbox_paid", "under_review", "expired", "dev_mock_refunded", "sandbox_refunded", "verified", "refund_processing", "refunded"]
         },
         "fundingGateway": {
           "type": "string",
-          "enum": ["none", "dev_mock", "razorpay_test", "razorpay_live"]
+          "enum": ["none", "dev_mock", "upi_gateway", "upi_gateway_sandbox", "razorpay_test", "razorpay_live"]
         },
         "fundingOrderId": {
           "type": "string",
@@ -501,7 +501,7 @@
         "platformRevenuePaise": { "type": "number" },
         "paymentGateway": {
           "type": "string",
-          "enum": ["none", "dev_mock", "razorpay_test", "razorpay_live"]
+          "enum": ["none", "dev_mock", "upi_gateway", "upi_gateway_sandbox", "razorpay_test", "razorpay_live"]
         },
         "razorpayOrderId": {
           "type": "string",
@@ -518,8 +518,12 @@
           "enum": [
             "unpaid",
             "order_created",
+            "under_review",
+            "expired",
             "dev_mock_paid",
+            "sandbox_paid",
             "dev_mock_refunded",
+            "sandbox_refunded",
             "verified",
             "refund_processing",
             "refunded",
@@ -751,11 +755,11 @@
         "mediaAttachments": { "type": "array" },
         "paymentMode": {
           "type": "string",
-          "enum": ["none", "dev_mock", "razorpay_test", "razorpay_live"]
+          "enum": ["none", "dev_mock", "upi_gateway", "upi_gateway_sandbox", "razorpay_test", "razorpay_live"]
         },
         "paymentStatus": {
           "type": "string",
-          "enum": ["unpaid", "dev_mock_paid", "verified", "refunded"]
+          "enum": ["unpaid", "order_created", "under_review", "expired", "dev_mock_paid", "sandbox_paid", "verified", "refunded"]
         },
         "moderationStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "moderationNote": { "type": "string", "minLength": 0, "maxLength": 300 },

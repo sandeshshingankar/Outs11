@@ -142,8 +142,8 @@ service cloud.firestore {
         && isValidAttachmentList(data.attachments, 8)
         && (!('coverFileId' in data) || (data.coverFileId is string && data.coverFileId.size() <= 128))
         && (!('campusArea' in data) || (data.campusArea is string && data.campusArea.size() <= 100))
-        && (!('fundingStatus' in data) || data.fundingStatus in ['not_required', 'unpaid', 'dev_mock_paid', 'dev_mock_refunded', 'verified', 'refund_processing', 'refunded'])
-        && (!('fundingGateway' in data) || data.fundingGateway in ['none', 'dev_mock', 'razorpay_test', 'razorpay_live'])
+        && (!('fundingStatus' in data) || data.fundingStatus in ['not_required', 'unpaid', 'dev_mock_paid', 'sandbox_paid', 'under_review', 'expired', 'dev_mock_refunded', 'sandbox_refunded', 'verified', 'refund_processing', 'refunded'])
+        && (!('fundingGateway' in data) || data.fundingGateway in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live'])
         && (!('fundingOrderId' in data) || (data.fundingOrderId is string && data.fundingOrderId.size() <= 128))
         && (!('fundingPaymentId' in data) || (data.fundingPaymentId is string && data.fundingPaymentId.size() <= 128))
         && data.isPublic is bool
@@ -162,7 +162,7 @@ service cloud.firestore {
         data.baseAmountPaise == 0 ||
         (
           !(data.isPublic == true || data.status == 'open') ||
-          (('fundingStatus' in data) && data.fundingStatus in ['verified', 'dev_mock_paid'])
+          (('fundingStatus' in data) && data.fundingStatus in ['verified', 'dev_mock_paid', 'sandbox_paid'])
         )
       );
     }
@@ -237,10 +237,10 @@ service cloud.firestore {
         && data.customerTotalPaise is number && data.customerTotalPaise >= 0
         && data.providerPayoutPaise is number && data.providerPayoutPaise >= 0
         && data.platformRevenuePaise is number && data.platformRevenuePaise >= 0
-        && data.paymentGateway in ['none', 'dev_mock', 'razorpay_test', 'razorpay_live']
+        && data.paymentGateway in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live']
         && (!('razorpayOrderId' in data) || (data.razorpayOrderId is string && data.razorpayOrderId.size() <= 128))
         && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128))
-        && data.paymentStatus in ['unpaid', 'order_created', 'dev_mock_paid', 'dev_mock_refunded', 'verified', 'refund_processing', 'refunded', 'not_required']
+        && data.paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'dev_mock_paid', 'sandbox_paid', 'dev_mock_refunded', 'sandbox_refunded', 'verified', 'refund_processing', 'refunded', 'not_required']
         && isValidAttachmentList(data.workAttachments, 8)
         && (!('revisionNotes' in data) || (data.revisionNotes is string && data.revisionNotes.size() <= 600))
         && isValidAttachmentList(data.revisionAttachments, 6)
@@ -363,8 +363,8 @@ service cloud.firestore {
         && data.aspectRatio in ['1:1', '16:9', '9:16']
         && isValidAttachmentList(data.logoAttachment, 1)
         && isValidAttachmentList(data.mediaAttachments, 3)
-        && (!('paymentMode' in data) || data.paymentMode in ['none', 'dev_mock', 'razorpay_test', 'razorpay_live'])
-        && (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'dev_mock_paid', 'verified', 'refunded'])
+        && (!('paymentMode' in data) || data.paymentMode in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live'])
+        && (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'dev_mock_paid', 'sandbox_paid', 'verified', 'refunded'])
         && data.moderationStatus in ['pending', 'approved', 'rejected']
         && (!('moderationNote' in data) || (data.moderationNote is string && data.moderationNote.size() <= 300))
         && data.status in ['pending_review', 'approved_unpaid', 'active', 'paused', 'rejected', 'completed']
@@ -779,7 +779,7 @@ service cloud.firestore {
           existing().moderationStatus == 'approved'
           && existing().status == 'active'
           && ('paymentStatus' in existing())
-          && existing().paymentStatus in ['verified', 'dev_mock_paid']
+          && existing().paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
         ) ||
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
         isAdmin()
@@ -788,7 +788,7 @@ service cloud.firestore {
           resource.data.moderationStatus == 'approved'
           && resource.data.status == 'active'
           && ('paymentStatus' in resource.data)
-          && resource.data.paymentStatus in ['verified', 'dev_mock_paid']
+          && resource.data.paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
         )
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
@@ -812,7 +812,7 @@ service cloud.firestore {
             existing().ownerId == request.auth.uid
             && existing().moderationStatus == 'approved'
             && ('paymentStatus' in incoming())
-            && incoming().paymentStatus in ['verified', 'dev_mock_paid']
+            && incoming().paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
             && incoming().moderationStatus == existing().moderationStatus
             && incoming().status in ['active', 'paused']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMode', 'paymentStatus', 'updatedAt'])
@@ -938,7 +938,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(activityId)
         && isValidActivity(incoming())
-        && incoming().status == 'active'
+        && incoming().status in ['active', 'completed', 'cancelled']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()

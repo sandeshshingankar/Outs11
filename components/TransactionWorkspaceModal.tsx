@@ -26,6 +26,7 @@ import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { MediaUploader } from '@/components/MediaUploader';
+import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 import { formatInrFromPaise } from '@/lib/commission';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
 import { TransactionRecord } from '@/lib/marketplace-data';
@@ -74,9 +75,12 @@ export function TransactionWorkspaceModal({
 
   const [gatewayInfo, setGatewayInfo] = useState<{
     configured: boolean;
+    upiGatewayConfigured: boolean;
+    razorpayConfigured: boolean;
     mode: string;
     devMockEnabled: boolean;
     message?: string;
+    setupInstructions?: string[];
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -101,21 +105,29 @@ export function TransactionWorkspaceModal({
       setErrorMsg('');
     });
 
-    fetch('/api/payments/razorpay/order')
+    fetch('/api/payments/config', { cache: 'no-store' })
       .then((r) => r.json())
       .then(
         (data: {
           configured?: boolean;
+          upiGatewayConfigured?: boolean;
+          razorpayConfigured?: boolean;
           mode?: string;
           devMockEnabled?: boolean;
           message?: string;
+          setupInstructions?: string[];
         }) => {
           if (active) {
             setGatewayInfo({
               configured: Boolean(data.configured),
+              upiGatewayConfigured: Boolean(data.upiGatewayConfigured),
+              razorpayConfigured: Boolean(data.razorpayConfigured),
               mode: data.mode || 'disabled',
               devMockEnabled: Boolean(data.devMockEnabled),
               message: data.message,
+              setupInstructions: Array.isArray(data.setupInstructions)
+                ? data.setupInstructions
+                : undefined,
             });
           }
         }
@@ -330,46 +342,14 @@ export function TransactionWorkspaceModal({
     }
   };
 
-  const handleDevMockCheckout = async () => {
+  const handleUpiTransactionPaid = async (result: UpiPaymentSuccessResult) => {
     setBusy(true);
     setErrorMsg('');
     try {
       const idToken = await user.getIdToken();
-      const mockRes = await fetch('/api/payments/mock/complete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          transactionId: transaction.id,
-          purpose: 'transaction',
-          action: 'pay',
-        }),
-      });
-      const mockJson = (await mockRes.json()) as {
-        error?: string;
-        message?: string;
-        isMock?: boolean;
-        mockOrderId?: string;
-        mockPaymentId?: string;
-        paymentStatus?: 'dev_mock_paid';
-        quote?: {
-          baseAmountPaise: number;
-          customerFeePaise: number;
-          providerFeePaise: number;
-          customerTotalPaise: number;
-          providerPayoutPaise: number;
-          platformRevenuePaise: number;
-        };
-      };
+      const paymentRef = (result.utr || result.txnId || result.orderId).slice(0, 128);
+      const isLive = result.verified && !result.isSimulation;
 
-      if (!mockRes.ok || !mockJson.isMock) {
-        setErrorMsg(mockJson.message || 'Development mock checkout is unavailable.');
-        return;
-      }
-
-      const mockNote = `DEV MOCK PAYMENT (No real money charged — ${mockJson.mockPaymentId || 'test'})`;
       const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
         method: 'POST',
         headers: {
@@ -377,36 +357,55 @@ export function TransactionWorkspaceModal({
           Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
-          nextState: 'In Progress',
-          note: mockNote,
-          isDevMock: true,
+          nextState: isLive ? 'Payment Verified' : 'In Progress',
+          note: isLive
+            ? `UPI payment verified (${paymentRef})`
+            : result.sandboxPaid
+              ? `UPI Sandbox payment completed (${paymentRef})`
+              : `DEV SIMULATION UPI paid (${paymentRef}; non-financial)`,
+          isDevMock: !isLive,
+          settlementProofToken: result.settlementProofToken,
         }),
       });
+
       const checkJson = (await checkRes.json()) as {
         allowed?: boolean;
         message?: string;
         historyEntry?: TransactionRecord['history'][number];
       };
       if (!checkRes.ok || !checkJson.allowed) {
-        setErrorMsg(checkJson.message || 'Could not start work in dev mock mode.');
+        setErrorMsg(checkJson.message || 'Could not confirm UPI payment transition.');
         return;
       }
 
-      const historyEntry = checkJson.historyEntry || {
-        state: 'In Progress' as TransactionState,
+      const nowIso = new Date().toISOString();
+      const verifiedEntry = checkJson.historyEntry || {
+        state: (isLive ? 'Payment Verified' : 'In Progress') as TransactionState,
         actorId: user.uid,
         actorName: firstName || 'Student',
-        note: mockNote,
-        timestamp: new Date().toISOString(),
+        note: `UPI payment confirmed (${paymentRef})`,
+        timestamp: nowIso,
       };
-      const nextHistory = [...(transaction.history || []), historyEntry].slice(-32);
+      const nextHistory = isLive
+        ? [
+            ...(transaction.history || []),
+            verifiedEntry,
+            {
+              state: 'In Progress' as TransactionState,
+              actorId: user.uid,
+              actorName: firstName || 'Student',
+              note: 'UPI payment verified — work started',
+              timestamp: nowIso,
+            },
+          ].slice(-32)
+        : [...(transaction.history || []), verifiedEntry].slice(-32);
 
       const patchPayload = {
         state: 'In Progress' as TransactionState,
-        paymentGateway: 'dev_mock' as const,
-        paymentStatus: 'dev_mock_paid' as const,
-        razorpayOrderId: mockJson.mockOrderId || 'dev_mock_order',
-        razorpayPaymentId: mockJson.mockPaymentId || 'dev_mock_pay',
+        paymentGateway: result.fundingGateway,
+        razorpayOrderId: result.orderId.slice(0, 128),
+        razorpayPaymentId: paymentRef,
+        paymentStatus: result.fundingStatus,
         history: nextHistory,
       };
 
@@ -419,41 +418,49 @@ export function TransactionWorkspaceModal({
         ...transaction,
         ...patchPayload,
       });
-      onToast('DEV MOCK payment recorded (non-financial test). Work is now In Progress.');
+      onToast(
+        isLive
+          ? 'UPI payment verified! Work is now In Progress ✓'
+          : result.sandboxPaid
+            ? 'UPI Sandbox payment confirmed! Work started ✓'
+            : 'Dev UPI simulation paid (non-financial test). Work started ✓'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
-      setErrorMsg('Could not record dev mock payment.');
+      setErrorMsg('Failed updating transaction after UPI payment.');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDevMockRefund = async () => {
+  const handleCompleteTestRefund = async () => {
     setBusy(true);
     setErrorMsg('');
     try {
       const idToken = await user.getIdToken();
-      const mockRes = await fetch('/api/payments/mock/complete', {
+      const res = await fetch('/api/payments/upi-gateway/refund', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
-          transactionId: transaction.id,
+          recordId: transaction.id,
           purpose: 'transaction',
-          action: 'refund',
+          reason: transaction.cancellationReason || 'Refund completed',
         }),
       });
-      const mockJson = (await mockRes.json()) as {
-        isMock?: boolean;
+      const json = (await res.json()) as {
+        refundStatus?: TransactionRecord['paymentStatus'];
+        refundId?: string;
         message?: string;
-        mockPaymentId?: string;
       };
-      if (!mockRes.ok || !mockJson.isMock) {
-        setErrorMsg(mockJson.message || 'Dev mock refund unavailable.');
-        return;
-      }
+      const nextPayStatus: TransactionRecord['paymentStatus'] =
+        json.refundStatus ||
+        (transaction.paymentGateway === 'upi_gateway_sandbox'
+          ? 'refunded'
+          : 'dev_mock_refunded');
+
       const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
         method: 'POST',
         headers: {
@@ -462,7 +469,7 @@ export function TransactionWorkspaceModal({
         },
         body: JSON.stringify({
           nextState: 'Refunded',
-          note: `DEV MOCK REFUND (No real money moved — ${mockJson.mockPaymentId || 'refund'})`,
+          note: `Test refund completed (${json.refundId || nextPayStatus})`,
           isDevMock: true,
         }),
       });
@@ -472,7 +479,7 @@ export function TransactionWorkspaceModal({
         historyEntry?: TransactionRecord['history'][number];
       };
       if (!checkRes.ok || !checkJson.allowed) {
-        setErrorMsg(checkJson.message || 'Could not complete dev mock refund.');
+        setErrorMsg(checkJson.message || 'Could not complete refund.');
         return;
       }
 
@@ -480,26 +487,26 @@ export function TransactionWorkspaceModal({
         state: 'Refunded' as TransactionState,
         actorId: user.uid,
         actorName: firstName || 'Student',
-        note: 'DEV MOCK REFUND completed (non-financial)',
+        note: 'Test refund completed (non-financial)',
         timestamp: new Date().toISOString(),
       };
       const nextHistory = [...(transaction.history || []), historyEntry].slice(-32);
       await updateDoc(doc(db, 'transactions', transaction.id), {
         state: 'Refunded',
-        paymentStatus: 'dev_mock_refunded',
+        paymentStatus: nextPayStatus,
         history: nextHistory,
         updatedAt: serverTimestamp(),
       });
       onUpdated({
         ...transaction,
         state: 'Refunded',
-        paymentStatus: 'dev_mock_refunded',
+        paymentStatus: nextPayStatus,
         history: nextHistory,
       });
-      onToast('DEV MOCK refund simulated (non-financial test).');
+      onToast(json.message || 'Refund completed ✓');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
-      setErrorMsg('Could not simulate dev mock refund.');
+      setErrorMsg('Could not complete refund.');
     } finally {
       setBusy(false);
     }
@@ -594,21 +601,143 @@ export function TransactionWorkspaceModal({
   };
 
   const handleCancelTransaction = async () => {
-    if (cancelReason.trim().length < 4) {
-      setErrorMsg('Please provide a cancellation reason (at least 4 characters).');
-      return;
-    }
+    if (isTerminal) return;
+    const reasonText = (cancelReason.trim() || 'Cancelled before work completion').slice(0, 300);
     const needsRefund =
-      (transaction.paymentStatus === 'verified' || transaction.paymentStatus === 'dev_mock_paid') &&
+      (transaction.paymentStatus === 'verified' ||
+        transaction.paymentStatus === 'dev_mock_paid' ||
+        transaction.paymentStatus === 'sandbox_paid') &&
       !isFreePartner &&
       transaction.customerTotalPaise > 0;
-    const targetState: TransactionState = needsRefund ? 'Refund Processing' : 'Cancelled';
-    await performStateTransition(targetState, cancelReason.trim(), {
-      cancellationReason: cancelReason.trim().slice(0, 300),
-      cancellationFeePaise: 0,
-      ...(needsRefund ? { paymentStatus: 'refund_processing' } : {}),
-    });
-    setCancelOpen(false);
+
+    if (!needsRefund) {
+      await performStateTransition('Cancelled', reasonText, {
+        cancellationReason: reasonText,
+        cancellationFeePaise: 0,
+      });
+      setCancelOpen(false);
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const idToken = await user.getIdToken();
+      const refundRes = await fetch('/api/payments/upi-gateway/refund', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          recordId: transaction.id,
+          purpose: 'transaction',
+          reason: reasonText,
+        }),
+      });
+      const refundJson = (await refundRes.json()) as {
+        refundStatus?: TransactionRecord['paymentStatus'];
+        refundId?: string;
+        message?: string;
+      };
+      const nextPayStatus: TransactionRecord['paymentStatus'] =
+        refundJson.refundStatus || 'refund_processing';
+
+      const immediateTestRefund =
+        nextPayStatus === 'dev_mock_refunded' || nextPayStatus === 'sandbox_refunded' || nextPayStatus === 'refunded';
+
+      const targetState: TransactionState = immediateTestRefund ? 'Refunded' : 'Refund Processing';
+      const firestorePayStatus: TransactionRecord['paymentStatus'] =
+        nextPayStatus === 'sandbox_refunded' ? 'sandbox_refunded' : nextPayStatus;
+
+      if (immediateTestRefund) {
+        const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            nextState: 'Refund Processing',
+            note: `${reasonText} — Initiating refund`,
+          }),
+        });
+        if (!checkRes.ok) {
+          setErrorMsg('Cancellation is not permitted in the current state.');
+          return;
+        }
+        const checkRefundRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            nextState: 'Refunded',
+            note: refundJson.message || `Full ₹0-fee refund recorded (${refundJson.refundId || 'test'})`,
+            isDevMock: true,
+          }),
+        });
+        const checkRefundJson = (await checkRefundRes.json()) as {
+          allowed?: boolean;
+          message?: string;
+          historyEntry?: TransactionRecord['history'][number];
+        };
+        if (!checkRefundRes.ok || !checkRefundJson.allowed) {
+          setErrorMsg(checkRefundJson.message || 'Could not finalize refund.');
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        const nextHistory = [
+          ...(transaction.history || []),
+          {
+            state: 'Refund Processing' as TransactionState,
+            actorId: user.uid,
+            actorName: firstName || 'Student',
+            note: `${reasonText} (₹0 cancellation fee)`,
+            timestamp: nowIso,
+          },
+          checkRefundJson.historyEntry || {
+            state: 'Refunded' as TransactionState,
+            actorId: user.uid,
+            actorName: firstName || 'Student',
+            note: refundJson.message || 'Refund recorded',
+            timestamp: nowIso,
+          },
+        ].slice(-32);
+
+        await updateDoc(doc(db, 'transactions', transaction.id), {
+          state: 'Refunded',
+          paymentStatus: firestorePayStatus,
+          cancellationReason: reasonText,
+          cancellationFeePaise: 0,
+          history: nextHistory,
+          updatedAt: serverTimestamp(),
+        });
+        onUpdated({
+          ...transaction,
+          state: 'Refunded',
+          paymentStatus: firestorePayStatus,
+          cancellationReason: reasonText,
+          cancellationFeePaise: 0,
+          history: nextHistory,
+        });
+        onToast(refundJson.message || 'Order cancelled & full refund recorded ✓');
+      } else {
+        await performStateTransition(targetState, reasonText, {
+          cancellationReason: reasonText,
+          cancellationFeePaise: 0,
+          paymentStatus: firestorePayStatus,
+        });
+      }
+      setCancelOpen(false);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
+      setErrorMsg('Could not cancel transaction.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleRaiseDispute = async (e: React.FormEvent) => {
@@ -820,39 +949,27 @@ export function TransactionWorkspaceModal({
         {/* Payment Checkout Box (Awaiting Payment) */}
         {transaction.state === 'Awaiting Payment' && !isFreePartner && (
           <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/30 flex flex-col gap-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h4 className="text-sm font-bold flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-brand-purple" aria-hidden="true" />
-                  <span>Total to pay: {formatInrFromPaise(transaction.customerTotalPaise)}</span>
-                </h4>
-                <p className="text-xs text-light-on-surface-variant mt-0.5">
-                  Pay to begin work. Cancel before completion if needed per refund rules.
-                </p>
-              </div>
-              {gatewayInfo?.devMockEnabled && !gatewayInfo?.configured && (
-                <span className="px-2.5 py-0.5 rounded-full bg-warning-soft text-on-warning-soft text-[11px] font-bold shrink-0">
-                  Dev Test Mode
-                </span>
-              )}
+            <div>
+              <h4 className="text-sm font-bold flex items-center gap-1.5">
+                <CreditCard className="w-4 h-4 text-brand-purple" aria-hidden="true" />
+                <span>Total to pay: {formatInrFromPaise(transaction.customerTotalPaise)}</span>
+              </h4>
+              <p className="text-xs text-light-on-surface-variant mt-0.5">
+                Pay via UPI to begin work. Cancel before completion if needed per refund rules.
+              </p>
             </div>
 
-            {gatewayInfo?.devMockEnabled && !gatewayInfo?.configured && (
-              <p className="text-[11px] font-medium text-light-on-surface-variant">
-                Development test payment only — no real money is charged.
-              </p>
-            )}
-
-            {gatewayInfo && !gatewayInfo.configured && !gatewayInfo.devMockEnabled && (
-              <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex items-start gap-2">
-                <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  Payments are temporarily unavailable until gateway approval is complete.
-                </span>
-              </div>
-            )}
-
-            {isCustomer && gatewayInfo?.configured && (
+            {isCustomer && (gatewayInfo?.upiGatewayConfigured || gatewayInfo?.devMockEnabled) ? (
+              <UpiPaymentPanel
+                purpose="transaction"
+                recordId={transaction.id}
+                amountPaise={transaction.customerTotalPaise}
+                title={transaction.title}
+                setupInstructions={gatewayInfo.setupInstructions}
+                onPaid={handleUpiTransactionPaid}
+                onError={setErrorMsg}
+              />
+            ) : isCustomer && gatewayInfo?.razorpayConfigured ? (
               <button
                 type="button"
                 disabled={busy}
@@ -863,44 +980,54 @@ export function TransactionWorkspaceModal({
                   ? 'Opening Checkout...'
                   : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
               </button>
-            )}
-
-            {isCustomer && gatewayInfo?.devMockEnabled && !gatewayInfo?.configured && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleDevMockCheckout()}
-                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
-              >
-                {busy
-                  ? 'Processing...'
-                  : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)} (Dev Test)`}
-              </button>
+            ) : isCustomer && gatewayInfo ? (
+              <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex flex-col gap-1.5">
+                <div className="flex items-start gap-2">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {gatewayInfo.message ||
+                      'Live UPI Gateway credentials are not configured yet on this server.'}
+                  </span>
+                </div>
+                {gatewayInfo.setupInstructions?.map((step) => (
+                  <span key={step} className="text-[11px] pl-6">
+                    {step}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs font-medium text-light-on-surface-variant">
+                Waiting for customer ({transaction.customerName}) to complete UPI payment.
+              </p>
             )}
           </div>
         )}
 
-        {transaction.paymentGateway === 'dev_mock' && transaction.state !== 'Awaiting Payment' && (
-          <div className="p-3 rounded-2xl bg-warning-soft/70 border border-warning/40 text-xs flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong>DEV MOCK TEST RECORD:</strong> Paid/settled via non-financial development mock (
-              <code>{transaction.razorpayPaymentId || 'dev_mock'}</code>). Real Razorpay verification
-              is disabled until credentials are connected.
-            </span>
-            {transaction.state === 'Refund Processing' &&
-              gatewayInfo?.devMockEnabled &&
-              (isCustomer || isAdmin) && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleDevMockRefund()}
-                  className="px-3.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold cursor-pointer"
-                >
-                  Complete Dev Mock Refund
-                </button>
-              )}
-          </div>
-        )}
+        {(transaction.paymentGateway === 'dev_mock' || transaction.paymentGateway === 'upi_gateway_sandbox') &&
+          transaction.state !== 'Awaiting Payment' && (
+            <div className="p-3 rounded-2xl bg-warning-soft/70 border border-warning/40 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>
+                  {transaction.paymentGateway === 'upi_gateway_sandbox'
+                    ? 'UPI SANDBOX RECORD:'
+                    : 'DEV UPI SIMULATION RECORD:'}
+                </strong>{' '}
+                Non-financial test transaction (<code>{transaction.razorpayPaymentId || 'test'}</code>).
+              </span>
+              {transaction.state === 'Refund Processing' &&
+                (gatewayInfo?.devMockEnabled || gatewayInfo?.upiGatewayConfigured) &&
+                (isCustomer || isAdmin) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleCompleteTestRefund()}
+                    className="px-3.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold cursor-pointer"
+                  >
+                    Complete Test Refund
+                  </button>
+                )}
+            </div>
+          )}
 
         {/* Learn Module: Session-Specific Private Materials */}
         {transaction.category === 'Learn' && (
@@ -1186,20 +1313,23 @@ export function TransactionWorkspaceModal({
               {(transaction.state === 'Awaiting Payment' ||
                 transaction.state === 'Performer Selected' ||
                 transaction.state === 'Payment Verified' ||
+                (transaction.state === 'In Progress' && (transaction.workAttachments || []).length === 0) ||
                 isAdmin) && (
                 <button
                   type="button"
                   onClick={() => setCancelOpen((v) => !v)}
-                  className="px-3.5 py-2 rounded-full border border-light-outline text-xs font-bold text-error cursor-pointer"
+                  className="min-h-[40px] px-3.5 py-2 rounded-full border border-light-outline text-xs font-bold text-error cursor-pointer hover:bg-error-soft/40"
                 >
-                  Cancel Transaction (₹0 fee)
+                  {transaction.state === 'In Progress'
+                    ? 'Cancel Before Work / Refund'
+                    : 'Cancel Order (₹0 fee)'}
                 </button>
               )}
               {transaction.state !== 'Disputed' && (
                 <button
                   type="button"
                   onClick={() => setDisputeOpen((v) => !v)}
-                  className="px-3.5 py-2 rounded-full bg-error-soft text-on-error-soft text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[40px] px-3.5 py-2 rounded-full bg-error-soft text-on-error-soft text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Raise Private Dispute</span>
@@ -1210,23 +1340,42 @@ export function TransactionWorkspaceModal({
         )}
 
         {cancelOpen && (
-          <div className="p-3.5 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-2">
-            <span className="text-xs font-bold text-error">Cancel Transaction</span>
+          <div className="p-4 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-2.5">
+            <span className="text-xs font-bold text-error">
+              Confirm Order Cancellation (₹0 fee)
+            </span>
+            <p className="text-xs text-light-on-surface-variant">
+              {(transaction.paymentStatus === 'verified' ||
+                transaction.paymentStatus === 'sandbox_paid' ||
+                transaction.paymentStatus === 'dev_mock_paid') &&
+              !isFreePartner
+                ? `Cancelling now initiates a full ${formatInrFromPaise(transaction.customerTotalPaise)} refund with ₹0 fee.`
+                : 'No payment was captured yet. Cancelling closes this order immediately at ₹0 fee.'}
+            </p>
             <input
               type="text"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Reason for cancelling..."
-              className="rounded-lg border border-light-outline bg-light-surface px-3 py-2 text-xs"
+              placeholder="Optional cancellation note..."
+              className="min-h-[40px] rounded-xl border border-light-outline bg-light-surface px-3 py-2 text-xs"
             />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleCancelTransaction()}
-              className="px-4 py-1.5 rounded-full bg-error text-on-error text-xs font-bold w-fit cursor-pointer"
-            >
-              Confirm Cancellation
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleCancelTransaction()}
+                className="min-h-[40px] px-4 py-1.5 rounded-full bg-error text-on-error text-xs font-bold w-fit cursor-pointer"
+              >
+                Confirm Cancellation
+              </button>
+              <button
+                type="button"
+                onClick={() => setCancelOpen(false)}
+                className="min-h-[40px] px-4 py-1.5 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
+              >
+                Keep Order
+              </button>
+            </div>
           </div>
         )}
 
