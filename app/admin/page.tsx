@@ -290,9 +290,18 @@ export default function AdminConsolePage() {
   ) => {
     const targetAd = ads.find((a) => a.id === adId);
     const isPaid =
-      targetAd?.paymentStatus === 'verified' || targetAd?.paymentStatus === 'dev_mock_paid';
+      targetAd?.paymentStatus === 'verified' ||
+      targetAd?.paymentStatus === 'dev_mock_paid' ||
+      targetAd?.paymentStatus === 'sandbox_paid';
+    const isTestAd = targetAd?.paymentMode === 'razorpay_test';
     const nextStatus =
-      decision === 'approved' ? (isPaid ? 'active' : 'approved_unpaid') : 'rejected';
+      decision === 'approved'
+        ? isPaid
+          ? isTestAd
+            ? 'paused'
+            : 'active'
+          : 'approved_unpaid'
+        : 'rejected';
 
     await updateDoc(doc(db, 'adCampaigns', adId), {
       moderationStatus: decision,
@@ -427,14 +436,20 @@ export default function AdminConsolePage() {
 
   return (
     <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
-      <header className="sticky top-0 z-30 bg-brand-midnight text-on-brand-midnight px-6 h-16 flex items-center justify-between gap-4 border-b border-dark-outline">
+      <header className="sticky top-0 z-30 bg-brand-midnight text-on-brand-midnight px-4 sm:px-6 py-2.5 min-h-16 flex flex-wrap items-center justify-between gap-3 border-b border-dark-outline">
         <div className="flex items-center gap-3">
           <BrandLogo href="/dashboard" size="sm" />
           <span className="px-2.5 py-0.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold">
             Admin Console
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href="/contact#support"
+            className="px-3.5 py-1.5 rounded-full bg-dark-surface-container border border-dark-outline text-xs font-bold hover:border-brand-orange transition-colors"
+          >
+            Support Desk
+          </Link>
           <button
             type="button"
             onClick={() => void loadAdminData()}

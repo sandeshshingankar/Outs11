@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -15,13 +15,16 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CampusImage } from '@/components/CampusImage';
-import { formatFirebaseAuthError, useFirebase } from '@/components/FirebaseProvider';
+import { useFirebase } from '@/components/FirebaseProvider';
+import { AuthFlowError } from '@/lib/auth-errors';
 import { STITCH_IMAGES } from '@/lib/marketplace-data';
 
 function getSafeRedirect(raw: string | null): string | null {
   if (!raw) return null;
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
-  return null;
+  if (!raw.startsWith('/') || raw.startsWith('//')) return null;
+  const pathOnly = raw.split('?')[0];
+  if (pathOnly === '/login' || pathOnly === '/register') return null;
+  return raw;
 }
 
 function LoginFormContent() {
@@ -30,27 +33,33 @@ function LoginFormContent() {
   const nextPath =
     getSafeRedirect(searchParams.get('next')) ||
     getSafeRedirect(searchParams.get('redirect'));
+  const urlMode = searchParams.get('mode') === 'forgot' ? 'forgot' : 'login';
 
   const {
     user,
     authReady,
+    isEmailVerified,
     profile,
     signInGoogle,
     signInEmail,
     sendPasswordReset,
     resendVerificationEmail,
     reloadCurrentUser,
+    logOut,
+    reportAuthError,
+    clearAuthError,
   } = useFirebase();
 
-  const [mode, setMode] = useState<'login' | 'forgot'>('login');
+  const [modeOverride, setModeOverride] = useState<'login' | 'forgot' | null>(null);
+  const mode = modeOverride ?? urlMode;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [emailError, setEmailError] = useState(false);
   const [pwdError, setPwdError] = useState(false);
-  const [authError, setAuthError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState<'idle' | 'checking' | 'resending'>('idle');
   const [loadingState, setLoadingState] = useState<'idle' | 'submitting' | 'done'>('idle');
   const [googleLoading, setGoogleLoading] = useState(false);
 
@@ -58,9 +67,14 @@ function LoginFormContent() {
   const [resetLoading, setResetLoading] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [slowNetworkHint, setSlowNetworkHint] = useState(false);
+
+  const hasNavigatedRef = useRef(false);
 
   const routeAfterAuth = useCallback(
     (needsOnboarding: boolean) => {
+      if (hasNavigatedRef.current) return;
+      hasNavigatedRef.current = true;
       if (needsOnboarding) {
         router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
       } else {
@@ -72,10 +86,10 @@ function LoginFormContent() {
 
   // Seamless session & Google redirect completion
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !profile) return;
+    if (!authReady || !user || !isEmailVerified || !profile) return;
     const needsOnboarding = profile.goals.length === 0 || !profile.verified18Plus;
     routeAfterAuth(needsOnboarding);
-  }, [authReady, user, profile, routeAfterAuth]);
+  }, [authReady, user, isEmailVerified, profile, routeAfterAuth]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -85,27 +99,42 @@ function LoginFormContent() {
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
 
+  const isAnyBusy =
+    loadingState === 'submitting' ||
+    googleLoading ||
+    resetLoading ||
+    verifyBusy !== 'idle';
+
+  useEffect(() => {
+    if (!isAnyBusy) {
+      const clearTimer = window.setTimeout(() => setSlowNetworkHint(false), 0);
+      return () => window.clearTimeout(clearTimer);
+    }
+    const slowTimer = window.setTimeout(() => setSlowNetworkHint(true), 4000);
+    return () => window.clearTimeout(slowTimer);
+  }, [isAnyBusy]);
+
   const handleGoogleLogin = async () => {
-    setAuthError('');
+    clearAuthError();
     setInfoMsg('');
     setGoogleLoading(true);
     try {
-      const res = await signInGoogle({ preferRedirectOnBlock: true });
+      const res = await signInGoogle({ preferRedirectOnBlock: false });
       routeAfterAuth(res.isNewUser);
-    } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
+    } catch {
+      // AuthErrorDialog already triggered by signInGoogle
       setGoogleLoading(false);
     }
   };
 
   const handleSendResetLink = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    setAuthError('');
+    clearAuthError();
     setInfoMsg('');
     const clean = email.trim();
     if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
       setEmailError(true);
-      setAuthError('Please enter a valid email address.');
+      reportAuthError(new AuthFlowError('invalid_email'), 'reset');
       return;
     }
     setEmailError(false);
@@ -118,15 +147,47 @@ function LoginFormContent() {
         'If an account exists for that email, a reset link is on the way. Check spam too. Used Google before? Sign in with Continue with Google.'
       );
     } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
+      reportAuthError(err, 'reset');
     } finally {
       setResetLoading(false);
     }
   };
 
+  const handleResendVerification = async () => {
+    clearAuthError();
+    setVerifyBusy('resending');
+    try {
+      await resendVerificationEmail();
+      setInfoMsg(
+        `Verification link sent to ${user?.email || email.trim() || 'your email'}. Check spam or promotions too.`
+      );
+    } catch (err) {
+      reportAuthError(err, 'resend');
+    } finally {
+      setVerifyBusy('idle');
+    }
+  };
+
+  const handleCheckVerified = async () => {
+    clearAuthError();
+    setVerifyBusy('checking');
+    try {
+      const ok = await reloadCurrentUser();
+      if (ok) {
+        routeAfterAuth(!profile?.verified18Plus || (profile?.goals?.length || 0) === 0);
+      } else {
+        reportAuthError(new AuthFlowError('email_unverified'), 'verify');
+      }
+    } catch (err) {
+      reportAuthError(err, 'verify');
+    } finally {
+      setVerifyBusy('idle');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
+    clearAuthError();
     setInfoMsg('');
     setNeedsVerification(false);
 
@@ -151,9 +212,13 @@ function LoginFormContent() {
       routeAfterAuth(res.isNewUser);
     } catch (err) {
       setLoadingState('idle');
-      setAuthError(formatFirebaseAuthError(err));
+      reportAuthError(err, 'login');
     }
   };
+
+  const hasUnverifiedSession = Boolean(authReady && user && !isEmailVerified);
+  const showVerificationBox = needsVerification || hasUnverifiedSession;
+  const verificationEmailLabel = user?.email || email.trim();
 
   if (mode === 'forgot') {
     return (
@@ -162,15 +227,15 @@ function LoginFormContent() {
           <button
             type="button"
             onClick={() => {
-              setMode('login');
-              setAuthError('');
+              setModeOverride('login');
+              clearAuthError();
               setInfoMsg('');
               setResetSent(false);
             }}
             className="self-start inline-flex items-center gap-1.5 min-h-[44px] text-xs font-bold text-brand-purple hover:underline cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>Return to Login</span>
+            <span>Return to Log In</span>
           </button>
           <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
             Reset your password
@@ -179,12 +244,6 @@ function LoginFormContent() {
             Enter your account email to receive a reset link. Originally signed in with Google? Use Continue with Google instead.
           </p>
         </div>
-
-        {authError && (
-          <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold">
-            {authError}
-          </div>
-        )}
 
         {infoMsg && (
           <div className="p-3.5 rounded-xl bg-brand-lavender text-on-brand-lavender text-xs font-bold flex items-start gap-2">
@@ -289,43 +348,42 @@ function LoginFormContent() {
         <span className="h-px flex-1 bg-light-outline-variant" />
       </div>
 
-      {authError && (
-        <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold">
-          {authError}
-        </div>
-      )}
-
-      {infoMsg && (
-        <div className="p-3 rounded-xl bg-brand-lavender text-on-brand-lavender text-xs font-bold flex flex-col gap-2">
+      {(showVerificationBox || infoMsg) && (
+        <div className="p-3.5 rounded-xl bg-brand-lavender text-on-brand-lavender text-xs font-bold flex flex-col gap-2.5">
           <div className="flex items-start gap-2">
             <MailCheck className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
-            <span>{infoMsg}</span>
+            <span>
+              {infoMsg ||
+                `Your email${verificationEmailLabel ? ` (${verificationEmailLabel})` : ''} is not verified yet. Open the verification link in your inbox, then continue below.`}
+            </span>
           </div>
-          {needsVerification && (
-            <div className="flex flex-wrap gap-2 pt-1">
+          {showVerificationBox && (
+            <div className="flex flex-wrap gap-2 pt-0.5">
               <button
                 type="button"
-                onClick={() =>
-                  resendVerificationEmail()
-                    .then(() => setInfoMsg('Verification email resent!'))
-                    .catch((err) => setAuthError(formatFirebaseAuthError(err)))
-                }
-                className="min-h-[36px] px-3 py-1 rounded-full bg-brand-purple text-on-brand-purple text-[11px] font-bold cursor-pointer"
+                disabled={verifyBusy !== 'idle'}
+                onClick={handleResendVerification}
+                className="min-h-[36px] px-3 py-1 rounded-full bg-brand-purple text-on-brand-purple text-[11px] font-bold cursor-pointer disabled:opacity-60"
               >
-                Resend Verification Email
+                {verifyBusy === 'resending' ? 'Sending...' : 'Resend Verification Email'}
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  reloadCurrentUser().then((ok) => {
-                    if (ok) routeAfterAuth(!profile?.verified18Plus || (profile?.goals?.length || 0) === 0);
-                    else setAuthError('Email is still unverified. Click the link in your inbox first.');
-                  })
-                }
-                className="min-h-[36px] px-3 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold cursor-pointer"
+                disabled={verifyBusy !== 'idle'}
+                onClick={handleCheckVerified}
+                className="min-h-[36px] px-3 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold cursor-pointer disabled:opacity-60"
               >
-                I Verified — Continue
+                {verifyBusy === 'checking' ? 'Checking...' : 'I Verified — Continue'}
               </button>
+              {hasUnverifiedSession && (
+                <button
+                  type="button"
+                  onClick={() => void logOut()}
+                  className="min-h-[36px] px-3 py-1 rounded-full text-[11px] font-bold text-light-on-surface-variant hover:underline cursor-pointer"
+                >
+                  Use different email
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -355,8 +413,8 @@ function LoginFormContent() {
             <button
               type="button"
               onClick={() => {
-                setMode('forgot');
-                setAuthError('');
+                setModeOverride('forgot');
+                clearAuthError();
                 setInfoMsg('');
                 setEmailError(false);
                 setResetSent(false);
@@ -403,9 +461,9 @@ function LoginFormContent() {
         >
           <span>
             {loadingState === 'submitting'
-              ? 'Signing in...'
+              ? 'Logging in...'
               : loadingState === 'done'
-                ? 'Signed in!'
+                ? 'Logged in!'
                 : 'Log In'}
           </span>
           {loadingState === 'submitting' ? (
@@ -424,6 +482,12 @@ function LoginFormContent() {
             <span>Authenticated. Redirecting...</span>
           </div>
         )}
+
+        {slowNetworkHint && isAnyBusy && (
+          <p className="text-xs font-medium text-light-on-surface-variant text-center">
+            Taking longer than usual — slow connections can take a few extra seconds.
+          </p>
+        )}
       </form>
 
       <div className="pt-4 border-t border-light-outline-variant flex items-center justify-between text-sm">
@@ -432,7 +496,7 @@ function LoginFormContent() {
           href={nextPath ? `/register?next=${encodeURIComponent(nextPath)}` : '/register'}
           className="font-bold text-brand-purple hover:underline inline-flex items-center gap-1"
         >
-          <span>Create Account</span>
+          <span>Sign Up</span>
           <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
         </Link>
       </div>
@@ -509,7 +573,7 @@ export default function LoginPage() {
 
         <div className="flex items-center justify-between gap-4 text-sm text-dark-on-surface-variant border-t border-dark-outline pt-4">
           <span>18+ verified student community</span>
-          <span className="font-bold text-xs text-brand-lavender">DPDP 2023 aligned</span>
+          <span className="font-bold text-xs text-brand-lavender">Minimal data practices</span>
         </div>
       </aside>
 

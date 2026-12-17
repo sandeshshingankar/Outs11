@@ -955,5 +955,41 @@ service cloud.firestore {
         && isValidId(activityId)
         && existing().userId == request.auth.uid;
     }
+
+    // OUTS11 support. Insert inside match /databases/{database}/documents.
+    match /supportLimits/{uid} {
+      allow create, update: if isVerifiedUser() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['at','ticket'])
+        && request.resource.data.at == request.time
+        && request.resource.data.ticket.matches('^OUT-[A-Za-z0-9]{20}$')
+        && (resource == null || request.time >= resource.data.at + duration.value(60,'s'))
+        && getAfter(/databases/$(database)/documents/supportTickets/$(request.resource.data.ticket)).data.owner == uid
+        && getAfter(/databases/$(database)/documents/supportTickets/$(request.resource.data.ticket)).data.createdAt == request.time;
+    }
+    match /supportTickets/{id} {
+      function validTicket(d) {
+        return d.keys().hasOnly(['owner','kind','message','phone','slot','consent','status','createdAt','updatedAt','reply'])
+          && d.owner == request.auth.uid && d.createdAt == request.time && d.updatedAt == request.time
+          && d.status == 'Received' && d.reply == ''
+          && d.message is string && d.message.size() >= 5 && d.message.size() <= 1000
+          && ((d.kind == 'Complaint' && d.phone == '' && d.slot == '' && d.consent == false)
+          || (d.kind == 'Callback' && d.phone.matches('^[6-9][0-9]{9}$')
+          && d.slot in ['10am–1pm','1pm–5pm','5pm–7pm'] && d.consent == true));
+      }
+      allow create: if isVerifiedUser() && id.matches('^OUT-[A-Za-z0-9]{20}$')
+        && validTicket(request.resource.data)
+        && getAfter(/databases/$(database)/documents/supportLimits/$(request.auth.uid)).data.at == request.time
+        && getAfter(/databases/$(database)/documents/supportLimits/$(request.auth.uid)).data.ticket == id;
+      allow get: if isVerifiedUser() && (resource.data.owner == request.auth.uid || isAdmin());
+      allow list: if isAdmin() && request.query.limit <= 25;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reply','updatedAt','phone','slot'])
+        && request.resource.data.status in ['Reviewing','Resolved']
+        && resource.data.status != 'Resolved'
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.reply is string && request.resource.data.reply.size() >= 2 && request.resource.data.reply.size() <= 500
+        && ((request.resource.data.status == 'Resolved' && request.resource.data.phone == '' && request.resource.data.slot == '')
+        || (request.resource.data.status == 'Reviewing' && request.resource.data.phone == resource.data.phone && request.resource.data.slot == resource.data.slot));
+    }
   }
 }

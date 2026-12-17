@@ -1,6 +1,13 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   createUserWithEmailAndPassword,
   getRedirectResult,
@@ -17,13 +24,24 @@ import {
 import {
   doc,
   getDoc,
+  runTransaction,
   serverTimestamp,
-  setDoc,
   updateDoc,
 } from 'firebase/firestore';
+import { AuthErrorDialog } from '@/components/AuthErrorDialog';
+import {
+  AuthErrorCategory,
+  AuthErrorContext,
+  AuthErrorInfo,
+  AuthFlowError,
+  classifyAuthError,
+  formatFirebaseAuthError,
+} from '@/lib/auth-errors';
 import { auth, db, googleProvider } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 import { GoalKey } from '@/lib/marketplace-data';
+
+export { formatFirebaseAuthError };
 
 export type StudentVerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
 
@@ -53,11 +71,15 @@ export interface AuthActionResult {
 interface FirebaseContextValue {
   user: User | null;
   authReady: boolean;
+  isEmailVerified: boolean;
   profile: UserProfileData | null;
   firstName: string;
   goals: GoalKey[];
   isAdmin: boolean;
   isStudentVerified: boolean;
+  activeAuthError: AuthErrorInfo | null;
+  reportAuthError: (err: unknown, context?: AuthErrorContext) => AuthErrorInfo;
+  clearAuthError: () => void;
   signInGoogle: (options?: {
     confirm18Plus?: boolean;
     preferRedirectOnBlock?: boolean;
@@ -99,58 +121,75 @@ function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
 }
 
-export function formatFirebaseAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
-  const msg = err instanceof Error ? err.message : String(err || '');
+function withNetworkTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  category: AuthErrorCategory = 'slow_network'
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new AuthFlowError(category));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
-  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Sign-in is blocked because "${host}" is not listed in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
-  }
-  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
-    return 'Google sign-in window was closed before completing login. Please try again.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return 'Pop-up was blocked by your browser. Allow pop-ups or continue with redirect sign-in.';
-  }
-  if (code === 'auth/cancelled-popup-request') {
-    return 'Another sign-in window is already open. Complete or close it and try again.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'This sign-in method is disabled in Firebase Console -> Authentication -> Sign-in method.';
-  }
-  if (code === 'auth/invalid-email') {
-    return 'Please enter a valid email address.';
-  }
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found'
-  ) {
-    return 'Incorrect email or password. If you joined with Google, tap Continue with Google.';
-  }
-  if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists. Try logging in or resetting your password.';
-  }
-  if (code === 'auth/weak-password') {
-    return 'Password is too weak. Please choose at least 8 characters.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Too many attempts. Please wait a moment before trying again.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Network error while connecting. Check your internet connection and try again.';
-  }
-  return 'Authentication could not be completed. Please try again.';
+function normalizeUserProfile(
+  safeUid: string,
+  raw: Partial<UserProfileData>,
+  fallbackEmail?: string | null
+): UserProfileData {
+  return {
+    uid: safeUid,
+    firstName: raw.firstName || 'Student',
+    fullName: raw.fullName || 'Student Member',
+    email: raw.email || fallbackEmail || undefined,
+    collegeName: raw.collegeName,
+    collegeEmail: raw.collegeEmail,
+    bio: raw.bio,
+    skills: Array.isArray(raw.skills) ? raw.skills : [],
+    goals: Array.isArray(raw.goals) ? raw.goals : [],
+    verified18Plus: Boolean(raw.verified18Plus),
+    studentVerificationStatus: raw.studentVerificationStatus || 'unverified',
+    collegeIdFileId: raw.collegeIdFileId,
+    role: raw.role === 'admin' ? 'admin' : 'student',
+    isSuspended: Boolean(raw.isSuspended),
+    blockedUsers: Array.isArray(raw.blockedUsers) ? raw.blockedUsers : [],
+  };
 }
 
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
+  const [activeAuthError, setActiveAuthError] = useState<AuthErrorInfo | null>(null);
+
+  const inFlightProfileRef = useRef<
+    Map<string, Promise<{ data: UserProfileData; isNewUser: boolean }>>
+  >(new Map());
+
+  const reportAuthError = useCallback(
+    (err: unknown, context: AuthErrorContext = 'general'): AuthErrorInfo => {
+      const info = classifyAuthError(err, context);
+      setActiveAuthError(info);
+      return info;
+    },
+    []
+  );
+
+  const clearAuthError = useCallback(() => {
+    setActiveAuthError(null);
+  }, []);
 
   const ensureUserProfile = useCallback(
     async (
@@ -158,72 +197,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       options?: { confirm18Plus?: boolean; fullNameOverride?: string }
     ): Promise<{ data: UserProfileData; isNewUser: boolean }> => {
       const safeUid = sanitizeId(firebaseUser.uid);
-      const userPath = `users/${safeUid}`;
-      const userRef = doc(db, 'users', safeUid);
 
-      try {
-        const snap = await getDoc(userRef);
-        if (snap.exists()) {
-          const raw = snap.data() as Partial<UserProfileData>;
-          const normalized: UserProfileData = {
-            uid: safeUid,
-            firstName: raw.firstName || 'Student',
-            fullName: raw.fullName || 'Student Member',
-            email: raw.email || firebaseUser.email || undefined,
-            collegeName: raw.collegeName,
-            collegeEmail: raw.collegeEmail,
-            bio: raw.bio,
-            skills: Array.isArray(raw.skills) ? raw.skills : [],
-            goals: Array.isArray(raw.goals) ? raw.goals : [],
-            verified18Plus: Boolean(raw.verified18Plus),
-            studentVerificationStatus: raw.studentVerificationStatus || 'unverified',
-            collegeIdFileId: raw.collegeIdFileId,
-            role: raw.role === 'admin' ? 'admin' : 'student',
-            isSuspended: Boolean(raw.isSuspended),
-            blockedUsers: Array.isArray(raw.blockedUsers) ? raw.blockedUsers : [],
-          };
-          setProfile(normalized);
-          return { data: normalized, isNewUser: false };
-        }
-
-        // Only create Firestore profile once email is verified (enforced by firestore.rules)
-        if (!firebaseUser.emailVerified) {
-          const fallbackFull = (
-            options?.fullNameOverride ||
-            firebaseUser.displayName ||
-            firebaseUser.email?.split('@')[0] ||
-            'Student Member'
-          )
-            .trim()
-            .slice(0, 120);
-          const fallbackFirst = (fallbackFull.split(/\s+/)[0] || 'Student').slice(0, 60);
-          const tempProfile: UserProfileData = {
-            uid: safeUid,
-            firstName: fallbackFirst,
-            fullName: fallbackFull,
-            email: firebaseUser.email || undefined,
-            goals: [],
-            verified18Plus: Boolean(options?.confirm18Plus),
-            studentVerificationStatus: 'unverified',
-            role: 'student',
-            isSuspended: false,
-            blockedUsers: [],
-          };
-          setProfile(tempProfile);
-          return { data: tempProfile, isNewUser: true };
-        }
-
-        let pending18Plus = Boolean(options?.confirm18Plus);
-        try {
-          if (localStorage.getItem(PENDING_18_KEY) === '1') {
-            pending18Plus = true;
-            localStorage.removeItem(PENDING_18_KEY);
-          }
-        } catch {
-          // ignore
-        }
-
-        const fullName = (
+      // Skip all Firestore profile reads/writes while email is unverified
+      if (!firebaseUser.emailVerified) {
+        const fallbackFull = (
           options?.fullNameOverride ||
           firebaseUser.displayName ||
           firebaseUser.email?.split('@')[0] ||
@@ -231,43 +208,137 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         )
           .trim()
           .slice(0, 120);
-        const firstName = (fullName.split(/\s+/)[0] || 'Student').slice(0, 60);
-
-        const payload: Record<string, unknown> = {
+        const fallbackFirst = (fallbackFull.split(/\s+/)[0] || 'Student').slice(0, 60);
+        const tempProfile: UserProfileData = {
           uid: safeUid,
-          firstName,
-          fullName,
-          goals: [],
-          verified18Plus: pending18Plus,
-          studentVerificationStatus: 'unverified',
-          role: 'student',
-          isSuspended: false,
-          blockedUsers: [],
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (firebaseUser.email) {
-          payload.email = firebaseUser.email.slice(0, 150);
-        }
-
-        await setDoc(userRef, payload);
-        const created: UserProfileData = {
-          uid: safeUid,
-          firstName,
-          fullName,
+          firstName: fallbackFirst,
+          fullName: fallbackFull,
           email: firebaseUser.email || undefined,
           goals: [],
-          verified18Plus: pending18Plus,
+          verified18Plus: Boolean(options?.confirm18Plus),
           studentVerificationStatus: 'unverified',
           role: 'student',
           isSuspended: false,
           blockedUsers: [],
         };
-        setProfile(created);
-        return { data: created, isNewUser: true };
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, userPath);
+        setProfile(tempProfile);
+        return { data: tempProfile, isNewUser: true };
       }
+
+      const flightKey = `${safeUid}:verified`;
+      const existingFlight = inFlightProfileRef.current.get(flightKey);
+      if (existingFlight) {
+        return existingFlight;
+      }
+
+      const run = (async (): Promise<{ data: UserProfileData; isNewUser: boolean }> => {
+        const userRef = doc(db, 'users', safeUid);
+        try {
+          const snap = await withNetworkTimeout(getDoc(userRef), 15000);
+          if (snap.exists()) {
+            const normalized = normalizeUserProfile(
+              safeUid,
+              snap.data() as Partial<UserProfileData>,
+              firebaseUser.email
+            );
+            setProfile(normalized);
+            return { data: normalized, isNewUser: false };
+          }
+
+          let pending18Plus = Boolean(options?.confirm18Plus);
+          try {
+            if (localStorage.getItem(PENDING_18_KEY) === '1') {
+              pending18Plus = true;
+              localStorage.removeItem(PENDING_18_KEY);
+            }
+          } catch {
+            // ignore storage access issues
+          }
+
+          const fullName = (
+            options?.fullNameOverride ||
+            firebaseUser.displayName ||
+            firebaseUser.email?.split('@')[0] ||
+            'Student Member'
+          )
+            .trim()
+            .slice(0, 120);
+          const firstName = (fullName.split(/\s+/)[0] || 'Student').slice(0, 60);
+
+          const payload: Record<string, unknown> = {
+            uid: safeUid,
+            firstName,
+            fullName,
+            goals: [],
+            verified18Plus: pending18Plus,
+            studentVerificationStatus: 'unverified',
+            role: 'student',
+            isSuspended: false,
+            blockedUsers: [],
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (firebaseUser.email) {
+            payload.email = firebaseUser.email.slice(0, 150);
+          }
+
+          // Atomic check-and-create inside a transaction so concurrent flows never overwrite an existing profile
+          const txResult = await withNetworkTimeout(
+            runTransaction(db, async (tx) => {
+              const txSnap = await tx.get(userRef);
+              if (txSnap.exists()) {
+                return {
+                  existing: txSnap.data() as Partial<UserProfileData>,
+                  created: false,
+                };
+              }
+              tx.set(userRef, payload);
+              return { existing: null, created: true };
+            }),
+            15000
+          );
+
+          if (txResult.existing) {
+            const normalized = normalizeUserProfile(
+              safeUid,
+              txResult.existing,
+              firebaseUser.email
+            );
+            setProfile(normalized);
+            return { data: normalized, isNewUser: false };
+          }
+
+          const created: UserProfileData = {
+            uid: safeUid,
+            firstName,
+            fullName,
+            email: firebaseUser.email || undefined,
+            goals: [],
+            verified18Plus: pending18Plus,
+            studentVerificationStatus: 'unverified',
+            role: 'student',
+            isSuspended: false,
+            blockedUsers: [],
+          };
+          setProfile(created);
+          return { data: created, isNewUser: true };
+        } catch (error) {
+          const classified = classifyAuthError(error, 'profile');
+          if (
+            classified.category === 'offline' ||
+            classified.category === 'slow_network' ||
+            classified.category === 'quota_exceeded'
+          ) {
+            throw new AuthFlowError(classified.category);
+          }
+          throw new AuthFlowError('profile_error');
+        }
+      })().finally(() => {
+        inFlightProfileRef.current.delete(flightKey);
+      });
+
+      inFlightProfileRef.current.set(flightKey, run);
+      return run;
     },
     []
   );
@@ -278,11 +349,16 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     getRedirectResult(auth)
       .then(async (res) => {
         if (res?.user && active) {
+          if (res.user.emailVerified) {
+            await res.user.getIdToken(true);
+          }
           await ensureUserProfile(res.user);
         }
       })
       .catch((err) => {
-        console.error('Redirect sign-in note:', err);
+        if (active) {
+          reportAuthError(err, 'google');
+        }
       });
 
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
@@ -291,14 +367,18 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         try {
           await ensureUserProfile(firebaseUser);
         } catch (err) {
-          console.error('Failed loading profile:', err);
+          if (active) {
+            reportAuthError(err, 'profile');
+          }
         }
         if (active) {
           setUser(firebaseUser);
+          setIsEmailVerified(Boolean(firebaseUser.emailVerified));
           setAuthReady(true);
         }
       } else {
         setUser(null);
+        setIsEmailVerified(false);
         setProfile(null);
         setAuthReady(true);
       }
@@ -308,7 +388,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [ensureUserProfile]);
+  }, [ensureUserProfile, reportAuthError]);
 
   const signInGoogle = useCallback(
     async (options?: { confirm18Plus?: boolean; preferRedirectOnBlock?: boolean }) => {
@@ -321,6 +401,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         const cred = await signInWithPopup(auth, googleProvider);
+        if (cred.user.emailVerified) {
+          await withNetworkTimeout(cred.user.getIdToken(true), 15000);
+        }
+        setUser(cred.user);
+        setIsEmailVerified(Boolean(cred.user.emailVerified));
         const { data, isNewUser } = await ensureUserProfile(cred.user, {
           confirm18Plus: options?.confirm18Plus,
         });
@@ -329,23 +414,24 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           isNewUser: isNewUser || data.goals.length === 0 || !data.verified18Plus,
         };
       } catch (err) {
-        const code =
-          typeof err === 'object' && err !== null && 'code' in err
-            ? String((err as { code?: unknown }).code || '')
-            : '';
-        if (code === 'auth/popup-blocked' && options?.preferRedirectOnBlock !== false) {
-          await signInWithRedirect(auth, googleProvider);
-          throw new Error('Redirecting to Google sign-in...');
-        }
+        reportAuthError(err, 'google');
         throw err;
       }
     },
-    [ensureUserProfile]
+    [ensureUserProfile, reportAuthError]
   );
 
   const signInEmail = useCallback(
     async (email: string, password: string): Promise<AuthActionResult> => {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const cred = await withNetworkTimeout(
+        signInWithEmailAndPassword(auth, email.trim(), password),
+        20000
+      );
+      if (cred.user.emailVerified) {
+        await withNetworkTimeout(cred.user.getIdToken(true), 15000);
+      }
+      setUser(cred.user);
+      setIsEmailVerified(Boolean(cred.user.emailVerified));
       const { data, isNewUser } = await ensureUserProfile(cred.user);
       return {
         user: cred.user,
@@ -363,21 +449,25 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       confirm18Plus: boolean;
     }) => {
       if (!params.confirm18Plus) {
-        throw new Error('You must confirm you are 18+ and accept the terms.');
+        throw new AuthFlowError('terms_required');
       }
-      const cred = await createUserWithEmailAndPassword(
-        auth,
-        params.email.trim(),
-        params.password
+      const cred = await withNetworkTimeout(
+        createUserWithEmailAndPassword(auth, params.email.trim(), params.password),
+        20000
       );
-      await updateProfile(cred.user, { displayName: params.fullName.trim().slice(0, 120) });
+      await withNetworkTimeout(
+        updateProfile(cred.user, { displayName: params.fullName.trim().slice(0, 120) }),
+        12000
+      );
       let verificationSent = false;
       try {
-        await sendEmailVerification(cred.user);
+        await withNetworkTimeout(sendEmailVerification(cred.user), 12000);
         verificationSent = true;
       } catch {
         verificationSent = false;
       }
+      setUser(cred.user);
+      setIsEmailVerified(Boolean(cred.user.emailVerified));
       await ensureUserProfile(cred.user, {
         confirm18Plus: true,
         fullNameOverride: params.fullName.trim(),
@@ -390,14 +480,17 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const sendPasswordReset = useCallback(async (email: string) => {
     const cleanEmail = email.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
+      throw new AuthFlowError('invalid_email');
     }
     const actionCodeSettings =
       typeof window !== 'undefined'
         ? { url: `${window.location.origin}/login`, handleCodeInApp: false }
         : undefined;
     try {
-      await sendPasswordResetEmail(auth, cleanEmail, actionCodeSettings);
+      await withNetworkTimeout(
+        sendPasswordResetEmail(auth, cleanEmail, actionCodeSettings),
+        15000
+      );
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -412,15 +505,18 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendVerificationEmail = useCallback(async () => {
-    if (!auth.currentUser) throw new Error('Not signed in.');
-    await sendEmailVerification(auth.currentUser);
+    if (!auth.currentUser) throw new AuthFlowError('generic');
+    await withNetworkTimeout(sendEmailVerification(auth.currentUser), 15000);
   }, []);
 
   const reloadCurrentUser = useCallback(async () => {
     if (!auth.currentUser) return false;
-    await auth.currentUser.reload();
+    await withNetworkTimeout(auth.currentUser.reload(), 15000);
+    const verifiedNow = Boolean(auth.currentUser.emailVerified);
     setUser(auth.currentUser);
-    if (auth.currentUser.emailVerified) {
+    setIsEmailVerified(verifiedNow);
+    if (verifiedNow) {
+      await withNetworkTimeout(auth.currentUser.getIdToken(true), 15000);
       await ensureUserProfile(auth.currentUser);
       return true;
     }
@@ -429,13 +525,27 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
   const logOut = useCallback(async () => {
     await signOut(auth);
+    setUser(null);
+    setIsEmailVerified(false);
     setProfile(null);
   }, []);
 
   const refreshProfile = useCallback(async () => {
     if (!auth.currentUser) return;
+    if (auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true);
+    }
     await ensureUserProfile(auth.currentUser);
   }, [ensureUserProfile]);
+
+  const handleTryGoogleRedirect = useCallback(async () => {
+    clearAuthError();
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      reportAuthError(err, 'google');
+    }
+  }, [clearAuthError, reportAuthError]);
 
   const saveGoals = useCallback(
     async (selectedGoals: GoalKey[], confirm18Plus?: boolean) => {
@@ -553,8 +663,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     'friend';
   const goals = profile?.goals || [];
   const isAdmin = Boolean(
-    user?.emailVerified &&
-      (user.email?.toLowerCase() === ADMIN_EMAIL || profile?.role === 'admin')
+    isEmailVerified &&
+      (user?.email?.toLowerCase() === ADMIN_EMAIL || profile?.role === 'admin')
   );
   const isStudentVerified = profile?.studentVerificationStatus === 'verified';
 
@@ -563,11 +673,15 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         authReady,
+        isEmailVerified,
         profile,
         firstName,
         goals,
         isAdmin,
         isStudentVerified,
+        activeAuthError,
+        reportAuthError,
+        clearAuthError,
         signInGoogle,
         signInEmail,
         registerEmail,
@@ -583,6 +697,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      <AuthErrorDialog
+        error={activeAuthError}
+        onClose={clearAuthError}
+        onTryRedirect={handleTryGoogleRedirect}
+      />
     </FirebaseContext.Provider>
   );
 }

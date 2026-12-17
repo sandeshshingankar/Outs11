@@ -3,6 +3,7 @@ import {
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
+import { processRazorpayRefund } from '@/lib/razorpay-server';
 import { recordTrackedOrderRefund, UpiOrderPurpose } from '@/lib/upi-gateway';
 
 const PAID_FUNDING_STATUSES = new Set(['verified', 'dev_mock_paid', 'sandbox_paid']);
@@ -65,6 +66,7 @@ export async function POST(
     const currentFundingStatus = String(listing.fundingStatus || 'unpaid');
     const fundingGateway = String(listing.fundingGateway || 'none');
     const fundingOrderId = listing.fundingOrderId ? String(listing.fundingOrderId) : undefined;
+    const fundingPaymentId = listing.fundingPaymentId ? String(listing.fundingPaymentId) : undefined;
     const customerTotalPaise = Number(listing.customerTotalPaise || 0);
 
     // Prevent duplicate cancellation
@@ -129,6 +131,61 @@ export async function POST(
         refundAmountPaise: 0,
         noAdminApprovalRequired: true,
         message: 'Task cancelled with ₹0 cancellation fee.',
+      });
+    }
+
+    const isRazorpayFunded =
+      fundingGateway === 'razorpay_test' ||
+      fundingGateway === 'razorpay_live' ||
+      Boolean(fundingPaymentId?.startsWith('pay_')) ||
+      Boolean(fundingOrderId?.startsWith('order_'));
+
+    if (isRazorpayFunded) {
+      const rzpRefund = await processRazorpayRefund({
+        purpose: 'listing',
+        recordId: id,
+        paymentId: fundingPaymentId,
+        orderId: fundingOrderId,
+        amountPaise: customerTotalPaise,
+        reason,
+        actorUid: user.uid,
+      });
+
+      if (rzpRefund.alreadyRefunded) {
+        return NextResponse.json(
+          {
+            error: 'DUPLICATE_REFUND_BLOCKED',
+            message: rzpRefund.message,
+            fundingStatus: rzpRefund.refundStatus,
+            refundId: rzpRefund.refundId,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (!rzpRefund.ok) {
+        return NextResponse.json(
+          {
+            error: rzpRefund.error || 'REFUND_FAILED',
+            message: rzpRefund.message,
+          },
+          { status: rzpRefund.httpStatus || 502 }
+        );
+      }
+
+      return NextResponse.json({
+        allowed: true,
+        listingId: id,
+        nextStatus: 'cancelled',
+        isPublic: false,
+        wasFunded: true,
+        nextFundingStatus: rzpRefund.refundStatus,
+        cancellationFeePaise: 0,
+        refundStatus: rzpRefund.refundStatus,
+        refundId: rzpRefund.refundId,
+        refundAmountPaise: rzpRefund.refundAmountPaise,
+        noAdminApprovalRequired: true,
+        message: rzpRefund.message,
       });
     }
 

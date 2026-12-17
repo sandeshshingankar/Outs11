@@ -1,9 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPaymentGatewayConfig } from '@/lib/payment-config';
 import {
+  assertRazorpayModeAllowed,
+  computeExpectedRazorpayAmountPaise,
+  findTrackedRazorpayOrdersForRecord,
+  getTrackedRazorpayOrder,
+  inferOrderState,
+  razorpayApiRequest,
+  RazorpayPurpose,
+  upsertTrackedRazorpayOrder,
+} from '@/lib/razorpay-server';
+import {
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
+
+const ALREADY_PAID_STATUSES = new Set(['verified', 'dev_mock_paid', 'sandbox_paid']);
+const NON_PAYABLE_LISTING_STATUSES = new Set(['open', 'in_progress', 'completed', 'cancelled', 'closed']);
+const ORDER_REUSE_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   const user = await verifyBearerFirebaseUser(req.headers.get('authorization'));
@@ -14,31 +28,29 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const gw = getPaymentGatewayConfig();
-  if (!gw.configured) {
+  const auth = assertRazorpayModeAllowed();
+  if (!auth.ok) {
     return NextResponse.json(
       {
-        error: 'RAZORPAY_NOT_CONFIGURED',
+        error: auth.error,
         configured: false,
-        mode: gw.mode,
-        devMockEnabled: gw.devMockEnabled,
-        livePaymentsEnabled: gw.livePaymentsEnabled,
-        message: gw.message,
+        mode: auth.mode,
+        devMockEnabled: false,
+        livePaymentsEnabled: false,
+        message: auth.message,
       },
-      { status: 503 }
+      { status: auth.status }
     );
   }
-
-  const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
 
   try {
     const body = (await req.json()) as {
       transactionId?: string;
-      purpose?: 'transaction' | 'ad' | 'listing';
+      recordId?: string;
+      purpose?: RazorpayPurpose;
     };
-    const txId = (body.transactionId || '').trim();
-    const purpose =
+    const txId = (body.recordId || body.transactionId || '').trim();
+    const purpose: RazorpayPurpose =
       body.purpose === 'ad' ? 'ad' : body.purpose === 'listing' ? 'listing' : 'transaction';
     if (!txId || !/^[a-zA-Z0-9_\-]+$/.test(txId)) {
       return NextResponse.json(
@@ -68,55 +80,213 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const amountPaise =
-      purpose === 'ad'
-        ? Number(record.totalPaise || 0)
-        : Number(record.customerTotalPaise || 0);
+    // Prevent duplicate payments & invalid record states
+    if (purpose === 'listing') {
+      const fundingStatus = String(record.fundingStatus || 'unpaid');
+      const status = String(record.status || 'draft');
+      if (ALREADY_PAID_STATUSES.has(fundingStatus)) {
+        return NextResponse.json(
+          { error: 'ALREADY_PAID', message: 'This task payment has already been verified.' },
+          { status: 409 }
+        );
+      }
+      if (NON_PAYABLE_LISTING_STATUSES.has(status)) {
+        return NextResponse.json(
+          {
+            error: 'LISTING_NOT_PAYABLE',
+            message: `Cannot initiate payment when task status is "${status}".`,
+          },
+          { status: 409 }
+        );
+      }
+    } else if (purpose === 'transaction') {
+      const paymentStatus = String(record.paymentStatus || 'unpaid');
+      const state = String(record.state || '');
+      if (ALREADY_PAID_STATUSES.has(paymentStatus)) {
+        return NextResponse.json(
+          { error: 'ALREADY_PAID', message: 'This order payment has already been verified.' },
+          { status: 409 }
+        );
+      }
+      if (state !== 'Awaiting Payment') {
+        return NextResponse.json(
+          {
+            error: 'TRANSACTION_NOT_PAYABLE',
+            message: `Order payment can only start in "Awaiting Payment" state (current: "${state}").`,
+          },
+          { status: 409 }
+        );
+      }
+    } else if (purpose === 'ad') {
+      const paymentStatus = String(record.paymentStatus || 'unpaid');
+      const modStatus = String(record.moderationStatus || 'pending');
+      if (modStatus !== 'approved') {
+        return NextResponse.json(
+          {
+            error: 'AD_NOT_APPROVED',
+            message: 'Your ad campaign must be approved by an admin before payment.',
+          },
+          { status: 400 }
+        );
+      }
+      if (ALREADY_PAID_STATUSES.has(paymentStatus)) {
+        return NextResponse.json(
+          { error: 'ALREADY_PAID', message: 'This ad campaign has already been paid.' },
+          { status: 409 }
+        );
+      }
+    }
 
-    if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+    // Recompute authoritative total paise on server (5% commission / 18% GST)
+    const amountCheck = computeExpectedRazorpayAmountPaise(purpose, record);
+    if (!amountCheck.ok) {
       return NextResponse.json(
-        { error: 'INVALID_AMOUNT', message: 'Order amount must be at least ₹1 (100 paise).' },
+        { error: 'INVALID_AMOUNT', message: amountCheck.message },
         { status: 400 }
       );
     }
+    const amountPaise = amountCheck.amountPaise;
 
-    const authBasic = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${authBasic}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: Math.round(amountPaise),
-        currency: 'INR',
-        receipt: `outs11_${txId.slice(0, 32)}`,
-        notes: {
-          outs11RecordId: txId,
-          purpose: body.purpose || 'transaction',
-          payerUid: user.uid,
-        },
-      }),
+    // Duplicate & idempotency check in server ledger
+    const existingOrders = findTrackedRazorpayOrdersForRecord(purpose, txId);
+    const paidOrder = existingOrders.find((o) => {
+      const s = inferOrderState(o);
+      return (
+        s === 'PAID' ||
+        s === 'REFUND_PENDING' ||
+        s === 'PARTIALLY_REFUNDED' ||
+        s === 'REFUNDED'
+      );
     });
-
-    const rzpJson = (await rzpRes.json()) as { id?: string; error?: { description?: string } };
-    if (!rzpRes.ok || !rzpJson.id) {
+    if (paidOrder) {
       return NextResponse.json(
         {
-          error: 'RAZORPAY_ORDER_FAILED',
-          message: rzpJson.error?.description || 'Failed to create Razorpay order.',
+          error: 'ALREADY_PAID',
+          orderState: inferOrderState(paidOrder),
+          message: 'Payment for this record was already verified on the server.',
+          orderId: paidOrder.orderId,
         },
-        { status: 502 }
+        { status: 409 }
       );
     }
 
+    const recentCreated = existingOrders.find((o) => {
+      const s = inferOrderState(o);
+      return (
+        (s === 'CREATED' || s === 'PENDING') &&
+        o.environment === auth.mode &&
+        o.payerUid === user.uid &&
+        o.expectedAmountPaise === amountPaise &&
+        Date.now() - Date.parse(o.createdAt) < ORDER_REUSE_WINDOW_MS
+      );
+    });
+
+    if (recentCreated) {
+      const upstreamCheck = await razorpayApiRequest<{
+        id?: string;
+        status?: string;
+        amount?: number;
+      }>({
+        keyId: auth.keyId,
+        keySecret: auth.keySecret,
+        path: `/orders/${encodeURIComponent(recentCreated.orderId)}`,
+        method: 'GET',
+      });
+
+      if (upstreamCheck.ok && upstreamCheck.data.id) {
+        if (upstreamCheck.data.status === 'paid') {
+          return NextResponse.json(
+            {
+              error: 'ALREADY_PAID',
+              orderState: 'PAID',
+              message:
+                'This Razorpay order was already paid. Please refresh to see the updated status.',
+              orderId: recentCreated.orderId,
+            },
+            { status: 409 }
+          );
+        }
+        if (
+          (upstreamCheck.data.status === 'created' || upstreamCheck.data.status === 'attempted') &&
+          Number(upstreamCheck.data.amount) === amountPaise
+        ) {
+          return NextResponse.json({
+            configured: true,
+            mode: auth.mode,
+            isTestMode: auth.isTestMode,
+            keyId: auth.keyId,
+            orderId: recentCreated.orderId,
+            orderState: inferOrderState(recentCreated),
+            amountPaise,
+            currency: 'INR',
+            reused: true,
+          });
+        }
+      }
+    }
+
+    const shortReceipt = `o11_${txId.slice(0, 20)}_${Date.now().toString(36)}`.slice(0, 40);
+    const rzpRes = await razorpayApiRequest<{
+      id?: string;
+      amount?: number;
+      currency?: string;
+      status?: string;
+    }>({
+      keyId: auth.keyId,
+      keySecret: auth.keySecret,
+      path: '/orders',
+      method: 'POST',
+      body: {
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: shortReceipt,
+        notes: {
+          outs11RecordId: txId,
+          purpose,
+          payerUid: user.uid,
+          environment: auth.mode,
+          expectedAmountPaise: String(amountPaise),
+        },
+      },
+    });
+
+    if (!rzpRes.ok || !rzpRes.data.id) {
+      return NextResponse.json(
+        {
+          error: 'RAZORPAY_ORDER_FAILED',
+          message:
+            rzpRes.data.error?.description ||
+            'Could not create Razorpay payment order. Please try again.',
+        },
+        { status: rzpRes.status >= 400 && rzpRes.status < 500 ? rzpRes.status : 502 }
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    await upsertTrackedRazorpayOrder({
+      orderId: rzpRes.data.id,
+      purpose,
+      recordId: txId,
+      payerUid: user.uid,
+      expectedAmountPaise: amountPaise,
+      currency: 'INR',
+      environment: auth.mode,
+      orderState: 'CREATED',
+      status: 'created',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
     return NextResponse.json({
       configured: true,
-      mode: gw.mode,
-      keyId,
-      orderId: rzpJson.id,
-      amountPaise: Math.round(amountPaise),
+      mode: auth.mode,
+      isTestMode: auth.isTestMode,
+      keyId: auth.keyId,
+      orderId: rzpRes.data.id,
+      orderState: 'CREATED',
+      amountPaise,
       currency: 'INR',
+      reused: false,
     });
   } catch {
     return NextResponse.json(
@@ -126,6 +296,75 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET() {
-  return NextResponse.json(getPaymentGatewayConfig());
+export async function GET(req: NextRequest) {
+  const orderIdParam = (req.nextUrl.searchParams.get('orderId') || '').trim();
+  const recordIdParam = (req.nextUrl.searchParams.get('recordId') || '').trim();
+  const purposeParam = (req.nextUrl.searchParams.get('purpose') || '').trim() as RazorpayPurpose;
+
+  if (!orderIdParam && !recordIdParam) {
+    return NextResponse.json(getPaymentGatewayConfig(), {
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+
+  const user = await verifyBearerFirebaseUser(req.headers.get('authorization'));
+  if (!user || !user.emailVerified) {
+    return NextResponse.json(
+      { error: 'UNAUTHORIZED', message: 'Verified student sign-in required.' },
+      { status: 401 }
+    );
+  }
+
+  if (orderIdParam) {
+    if (!/^order_[A-Za-z0-9]+$/.test(orderIdParam)) {
+      return NextResponse.json({ error: 'INVALID_ORDER_ID' }, { status: 400 });
+    }
+    const order = getTrackedRazorpayOrder(orderIdParam);
+    if (!order) {
+      return NextResponse.json({ error: 'NOT_FOUND' }, { status: 404 });
+    }
+    if (order.payerUid !== user.uid && !user.isAdmin) {
+      return NextResponse.json({ error: 'FORBIDDEN' }, { status: 403 });
+    }
+    return NextResponse.json(
+      {
+        orderId: order.orderId,
+        orderState: inferOrderState(order),
+        status: order.status,
+        environment: order.environment,
+        expectedAmountPaise: order.expectedAmountPaise,
+        refundedAmountPaise: order.refundedAmountPaise || 0,
+        verifiedAt: order.verifiedAt || null,
+        lastErrorDescription: order.lastErrorDescription || null,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (!/^[a-zA-Z0-9_\-]+$/.test(recordIdParam)) {
+    return NextResponse.json({ error: 'INVALID_RECORD_ID' }, { status: 400 });
+  }
+  const purpose: RazorpayPurpose =
+    purposeParam === 'ad' ? 'ad' : purposeParam === 'listing' ? 'listing' : 'transaction';
+  const orders = findTrackedRazorpayOrdersForRecord(purpose, recordIdParam).filter(
+    (o) => o.payerUid === user.uid || user.isAdmin
+  );
+  const latest = orders[0];
+  if (!latest) {
+    return NextResponse.json({ found: false, orderState: null }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+  return NextResponse.json(
+    {
+      found: true,
+      orderId: latest.orderId,
+      orderState: inferOrderState(latest),
+      status: latest.status,
+      environment: latest.environment,
+      expectedAmountPaise: latest.expectedAmountPaise,
+      refundedAmountPaise: latest.refundedAmountPaise || 0,
+      verifiedAt: latest.verifiedAt || null,
+      lastErrorDescription: latest.lastErrorDescription || null,
+    },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }

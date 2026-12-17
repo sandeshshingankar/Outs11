@@ -31,7 +31,12 @@ function resolveSigningKeyFilePath(): string {
  * 3. Persisted mode-0600 private server key file generated with CSPRNG.
  */
 export function getSigningSecret(): string {
-  const fromEnv = (process.env.OUTS11_PRICING_SIGNING_SECRET || '').trim();
+  const rawEnv = (process.env.OUTS11_PRICING_SIGNING_SECRET || '').trim();
+  const fromEnv =
+    (rawEnv.startsWith('"') && rawEnv.endsWith('"') && rawEnv.length >= 2) ||
+    (rawEnv.startsWith("'") && rawEnv.endsWith("'") && rawEnv.length >= 2)
+      ? rawEnv.slice(1, -1).trim()
+      : rawEnv;
   if (fromEnv) return fromEnv;
 
   if (globalThis.__outs11SigningSecret) {
@@ -184,17 +189,126 @@ export async function fetchFirestoreDocAsUser(
   return decodeFirestoreFields(json.fields);
 }
 
+export interface FirestoreCommitOutcome {
+  ok: boolean;
+  status: number;
+  errorStatus?: string;
+  message?: string;
+}
+
+export interface BackendFirestoreAccessStatus {
+  available: boolean;
+  checkedAt: string;
+  method: 'metadata_iam' | 'unavailable';
+  statusCode?: number;
+  reason: string;
+}
+
+declare global {
+  var __outs11BackendFirestoreProbe:
+    | { expiresAt: number; status: BackendFirestoreAccessStatus }
+    | undefined;
+}
+
 /**
- * Commit a single Firestore document create or update with REQUEST_TIME server timestamps.
+ * Probes whether the hosting runtime holds trusted Google Cloud IAM credentials
+ * able to read/write the OUTS11 Firestore database directly without a user ID token.
+ * Cached for 5 minutes; fails safely and never fakes permissions.
  */
-export async function commitFirestoreDocWrite(params: {
+export async function probeBackendFirestoreAccess(
+  forceRefresh = false
+): Promise<BackendFirestoreAccessStatus> {
+  if (
+    !forceRefresh &&
+    globalThis.__outs11BackendFirestoreProbe &&
+    Date.now() < globalThis.__outs11BackendFirestoreProbe.expiresAt
+  ) {
+    return globalThis.__outs11BackendFirestoreProbe.status;
+  }
+
+  const checkedAt = new Date().toISOString();
+  const fail = (reason: string, statusCode?: number): BackendFirestoreAccessStatus => {
+    const out: BackendFirestoreAccessStatus = {
+      available: false,
+      checkedAt,
+      method: 'unavailable',
+      statusCode,
+      reason,
+    };
+    globalThis.__outs11BackendFirestoreProbe = {
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      status: out,
+    };
+    return out;
+  };
+
+  try {
+    const metaCtrl = new AbortController();
+    const metaTimer = setTimeout(() => metaCtrl.abort(), 1800);
+    const metaRes = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        cache: 'no-store',
+        signal: metaCtrl.signal,
+      }
+    ).finally(() => clearTimeout(metaTimer));
+
+    if (!metaRes.ok) {
+      return fail('RUNTIME_METADATA_TOKEN_UNAVAILABLE', metaRes.status);
+    }
+
+    const tokenJson = (await metaRes.json().catch(() => ({}))) as { access_token?: string };
+    if (!tokenJson.access_token) {
+      return fail('RUNTIME_METADATA_TOKEN_EMPTY', metaRes.status);
+    }
+
+    const fsCtrl = new AbortController();
+    const fsTimer = setTimeout(() => fsCtrl.abort(), 2200);
+    const fsRes = await fetch(`${getFirestoreDocumentsBaseUrl()}/listings?pageSize=1`, {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      cache: 'no-store',
+      signal: fsCtrl.signal,
+    }).finally(() => clearTimeout(fsTimer));
+
+    if (!fsRes.ok) {
+      return fail(
+        fsRes.status === 403 || fsRes.status === 401
+          ? 'HOSTING_RUNTIME_LACKS_FIRESTORE_IAM'
+          : `FIRESTORE_PROBE_HTTP_${fsRes.status}`,
+        fsRes.status
+      );
+    }
+
+    const okStatus: BackendFirestoreAccessStatus = {
+      available: true,
+      checkedAt,
+      method: 'metadata_iam',
+      statusCode: fsRes.status,
+      reason: 'OK',
+    };
+    globalThis.__outs11BackendFirestoreProbe = {
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      status: okStatus,
+    };
+    return okStatus;
+  } catch {
+    return fail('HOSTING_RUNTIME_METADATA_UNREACHABLE');
+  }
+}
+
+/**
+ * Commit a single Firestore document create or update with REQUEST_TIME server timestamps,
+ * returning HTTP status & error details on failure.
+ */
+export async function commitFirestoreDocWriteDetailed(params: {
   docPath: string;
   fields: Record<string, unknown>;
   idToken: string;
   mode: 'create' | 'update';
   serverTimestampFields?: string[];
   updateMaskFields?: string[];
-}): Promise<boolean> {
+}): Promise<FirestoreCommitOutcome> {
   const safePath = params.docPath.replace(/^\/+|\/+$/g, '');
   const docName = `${getFirestoreDatabasePrefix()}/${safePath}`;
   const commitUrl = `${getFirestoreDocumentsBaseUrl()}:commit`;
@@ -234,7 +348,34 @@ export async function commitFirestoreDocWrite(params: {
     cache: 'no-store',
   });
 
-  return res.ok;
+  if (res.ok) {
+    return { ok: true, status: res.status };
+  }
+
+  const errJson = (await res.json().catch(() => ({}))) as {
+    error?: { status?: string; message?: string };
+  };
+  return {
+    ok: false,
+    status: res.status,
+    errorStatus: errJson.error?.status || `HTTP_${res.status}`,
+    message: errJson.error?.message || 'Firestore document commit failed.',
+  };
+}
+
+/**
+ * Commit a single Firestore document create or update with REQUEST_TIME server timestamps.
+ */
+export async function commitFirestoreDocWrite(params: {
+  docPath: string;
+  fields: Record<string, unknown>;
+  idToken: string;
+  mode: 'create' | 'update';
+  serverTimestampFields?: string[];
+  updateMaskFields?: string[];
+}): Promise<boolean> {
+  const outcome = await commitFirestoreDocWriteDetailed(params);
+  return outcome.ok;
 }
 
 export async function deleteFirestoreDocAsUser(

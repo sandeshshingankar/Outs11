@@ -169,7 +169,7 @@ export function LandingView() {
     <div className="min-h-screen flex flex-col bg-light-surface text-light-on-surface">
       {/* Bold Pill Nav */}
       <header className="sticky top-0 z-40 bg-light-surface/95 backdrop-blur-xs border-b border-light-outline-variant">
-        <div className="max-w-[1280px] mx-auto px-4 md:px-6 h-16 md:h-20 flex items-center justify-between gap-4 md:gap-8">
+        <div className="max-w-[1280px] mx-auto px-2.5 sm:px-4 md:px-6 h-16 md:h-20 flex items-center justify-between gap-2 md:gap-8">
           <BrandLogo href="#top" size="lg" />
 
           <nav
@@ -202,19 +202,30 @@ export function LandingView() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2 md:gap-3 shrink-0">
-            <Link
-              href={user ? '/dashboard' : '/login'}
-              className="hidden sm:inline-flex px-4 py-2 rounded-full text-sm font-bold text-light-on-surface hover:bg-brand-lavender transition-colors whitespace-nowrap shrink-0"
-            >
-              {user ? 'Dashboard' : 'Log in'}
-            </Link>
-            <Link
-              href={user ? '/dashboard' : '/register'}
-              className="px-4 md:px-5 py-2 md:py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight text-xs md:text-sm font-bold hover:bg-brand-purple-deep transition-colors whitespace-nowrap shrink-0"
-            >
-              Unlock My Campus
-            </Link>
+          <div className="flex items-center gap-1.5 sm:gap-2.5 md:gap-3 shrink-0">
+            {user ? (
+              <Link
+                href="/dashboard"
+                className="px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight text-xs sm:text-sm font-bold hover:bg-brand-purple-deep transition-colors whitespace-nowrap shrink-0"
+              >
+                Dashboard
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-full border border-light-outline sm:border-transparent text-xs sm:text-sm font-bold text-light-on-surface hover:bg-brand-lavender transition-colors whitespace-nowrap shrink-0"
+                >
+                  Log In
+                </Link>
+                <Link
+                  href="/register"
+                  className="px-3 sm:px-5 py-1.5 sm:py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight text-xs sm:text-sm font-bold hover:bg-brand-purple-deep transition-colors whitespace-nowrap shrink-0"
+                >
+                  Sign Up
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -245,7 +256,7 @@ export function LandingView() {
                   href={user ? '/dashboard' : '/register'}
                   className="inline-flex items-center justify-center gap-2 px-7 py-3.5 md:py-4 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-sm hover:bg-brand-purple-deep transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span>Unlock My Campus</span>
+                  <span>{user ? 'Dashboard' : 'Sign Up'}</span>
                   <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
                 <a
@@ -668,7 +679,7 @@ export function LandingView() {
                 href={user ? '/dashboard' : '/register'}
                 className="px-7 py-4 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-sm hover:bg-brand-purple-deep transition-colors whitespace-nowrap"
               >
-                Join OUTS11
+                {user ? 'Dashboard' : 'Sign Up'}
               </Link>
               <Link
                 href="/dashboard"
@@ -685,26 +696,42 @@ export function LandingView() {
         <div className="max-w-[1280px] mx-auto flex flex-wrap justify-between items-center gap-4">
           <span className="font-bold">OUTS11 • CyphrWeb</span>
           <div className="flex flex-wrap gap-5 text-brand-lavender">
+            <Link
+              href="/terms"
+              className="font-bold text-on-brand-midnight hover:text-brand-orange transition-colors"
+            >
+              Terms &amp; Conditions
+            </Link>
+            <Link
+              href="/privacy"
+              className="font-bold text-on-brand-midnight hover:text-brand-orange transition-colors"
+            >
+              Privacy Policy
+            </Link>
+            <Link
+              href="/refund-policy"
+              className="font-bold text-on-brand-midnight hover:text-brand-orange transition-colors"
+            >
+              Refund Policy
+            </Link>
+            <Link
+              href="/contact"
+              className="font-bold text-on-brand-midnight hover:text-brand-orange transition-colors"
+            >
+              Contact Us
+            </Link>
+            <Link
+              href="/contact#support"
+              className="font-bold text-on-brand-midnight hover:text-brand-orange transition-colors"
+            >
+              Support Desk
+            </Link>
             <button
               type="button"
               onClick={() => setActivePolicy('safety')}
               className="hover:text-brand-orange transition-colors cursor-pointer"
             >
               Safety &amp; Guidelines
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePolicy('fees')}
-              className="hover:text-brand-orange transition-colors cursor-pointer"
-            >
-              Fee &amp; Refund Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePolicy('privacy')}
-              className="hover:text-brand-orange transition-colors cursor-pointer"
-            >
-              Privacy (DPDP 2023)
             </button>
             <button
               type="button"

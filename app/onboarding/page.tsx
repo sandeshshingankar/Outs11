@@ -83,8 +83,16 @@ function OnboardingContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextRaw = searchParams.get('next');
+  const nextPathOnly = nextRaw ? nextRaw.split('?')[0] : '';
   const nextSafe =
-    nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : null;
+    nextRaw &&
+    nextRaw.startsWith('/') &&
+    !nextRaw.startsWith('//') &&
+    nextPathOnly !== '/login' &&
+    nextPathOnly !== '/register' &&
+    nextPathOnly !== '/onboarding'
+      ? nextRaw
+      : null;
 
   const { firstName, goals: savedGoals, profile, saveGoals } = useFirebase();
   const [selected, setSelected] = useState<GoalKey[] | null>(null);
@@ -276,7 +284,7 @@ function OnboardingContent() {
             />
             <span>
               I confirm I am 18+ years old and agree to OUTS11&apos;s community safety, anti-cheating,
-              and DPDP privacy guidelines.
+              and Privacy Policy.
             </span>
           </label>
           {consentError && <p className="text-xs font-bold text-error">{consentError}</p>}

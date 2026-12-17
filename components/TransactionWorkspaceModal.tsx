@@ -35,7 +35,7 @@ import {
   TRANSACTION_STATES,
   TransactionState,
 } from '@/lib/transactions';
-import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
+import { RazorpayUxStage, startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
 
 interface TransactionWorkspaceModalProps {
   transaction: TransactionRecord | null;
@@ -84,6 +84,10 @@ export function TransactionWorkspaceModal({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [paymentStage, setPaymentStage] = useState<{
+    stage: RazorpayUxStage | 'refund_processing' | 'refund_completed' | 'idle';
+    message: string;
+  }>({ stage: 'idle', message: '' });
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
 
   useEffect(() => {
@@ -103,6 +107,7 @@ export function TransactionWorkspaceModal({
       setDisputeDesc('');
       setDisputeFiles([]);
       setErrorMsg('');
+      setPaymentStage({ stage: 'idle', message: '' });
     });
 
     fetch('/api/payments/config', { cache: 'no-store' })
@@ -225,118 +230,70 @@ export function TransactionWorkspaceModal({
   };
 
   const handleRazorpayCheckout = async () => {
+    if (busy) return;
     setBusy(true);
     setErrorMsg('');
+    setPaymentStage({
+      stage: 'processing',
+      message: 'Payment processing — preparing Razorpay Test Mode checkout...',
+    });
     try {
-      const idToken = await user.getIdToken();
-      const orderRes = await fetch('/api/payments/razorpay/order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          transactionId: transaction.id,
-          purpose: 'transaction',
-        }),
-      });
-      const orderJson = (await orderRes.json()) as {
-        error?: string;
-        message?: string;
-        keyId?: string;
-        orderId?: string;
-        amountPaise?: number;
-        mode?: 'razorpay_test' | 'razorpay_live';
-      };
-
-      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-        setErrorMsg(
-          orderJson.message ||
-            'Razorpay server credentials are not configured yet. Checkout cannot proceed.'
-        );
-        return;
-      }
-
-      const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay) {
-        setErrorMsg('Could not load Razorpay Checkout script.');
-        return;
-      }
-
-      const rzp = new window.Razorpay({
-        key: orderJson.keyId,
-        amount: orderJson.amountPaise,
-        currency: 'INR',
+      const outcome = await startRazorpayCheckoutFlow({
+        recordId: transaction.id,
+        purpose: 'transaction',
         name: 'OUTS11 Student Marketplace',
         description: transaction.title,
-        order_id: orderJson.orderId,
         prefill: {
           name: firstName,
           email: user.email || '',
         },
-        handler: async (resp: RazorpayCheckoutResponse) => {
-          try {
-            const verifyRes = await fetch('/api/payments/razorpay/verify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify(resp),
-            });
-            const verifyJson = (await verifyRes.json()) as { verified?: boolean; message?: string };
-            if (!verifyRes.ok || !verifyJson.verified) {
-              setErrorMsg(verifyJson.message || 'Payment signature verification failed.');
-              return;
-            }
-
-            const nowIso = new Date().toISOString();
-            const nextHistory = [
-              ...(transaction.history || []),
-              {
-                state: 'Payment Verified' as TransactionState,
-                actorId: user.uid,
-                actorName: firstName,
-                note: `Razorpay payment verified (${resp.razorpay_payment_id})`,
-                timestamp: nowIso,
-              },
-              {
-                state: 'In Progress' as TransactionState,
-                actorId: user.uid,
-                actorName: firstName,
-                note: 'Escrow verified — work started',
-                timestamp: nowIso,
-              },
-            ].slice(-32);
-
-            await updateDoc(doc(db, 'transactions', transaction.id), {
-              state: 'In Progress',
-              paymentGateway: orderJson.mode || 'razorpay_test',
-              razorpayOrderId: resp.razorpay_order_id,
-              razorpayPaymentId: resp.razorpay_payment_id,
-              paymentStatus: 'verified',
-              history: nextHistory,
-              updatedAt: serverTimestamp(),
-            });
-
-            onUpdated({
-              ...transaction,
-              state: 'In Progress',
-              paymentGateway: orderJson.mode || 'razorpay_test',
-              razorpayOrderId: resp.razorpay_order_id,
-              razorpayPaymentId: resp.razorpay_payment_id,
-              paymentStatus: 'verified',
-              history: nextHistory,
-            });
-            onToast('Payment verified via Razorpay! Work is now In Progress ✓');
-          } catch {
-            setErrorMsg('Failed updating verified payment status.');
-          }
-        },
+        getIdToken: () => user.getIdToken(),
+        onAttemptFailed: (msg) => setErrorMsg(msg),
+        onStatusChange: (stage, message) => setPaymentStage({ stage, message }),
       });
-      rzp.open();
+
+      if (outcome.status !== 'verified') {
+        setErrorMsg(outcome.message);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextHistory = [
+        ...(transaction.history || []),
+        {
+          state: 'Payment Verified' as TransactionState,
+          actorId: user.uid,
+          actorName: firstName,
+          note: `Razorpay payment verified (${outcome.data.paymentId})`,
+          timestamp: nowIso,
+        },
+        {
+          state: 'In Progress' as TransactionState,
+          actorId: user.uid,
+          actorName: firstName,
+          note: outcome.data.isTestMode
+            ? 'Razorpay Test Mode verified (isolated) — work started'
+            : 'Escrow verified — work started',
+          timestamp: nowIso,
+        },
+      ].slice(-32);
+
+      onUpdated({
+        ...transaction,
+        state: 'In Progress',
+        paymentGateway: outcome.data.mode,
+        razorpayOrderId: outcome.data.orderId,
+        razorpayPaymentId: outcome.data.paymentId,
+        paymentStatus: outcome.data.fundingStatus,
+        history: nextHistory,
+      });
+      onToast(
+        outcome.data.isTestMode
+          ? 'Test payment successful ✓ Order moved to In Progress (Test Mode).'
+          : 'Payment verified via Razorpay! Work is now In Progress ✓'
+      );
     } catch {
-      setErrorMsg('Unexpected error initiating Razorpay checkout.');
+      setErrorMsg('Unexpected error updating payment checkout.');
     } finally {
       setBusy(false);
     }
@@ -433,12 +390,25 @@ export function TransactionWorkspaceModal({
     }
   };
 
+  const isRazorpayTx =
+    transaction.paymentGateway === 'razorpay_test' ||
+    transaction.paymentGateway === 'razorpay_live' ||
+    Boolean(transaction.razorpayPaymentId?.startsWith('pay_')) ||
+    Boolean(transaction.razorpayOrderId?.startsWith('order_'));
+
   const handleCompleteTestRefund = async () => {
     setBusy(true);
     setErrorMsg('');
+    setPaymentStage({
+      stage: 'refund_processing',
+      message: 'Refund processing — completing Razorpay refund...',
+    });
     try {
       const idToken = await user.getIdToken();
-      const res = await fetch('/api/payments/upi-gateway/refund', {
+      const refundEndpoint = isRazorpayTx
+        ? '/api/payments/razorpay/refund'
+        : '/api/payments/upi-gateway/refund';
+      const res = await fetch(refundEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -455,11 +425,20 @@ export function TransactionWorkspaceModal({
         refundId?: string;
         message?: string;
       };
+      if (!res.ok) {
+        setPaymentStage({ stage: 'failed', message: json.message || 'Refund failed.' });
+        setErrorMsg(json.message || 'Could not process refund.');
+        return;
+      }
       const nextPayStatus: TransactionRecord['paymentStatus'] =
         json.refundStatus ||
-        (transaction.paymentGateway === 'upi_gateway_sandbox'
-          ? 'refunded'
-          : 'dev_mock_refunded');
+        (transaction.paymentGateway === 'razorpay_test'
+          ? 'sandbox_refunded'
+          : transaction.paymentGateway === 'upi_gateway_sandbox'
+            ? 'sandbox_refunded'
+            : isRazorpayTx
+              ? 'refunded'
+              : 'dev_mock_refunded');
 
       const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
         method: 'POST',
@@ -503,9 +482,14 @@ export function TransactionWorkspaceModal({
         paymentStatus: nextPayStatus,
         history: nextHistory,
       });
+      setPaymentStage({
+        stage: 'refund_completed',
+        message: 'Refund completed ✓ Full ₹0-fee refund recorded.',
+      });
       onToast(json.message || 'Refund completed ✓');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
+      setPaymentStage({ stage: 'failed', message: 'Could not complete refund.' });
       setErrorMsg('Could not complete refund.');
     } finally {
       setBusy(false);
@@ -621,9 +605,16 @@ export function TransactionWorkspaceModal({
 
     setBusy(true);
     setErrorMsg('');
+    setPaymentStage({
+      stage: 'refund_processing',
+      message: 'Refund processing — contacting Razorpay refund service...',
+    });
     try {
       const idToken = await user.getIdToken();
-      const refundRes = await fetch('/api/payments/upi-gateway/refund', {
+      const refundEndpoint = isRazorpayTx
+        ? '/api/payments/razorpay/refund'
+        : '/api/payments/upi-gateway/refund';
+      const refundRes = await fetch(refundEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -640,6 +631,12 @@ export function TransactionWorkspaceModal({
         refundId?: string;
         message?: string;
       };
+      if (!refundRes.ok) {
+        setPaymentStage({ stage: 'failed', message: refundJson.message || 'Refund failed.' });
+        setErrorMsg(refundJson.message || 'Could not process refund for cancellation.');
+        return;
+      }
+
       const nextPayStatus: TransactionRecord['paymentStatus'] =
         refundJson.refundStatus || 'refund_processing';
 
@@ -808,7 +805,9 @@ export function TransactionWorkspaceModal({
                   ? transaction.paymentStatus === 'dev_mock_refunded'
                     ? 'DEV MOCK REFUNDED (Not Real Money)'
                     : 'DEV MOCK PAID (Not Real Money)'
-                  : transaction.paymentStatus}
+                  : transaction.paymentGateway === 'razorpay_test'
+                    ? `RAZORPAY TEST (${transaction.paymentStatus})`
+                    : transaction.paymentStatus}
               </span>
             </div>
             <h3 className="font-headline text-[22px] font-bold mt-1">{transaction.title}</h3>
@@ -939,6 +938,15 @@ export function TransactionWorkspaceModal({
           )}
         </div>
 
+        {paymentStage.stage !== 'idle' && (
+          <div className="p-3 rounded-xl bg-brand-lavender/50 border border-brand-purple/30 text-xs font-bold text-light-on-surface flex items-center gap-2">
+            {(paymentStage.stage === 'processing' || paymentStage.stage === 'refund_processing') && (
+              <Loader2 className="w-4 h-4 animate-spin text-brand-purple shrink-0" aria-hidden="true" />
+            )}
+            <span>{paymentStage.message}</span>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -949,13 +957,25 @@ export function TransactionWorkspaceModal({
         {/* Payment Checkout Box (Awaiting Payment) */}
         {transaction.state === 'Awaiting Payment' && !isFreePartner && (
           <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/30 flex flex-col gap-3">
+            {gatewayInfo?.mode === 'razorpay_test' && (
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+                <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] uppercase">
+                  TEST MODE
+                </span>
+                <span>Razorpay Sandbox active — non-financial test transaction.</span>
+              </div>
+            )}
             <div>
               <h4 className="text-sm font-bold flex items-center gap-1.5">
                 <CreditCard className="w-4 h-4 text-brand-purple" aria-hidden="true" />
                 <span>Total to pay: {formatInrFromPaise(transaction.customerTotalPaise)}</span>
               </h4>
               <p className="text-xs text-light-on-surface-variant mt-0.5">
-                Pay via UPI to begin work. Cancel before completion if needed per refund rules.
+                {gatewayInfo?.razorpayConfigured
+                  ? gatewayInfo.mode === 'razorpay_test'
+                    ? 'Pay via Razorpay Test Mode (supports UPI apps, cards & netbanking). Cancel before completion if needed per refund rules.'
+                    : 'Complete payment via Razorpay to begin work. Cancel before completion if needed per refund rules.'
+                  : 'Pay via UPI to begin work. Cancel before completion if needed per refund rules.'}
               </p>
             </div>
 
@@ -978,7 +998,9 @@ export function TransactionWorkspaceModal({
               >
                 {busy
                   ? 'Opening Checkout...'
-                  : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
+                  : gatewayInfo.mode === 'razorpay_test'
+                    ? `Pay via Razorpay Test Mode (${formatInrFromPaise(transaction.customerTotalPaise)})`
+                    : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
               </button>
             ) : isCustomer && gatewayInfo ? (
               <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex flex-col gap-1.5">
@@ -986,7 +1008,7 @@ export function TransactionWorkspaceModal({
                   <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     {gatewayInfo.message ||
-                      'Live UPI Gateway credentials are not configured yet on this server.'}
+                      'Payments are currently unavailable on this server.'}
                   </span>
                 </div>
                 {gatewayInfo.setupInstructions?.map((step) => (
@@ -997,25 +1019,31 @@ export function TransactionWorkspaceModal({
               </div>
             ) : (
               <p className="text-xs font-medium text-light-on-surface-variant">
-                Waiting for customer ({transaction.customerName}) to complete UPI payment.
+                Waiting for customer ({transaction.customerName}) to complete payment.
               </p>
             )}
           </div>
         )}
 
-        {(transaction.paymentGateway === 'dev_mock' || transaction.paymentGateway === 'upi_gateway_sandbox') &&
+        {(transaction.paymentGateway === 'dev_mock' ||
+          transaction.paymentGateway === 'upi_gateway_sandbox' ||
+          transaction.paymentGateway === 'razorpay_test') &&
           transaction.state !== 'Awaiting Payment' && (
             <div className="p-3 rounded-2xl bg-warning-soft/70 border border-warning/40 text-xs flex flex-wrap items-center justify-between gap-2">
               <span>
                 <strong>
-                  {transaction.paymentGateway === 'upi_gateway_sandbox'
-                    ? 'UPI SANDBOX RECORD:'
-                    : 'DEV UPI SIMULATION RECORD:'}
+                  {transaction.paymentGateway === 'razorpay_test'
+                    ? 'RAZORPAY TEST MODE RECORD:'
+                    : transaction.paymentGateway === 'upi_gateway_sandbox'
+                      ? 'UPI SANDBOX RECORD:'
+                      : 'DEV UPI SIMULATION RECORD:'}
                 </strong>{' '}
                 Non-financial test transaction (<code>{transaction.razorpayPaymentId || 'test'}</code>).
               </span>
               {transaction.state === 'Refund Processing' &&
-                (gatewayInfo?.devMockEnabled || gatewayInfo?.upiGatewayConfigured) &&
+                (gatewayInfo?.devMockEnabled ||
+                  gatewayInfo?.upiGatewayConfigured ||
+                  gatewayInfo?.razorpayConfigured) &&
                 (isCustomer || isAdmin) && (
                   <button
                     type="button"

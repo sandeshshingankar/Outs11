@@ -39,7 +39,7 @@ import {
   ModuleCategory,
   OpportunityItem,
 } from '@/lib/marketplace-data';
-import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
+import { RazorpayUxStage, startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
 
 export type CreateActionMode =
   | 'post_task'
@@ -105,8 +105,13 @@ export function CreateListingModal({
     devMockEnabled: false,
     mode: 'disabled',
   });
+  const [gatewayLoaded, setGatewayLoaded] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
+  const [paymentStatusBanner, setPaymentStatusBanner] = useState<{
+    stage: RazorpayUxStage | 'idle';
+    message: string;
+  }>({ stage: 'idle', message: '' });
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -118,6 +123,7 @@ export function CreateListingModal({
       setPendingListing(null);
       setPriceDetailsOpen(false);
       setErrorMsg('');
+      setPaymentStatusBanner({ stage: 'idle', message: '' });
 
       if (editItem) {
         const derivedMode: CreateActionMode =
@@ -190,10 +196,13 @@ export function CreateListingModal({
                 ? data.setupInstructions
                 : undefined,
             });
+            setGatewayLoaded(true);
           }
         }
       )
-      .catch(() => {});
+      .catch(() => {
+        if (active) setGatewayLoaded(true);
+      });
 
     return () => {
       active = false;
@@ -451,6 +460,67 @@ export function CreateListingModal({
     };
   };
 
+  const launchRazorpayCheckout = async (targetListing: OpportunityItem) => {
+    if (!user) return;
+    setErrorMsg('');
+    setPaymentStatusBanner({
+      stage: 'processing',
+      message: 'Payment processing — preparing Razorpay Test Mode checkout...',
+    });
+    try {
+      const outcome = await startRazorpayCheckoutFlow({
+        recordId: targetListing.id,
+        purpose: 'listing',
+        name: 'OUTS11',
+        description: targetListing.title,
+        prefill: { name: firstName, email: user.email || '' },
+        getIdToken: () => user.getIdToken(),
+        onAttemptFailed: (msg) => setErrorMsg(msg),
+        onStatusChange: (stage, message) => setPaymentStatusBanner({ stage, message }),
+      });
+
+      if (outcome.status !== 'verified') {
+        setErrorMsg(outcome.message);
+        return;
+      }
+
+      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+      await addDoc(collection(db, 'activities'), {
+        userId: uid,
+        listingId: targetListing.id,
+        title: targetListing.title.slice(0, 120),
+        category: targetListing.cat,
+        priceLabel: (targetListing.price || '₹0').slice(0, 30),
+        netLabel: (targetListing.net || targetListing.price || '₹0').slice(0, 30),
+        actionType: 'task_published',
+        status: 'active',
+        note: `Funded via ${outcome.data.mode} (${outcome.data.paymentId})${
+          outcome.data.isTestMode ? ' [TEST MODE]' : ''
+        }`.slice(0, 300),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      onPublished(
+        {
+          ...targetListing,
+          badgeLabel: outcome.data.isTestMode ? 'Test Mode • Tasks' : 'Campus • Tasks',
+          status: 'open',
+          isPublic: !outcome.data.isTestMode,
+          fundingStatus: outcome.data.fundingStatus,
+          fundingGateway: outcome.data.mode,
+          fundingOrderId: outcome.data.orderId,
+          fundingPaymentId: outcome.data.paymentId,
+        },
+        false
+      );
+      onClose();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `listings/${targetListing.id}`);
+      setErrorMsg('Could not publish task after payment. Your task is saved as a draft.');
+    }
+  };
+
   const handlePrimarySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
@@ -463,6 +533,31 @@ export function CreateListingModal({
     setSubmitting(true);
     setErrorMsg('');
     try {
+      let activeGateway = gatewayInfo;
+      if (!gatewayLoaded || gatewayInfo.mode === 'disabled') {
+        try {
+          const cfgRes = await fetch('/api/payments/config', { cache: 'no-store' });
+          if (cfgRes.ok) {
+            const cfgData = (await cfgRes.json()) as Partial<typeof gatewayInfo>;
+            activeGateway = {
+              configured: Boolean(cfgData.configured),
+              upiGatewayConfigured: Boolean(cfgData.upiGatewayConfigured),
+              razorpayConfigured: Boolean(cfgData.razorpayConfigured),
+              devMockEnabled: Boolean(cfgData.devMockEnabled),
+              mode: cfgData.mode || 'disabled',
+              message: cfgData.message,
+              setupInstructions: Array.isArray(cfgData.setupInstructions)
+                ? cfgData.setupInstructions
+                : undefined,
+            };
+            setGatewayInfo(activeGateway);
+            setGatewayLoaded(true);
+          }
+        } catch {
+          // Proceed with current state
+        }
+      }
+
       const saved = await persistListingRecord({
         asDraft: false,
         awaitingPayment: requiresPrePublicationPayment,
@@ -472,6 +567,9 @@ export function CreateListingModal({
       if (requiresPrePublicationPayment) {
         setPendingListing(saved);
         setView('checkout');
+        if (activeGateway.razorpayConfigured) {
+          await launchRazorpayCheckout(saved);
+        }
       } else {
         onPublished(saved, false);
         onClose();
@@ -566,97 +664,11 @@ export function CreateListingModal({
     }
   };
 
-  const handleRazorpayFallbackCheckout = async () => {
+  const handleRazorpayRetryCheckout = async () => {
     if (!pendingListing || !user || submitting || !gatewayInfo.razorpayConfigured) return;
     setSubmitting(true);
-    setErrorMsg('');
-
     try {
-      const idToken = await user.getIdToken();
-      const orderRes = await fetch('/api/payments/razorpay/order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          transactionId: pendingListing.id,
-          purpose: 'listing',
-        }),
-      });
-      const orderJson = (await orderRes.json()) as {
-        message?: string;
-        keyId?: string;
-        orderId?: string;
-        amountPaise?: number;
-        mode?: 'razorpay_test' | 'razorpay_live';
-      };
-      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-        setErrorMsg(orderJson.message || 'Could not start payment. Try again.');
-        return;
-      }
-      const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay) {
-        setErrorMsg('Could not load Razorpay Checkout.');
-        return;
-      }
-
-      const rzp = new window.Razorpay({
-        key: orderJson.keyId,
-        amount: orderJson.amountPaise,
-        currency: 'INR',
-        name: 'OUTS11',
-        description: pendingListing.title,
-        order_id: orderJson.orderId,
-        prefill: { name: firstName, email: user.email || '' },
-        handler: async (resp: RazorpayCheckoutResponse) => {
-          try {
-            const verifyRes = await fetch('/api/payments/razorpay/verify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify(resp),
-            });
-            const verifyJson = (await verifyRes.json()) as {
-              verified?: boolean;
-              message?: string;
-            };
-            if (!verifyRes.ok || !verifyJson.verified) {
-              setErrorMsg(verifyJson.message || 'Payment verification failed.');
-              return;
-            }
-            await updateDoc(doc(db, 'listings', pendingListing.id), {
-              status: 'open',
-              isPublic: true,
-              fundingStatus: 'verified',
-              fundingGateway: orderJson.mode || 'razorpay_test',
-              fundingOrderId: resp.razorpay_order_id,
-              fundingPaymentId: resp.razorpay_payment_id,
-              updatedAt: serverTimestamp(),
-            });
-            onPublished(
-              {
-                ...pendingListing,
-                badgeLabel: 'Campus • Tasks',
-                status: 'open',
-                isPublic: true,
-                fundingStatus: 'verified',
-                fundingGateway: orderJson.mode || 'razorpay_test',
-              },
-              false
-            );
-            onClose();
-          } catch {
-            setErrorMsg('Could not publish task after payment.');
-          }
-        },
-      });
-      rzp.open();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `listings/${pendingListing.id}`);
-      setErrorMsg('Payment could not be completed. Your task is saved as a draft.');
+      await launchRazorpayCheckout(pendingListing);
     } finally {
       setSubmitting(false);
     }
@@ -741,6 +753,27 @@ export function CreateListingModal({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {paymentStatusBanner.stage !== 'idle' && (
+          <div
+            className={`p-3 rounded-xl text-xs font-bold flex items-start gap-2 ${
+              paymentStatusBanner.stage === 'succeeded'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
+                : paymentStatusBanner.stage === 'pending_verification'
+                  ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                  : paymentStatusBanner.stage === 'processing'
+                    ? 'bg-brand-lavender/60 text-on-brand-lavender border border-brand-purple/30'
+                    : 'bg-warning-soft text-on-warning-soft border border-warning/40'
+            }`}
+          >
+            {paymentStatusBanner.stage === 'processing' ? (
+              <Loader2 className="w-4 h-4 shrink-0 mt-0.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            )}
+            <span>{paymentStatusBanner.message}</span>
           </div>
         )}
 
@@ -1137,26 +1170,50 @@ export function CreateListingModal({
                   onError={setErrorMsg}
                 />
               ) : gatewayInfo.razorpayConfigured ? (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void handleRazorpayFallbackCheckout()}
-                    className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
-                  >
-                    {submitting ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <CreditCard className="w-4 h-4" aria-hidden="true" />
-                    )}
-                    <span>Pay {formatInrFromPaise(pendingListing.customerTotalPaise)}</span>
-                  </button>
+                <div className="flex flex-col gap-2.5">
+                  {gatewayInfo.mode === 'razorpay_test' && (
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-col gap-1">
+                      <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wide">
+                        <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px]">
+                          TEST MODE
+                        </span>
+                        <span>Razorpay Test Mode Checkout</span>
+                      </span>
+                      <span className="text-[11px] font-medium">
+                        No real money is charged. Verified test tasks stay isolated from the public marketplace under My Posts.
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-xs text-light-on-surface-variant">
+                    {gatewayInfo.mode === 'razorpay_test'
+                      ? 'Supports PhonePe, Google Pay, Paytm, BHIM UPI, cards & netbanking in Razorpay Test Mode.'
+                      : 'Complete checkout via Razorpay (supports PhonePe, Google Pay, Paytm, BHIM UPI, cards & netbanking).'}
+                  </p>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleRazorpayRetryCheckout()}
+                      className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
+                    >
+                      {submitting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CreditCard className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {gatewayInfo.mode === 'razorpay_test'
+                          ? `Pay via Razorpay Test Mode (${formatInrFromPaise(pendingListing.customerTotalPaise)})`
+                          : `Pay via Razorpay (${formatInrFromPaise(pendingListing.customerTotalPaise)})`}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="p-4 rounded-2xl bg-warning-soft text-on-warning-soft text-xs flex flex-col gap-2 border border-warning/40">
                   <span className="font-bold">
                     {gatewayInfo.message ||
-                      'Live UPI Gateway credentials are not configured yet. Your task is saved as a draft.'}
+                      'Payments are currently unavailable. Your task is saved as a draft.'}
                   </span>
                   {gatewayInfo.setupInstructions && (
                     <div className="p-3 rounded-xl bg-light-surface-container text-light-on-surface border border-light-outline-variant flex flex-col gap-1">

@@ -1,10 +1,16 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { cleanEnvSecret } from '@/lib/payment-config';
+import {
+  applyRazorpayWebhookEvent,
+  RazorpayWebhookPayload,
+  verifyRazorpayWebhookSignature,
+} from '@/lib/razorpay-server';
+import { probeBackendFirestoreAccess } from '@/lib/server-auth';
 
-const processedWebhookIds = new Set<string>();
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+  const webhookSecret = cleanEnvSecret(process.env.RAZORPAY_WEBHOOK_SECRET);
   if (!webhookSecret) {
     return NextResponse.json(
       {
@@ -15,44 +21,78 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const signature = req.headers.get('x-razorpay-signature') || '';
+  const signature = (req.headers.get('x-razorpay-signature') || '').trim();
+  const eventId = (req.headers.get('x-razorpay-event-id') || '').trim();
   const rawBody = await req.text();
 
-  const expected = crypto
-    .createHmac('sha256', webhookSecret)
-    .update(rawBody)
-    .digest('hex');
-
-  const sigBuf = Buffer.from(signature, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return NextResponse.json({ error: 'INVALID_WEBHOOK_SIGNATURE' }, { status: 400 });
+  if (!verifyRazorpayWebhookSignature({ signature, rawBody, webhookSecret })) {
+    return NextResponse.json(
+      {
+        error: 'INVALID_WEBHOOK_SIGNATURE',
+        message: 'Razorpay webhook signature validation failed.',
+      },
+      { status: 400 }
+    );
   }
 
+  if (!eventId || eventId.length < 4 || eventId.length > 128 || !/^[a-zA-Z0-9_\-.:]+$/.test(eventId)) {
+    return NextResponse.json(
+      {
+        error: 'MISSING_EVENT_ID',
+        message: 'Valid x-razorpay-event-id header is required for persistent idempotency.',
+      },
+      { status: 400 }
+    );
+  }
+
+  let parsed: RazorpayWebhookPayload;
   try {
-    const event = JSON.parse(rawBody) as {
-      event?: string;
-      payload?: {
-        payment?: { entity?: { id?: string; order_id?: string; status?: string } };
-        refund?: { entity?: { id?: string; payment_id?: string; status?: string } };
-      };
-    };
-
-    const eventKey = `${event.event || 'unknown'}:${
-      event.payload?.payment?.entity?.id || event.payload?.refund?.entity?.id || ''
-    }`;
-
-    if (processedWebhookIds.has(eventKey)) {
-      return NextResponse.json({ status: 'already_processed', eventKey });
-    }
-    processedWebhookIds.add(eventKey);
-
-    return NextResponse.json({
-      status: 'accepted',
-      event: event.event,
-      eventKey,
-    });
+    parsed = JSON.parse(rawBody) as RazorpayWebhookPayload;
   } catch {
-    return NextResponse.json({ error: 'INVALID_JSON' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'INVALID_JSON', message: 'Webhook body must be valid JSON.' },
+      { status: 400 }
+    );
+  }
+
+  const allowLive = cleanEnvSecret(process.env.OUTS11_ALLOW_LIVE_PAYMENTS) === 'true';
+
+  try {
+    const result = await applyRazorpayWebhookEvent({
+      eventId,
+      parsed,
+      allowLive,
+    });
+
+    const backendDbAccess = await probeBackendFirestoreAccess();
+
+    return NextResponse.json(
+      {
+        status: result.status,
+        duplicate: result.duplicate,
+        eventId: result.eventId,
+        event: result.event,
+        orderId: result.orderId,
+        orderState: result.orderState,
+        refundedAmountPaise: result.refundedAmountPaise,
+        ledgerPersisted: result.status === 'accepted' || result.status === 'already_processed',
+        firestoreSynced: false,
+        firestoreSyncBlocked: !backendDbAccess.available,
+        firestoreBlocker: backendDbAccess.available
+          ? 'ADMIN_SDK_UNCONFIGURED'
+          : backendDbAccess.reason,
+        error: result.error,
+        message: result.message,
+      },
+      { status: result.httpStatus }
+    );
+  } catch {
+    return NextResponse.json(
+      {
+        error: 'WEBHOOK_PROCESSING_ERROR',
+        message: 'Could not atomically process webhook event.',
+      },
+      { status: 500 }
+    );
   }
 }

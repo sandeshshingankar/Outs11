@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -14,13 +14,16 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CampusImage } from '@/components/CampusImage';
-import { formatFirebaseAuthError, useFirebase } from '@/components/FirebaseProvider';
+import { useFirebase } from '@/components/FirebaseProvider';
+import { AuthFlowError } from '@/lib/auth-errors';
 import { POLICY_SUMMARIES, STITCH_IMAGES } from '@/lib/marketplace-data';
 
 function getSafeRedirect(raw: string | null): string | null {
   if (!raw) return null;
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
-  return null;
+  if (!raw.startsWith('/') || raw.startsWith('//')) return null;
+  const pathOnly = raw.split('?')[0];
+  if (pathOnly === '/login' || pathOnly === '/register') return null;
+  return raw;
 }
 
 function RegisterFormContent() {
@@ -30,8 +33,19 @@ function RegisterFormContent() {
     getSafeRedirect(searchParams.get('next')) ||
     getSafeRedirect(searchParams.get('redirect'));
 
-  const { user, authReady, profile, signInGoogle, registerEmail, reloadCurrentUser, resendVerificationEmail } =
-    useFirebase();
+  const {
+    user,
+    authReady,
+    isEmailVerified,
+    profile,
+    signInGoogle,
+    registerEmail,
+    reloadCurrentUser,
+    resendVerificationEmail,
+    logOut,
+    reportAuthError,
+    clearAuthError,
+  } = useFirebase();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -44,11 +58,14 @@ function RegisterFormContent() {
     pwd: false,
     agree: false,
   });
-  const [authError, setAuthError] = useState('');
   const [verifyNotice, setVerifyNotice] = useState('');
+  const [verifyBusy, setVerifyBusy] = useState<'idle' | 'checking' | 'resending'>('idle');
   const [loadingState, setLoadingState] = useState<'idle' | 'submitting' | 'done'>('idle');
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [slowNetworkHint, setSlowNetworkHint] = useState(false);
   const [policyModal, setPolicyModal] = useState<keyof typeof POLICY_SUMMARIES | null>(null);
+
+  const hasNavigatedRef = useRef(false);
 
   const getStrength = (val: string) => {
     if (!val) return { label: 'Min 8 characters', cls: 'text-light-on-surface-variant' };
@@ -61,6 +78,8 @@ function RegisterFormContent() {
 
   const routeAfterAuth = useCallback(
     (needsOnboarding: boolean) => {
+      if (hasNavigatedRef.current) return;
+      hasNavigatedRef.current = true;
       if (needsOnboarding) {
         router.push(nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : '/onboarding');
       } else {
@@ -71,29 +90,73 @@ function RegisterFormContent() {
   );
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !profile) return;
+    if (!authReady || !user || !isEmailVerified || !profile) return;
     routeAfterAuth(profile.goals.length === 0 || !profile.verified18Plus);
-  }, [authReady, user, profile, routeAfterAuth]);
+  }, [authReady, user, isEmailVerified, profile, routeAfterAuth]);
+
+  const isAnyBusy =
+    loadingState === 'submitting' || googleLoading || verifyBusy !== 'idle';
+
+  useEffect(() => {
+    if (!isAnyBusy) {
+      const clearTimer = window.setTimeout(() => setSlowNetworkHint(false), 0);
+      return () => window.clearTimeout(clearTimer);
+    }
+    const slowTimer = window.setTimeout(() => setSlowNetworkHint(true), 4000);
+    return () => window.clearTimeout(slowTimer);
+  }, [isAnyBusy]);
 
   const handleGoogleSignup = async () => {
-    setAuthError('');
+    clearAuthError();
     setVerifyNotice('');
     setGoogleLoading(true);
     try {
       const res = await signInGoogle({
         confirm18Plus: agreed,
-        preferRedirectOnBlock: true,
+        preferRedirectOnBlock: false,
       });
       routeAfterAuth(res.isNewUser);
-    } catch (err) {
-      setAuthError(formatFirebaseAuthError(err));
+    } catch {
+      // AuthErrorDialog already triggered by signInGoogle
       setGoogleLoading(false);
+    }
+  };
+
+  const handleCheckVerified = async () => {
+    clearAuthError();
+    setVerifyBusy('checking');
+    try {
+      const ok = await reloadCurrentUser();
+      if (ok) {
+        routeAfterAuth(true);
+      } else {
+        reportAuthError(new AuthFlowError('email_unverified'), 'verify');
+      }
+    } catch (err) {
+      reportAuthError(err, 'verify');
+    } finally {
+      setVerifyBusy('idle');
+    }
+  };
+
+  const handleResendVerification = async () => {
+    clearAuthError();
+    setVerifyBusy('resending');
+    try {
+      await resendVerificationEmail();
+      setVerifyNotice(
+        `Verification link resent to ${user?.email || email.trim() || 'your email'}. Check spam or promotions too.`
+      );
+    } catch (err) {
+      reportAuthError(err, 'resend');
+    } finally {
+      setVerifyBusy('idle');
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
+    clearAuthError();
     setVerifyNotice('');
 
     const nextErrors = {
@@ -110,27 +173,31 @@ function RegisterFormContent() {
 
     setLoadingState('submitting');
     try {
-      const { user, verificationSent } = await registerEmail({
+      const { user: createdUser, verificationSent } = await registerEmail({
         fullName,
         email,
         password,
         confirm18Plus: agreed,
       });
       setLoadingState('done');
-      if (user.emailVerified) {
+      if (createdUser.emailVerified) {
         routeAfterAuth(true);
       } else {
         setVerifyNotice(
           verificationSent
-            ? `Verification link sent to ${email.trim()}. Click the link in your inbox, then tap "Continue" below. Note: Google Sign-In works immediately without waiting for email links.`
+            ? `Verification link sent to ${email.trim()}. Click the link in your inbox, then tap "I Verified — Continue" below. Note: Google Sign-In works immediately without waiting for email links.`
             : 'Account created. Please verify your email before continuing.'
         );
       }
     } catch (err) {
       setLoadingState('idle');
-      setAuthError(formatFirebaseAuthError(err));
+      reportAuthError(err, 'register');
     }
   };
+
+  const hasUnverifiedSession = Boolean(authReady && user && !isEmailVerified);
+  const showVerificationBox = Boolean(verifyNotice || hasUnverifiedSession);
+  const verificationEmailLabel = user?.email || email.trim();
 
   return (
     <>
@@ -166,42 +233,41 @@ function RegisterFormContent() {
           <span className="h-px flex-1 bg-light-outline-variant" />
         </div>
 
-        {authError && (
-          <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold">
-            {authError}
-          </div>
-        )}
-
-        {verifyNotice && (
+        {showVerificationBox && (
           <div className="p-3.5 rounded-xl bg-brand-lavender text-on-brand-lavender text-xs font-bold flex flex-col gap-2">
             <div className="flex items-start gap-2">
               <MailCheck className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{verifyNotice}</span>
+              <span>
+                {verifyNotice ||
+                  `Your account${verificationEmailLabel ? ` (${verificationEmailLabel})` : ''} is waiting for email verification. Click the verification link in your inbox, then tap Continue below.`}
+              </span>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  reloadCurrentUser().then((ok) => {
-                    if (ok) routeAfterAuth(true);
-                    else setAuthError('Email not verified yet. Check your inbox and click the link.');
-                  })
-                }
-                className="px-3 py-1 rounded-full bg-brand-purple text-on-brand-purple text-[11px] font-bold cursor-pointer"
+                disabled={verifyBusy !== 'idle'}
+                onClick={handleCheckVerified}
+                className="min-h-[36px] px-3 py-1 rounded-full bg-brand-purple text-on-brand-purple text-[11px] font-bold cursor-pointer disabled:opacity-60"
               >
-                I Verified — Continue
+                {verifyBusy === 'checking' ? 'Checking...' : 'I Verified — Continue'}
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  resendVerificationEmail()
-                    .then(() => setVerifyNotice('Verification email resent!'))
-                    .catch((err) => setAuthError(formatFirebaseAuthError(err)))
-                }
-                className="px-3 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold cursor-pointer"
+                disabled={verifyBusy !== 'idle'}
+                onClick={handleResendVerification}
+                className="min-h-[36px] px-3 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold cursor-pointer disabled:opacity-60"
               >
-                Resend Link
+                {verifyBusy === 'resending' ? 'Sending...' : 'Resend Link'}
               </button>
+              {hasUnverifiedSession && (
+                <button
+                  type="button"
+                  onClick={() => void logOut()}
+                  className="min-h-[36px] px-3 py-1 rounded-full text-[11px] font-bold text-light-on-surface-variant hover:underline cursor-pointer"
+                >
+                  Use different email
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -283,21 +349,25 @@ function RegisterFormContent() {
             />
             <span>
               I confirm I am 18+ and agree to the{' '}
-              <button
-                type="button"
-                onClick={() => setPolicyModal('fees')}
-                className="text-brand-purple font-semibold hover:underline cursor-pointer"
+              <Link
+                href="/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="text-brand-purple font-semibold hover:underline"
               >
                 Terms
-              </button>
+              </Link>
               ,{' '}
-              <button
-                type="button"
-                onClick={() => setPolicyModal('privacy')}
-                className="text-brand-purple font-semibold hover:underline cursor-pointer"
+              <Link
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="text-brand-purple font-semibold hover:underline"
               >
                 Privacy Policy
-              </button>
+              </Link>
               , and{' '}
               <button
                 type="button"
@@ -325,7 +395,7 @@ function RegisterFormContent() {
                 ? 'Creating account...'
                 : loadingState === 'done'
                   ? 'Account created'
-                  : 'Start My Campus Journey'}
+                  : 'Sign Up'}
             </span>
             {loadingState === 'submitting' ? (
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -336,6 +406,12 @@ function RegisterFormContent() {
               />
             )}
           </button>
+
+          {slowNetworkHint && isAnyBusy && (
+            <p className="text-xs font-medium text-light-on-surface-variant text-center">
+              Taking longer than usual — slow connections can take a few extra seconds.
+            </p>
+          )}
         </form>
 
         <div className="pt-4 border-t border-light-outline-variant flex items-center justify-between text-sm">
@@ -344,7 +420,7 @@ function RegisterFormContent() {
             href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : '/login'}
             className="font-bold text-brand-purple hover:underline inline-flex items-center gap-1"
           >
-            <span>Unlock My Campus</span>
+            <span>Log In</span>
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
         </div>
@@ -467,7 +543,7 @@ export default function RegisterPage() {
 
         <div className="flex items-center justify-between gap-4 text-sm text-brand-lavender border-t border-brand-lavender/30 pt-4">
           <span>Minimal data collected</span>
-          <span className="font-bold text-xs">DPDP 2023 aligned privacy</span>
+          <span className="font-bold text-xs">Verified student access</span>
         </div>
       </aside>
 

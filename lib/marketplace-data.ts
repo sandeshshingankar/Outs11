@@ -666,11 +666,11 @@ export const POLICY_SUMMARIES: Record<
     ],
   },
   privacy: {
-    title: 'Privacy (DPDP Act 2023 Aligned)',
+    title: 'Privacy & Data Practices',
     points: [
       'Only essential profile details are stored with your 18+ consent.',
-      'Public photos strip EXIF location metadata automatically; chat and dispute files stay private.',
-      'You can update your profile or request support anytime.',
+      'Public photos strip EXIF location metadata automatically; chat, dispute, and callback details stay restricted.',
+      'You can update your profile or request deletion via sandesh.shingakar@nmiet.edu.in or /contact#support.',
     ],
   },
   grievance: {

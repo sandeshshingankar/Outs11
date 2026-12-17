@@ -1,0 +1,142 @@
+Update the existing OUTS11 project in place. Use the provided component and two Firestore rule blocks below. Do not publish, change billing or enable payments. Preserve all current work, other pages, authentication, payment safeguards and existing database. Do not replace the whole contact page or whole rules file. No new packages.
+
+1. Add components/SupportDesk.tsx using the code below. Match the existing Firebase client imports and useFirebase context if different. Render <SupportDesk/> visibly on /contact below the intro, keeping the existing email and both existing team members. Identify Sandesh Shinganakar as Grievance Officer and link only sandesh.shingakar@nmiet.edu.in for support. Do not add public personal mobile numbers, a fictional address, legal entity, or new public team names. Keep an obvious public email fallback for signed-out and login-blocked users. Add a /contact#support link to the verified admin dashboard and footer. Link to /contact#support in the policies. Admin opens the queue manually. Do not claim that an email was sent, a call happened or compliance was certified.
+2. Merge just the additional rules below into the existing named database rules under match /databases/{database}/documents. Confirm isVerifiedUser() checks verified Firebase email, and isAdmin() uses the existing trusted admin check. Never grant admin access based on a form or profile field. Check for broader allow rules that would expose support documents. Do not overwrite any production rules or deploy rules to a different database. If unable to apply scoped rules safely, stage the changes and tell me exactly which rules must be merged in Firebase for this named database before Republish. Never turn on public read/write or test mode.
+3. Update Privacy and Terms to accurately explain verified account ID, support message, timestamps, reply, ticket ID, access by requester and authorised support staff, callback consent, preferred time, number field cleared when resolved, and deletion requests via college email. Remove unsupported certification claims like DPDP aligned. No sensitive documents in tickets. The response times are operational targets, urgent cases may have shorter legal deadlines. Do not call this legally compliant.
+4. Test build, mobile view, login-blocked email fallback, complaint, request callback, save and track ticket, no consent, admin reply, direct access denied for unrelated users, resolved phone clearing and permission errors. Use only dummy data in emulator. Make no real calls and do not send mail. Clearly report tests actually run, anything left manual, and whether the correct named database rules are active. If no backend access, show a clear error and no fake ticket. Wait for my review before publishing.
+
+FILE components/SupportDesk.tsx
+'use client';
+import {useState, type FormEvent} from 'react';
+import {collection, doc, getDocFromServer, getDocsFromServer, limit, orderBy, query, serverTimestamp, startAfter, updateDoc, writeBatch, type QueryDocumentSnapshot} from 'firebase/firestore';
+import {useFirebase} from '@/components/FirebaseProvider';
+import {db} from '@/lib/firebase';
+
+type Ticket = {id:string; kind:string; message:string; status:string; reply:string; phone:string; slot:string; createdAt:{toDate:()=>Date}};
+const field='block w-full border rounded-xl px-3 py-2 my-2 bg-white text-slate-900';
+const button='bg-brand-midnight text-white rounded-full px-5 py-3 text-sm font-bold disabled:opacity-50';
+const mail='sandesh.shingakar@nmiet.edu.in';
+function readTicket(s:QueryDocumentSnapshot){return {...s.data(),id:s.id} as Ticket}
+
+export default function SupportDesk(){
+  const {user,isAdmin}=useFirebase();
+  return <section id="support" className="mt-6 rounded-3xl p-5 sm:p-8 bg-white border border-light-outline text-slate-900">
+    <h2 className="text-2xl font-bold">Complaints and callbacks</h2>
+    <p className="my-3">Grievance Officer — Sandesh Shinganakar · <a className="underline break-all" href={'mailto:'+mail}>{mail}</a></p>
+    <p className="text-sm">We aim to acknowledge complaints within 24 hours and resolve them within seven days. Report urgent safety issues immediately. Never share passwords, OTPs, PAN, identity documents or bank details.</p>
+    {user?.emailVerified ? <Desk key={user.uid+String(isAdmin)} uid={user.uid} admin={isAdmin}/> :
+    <p className="mt-4"><a className="font-bold underline" href="/login?next=%2Fcontact">Log in with a verified account</a> to submit or track a ticket. Can't sign in? <a className="underline" href={'mailto:'+mail+'?subject=OUTS11%20support'}>Email support</a> directly. Email requests are handled manually.</p>}
+  </section>
+}
+function Desk({uid,admin}:{uid:string;admin:boolean}){
+ const [call,setCall]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ const [items,setItems]=useState<Ticket[]>([]),[code,setCode]=useState('');
+ const [cursor,setCursor]=useState<QueryDocumentSnapshot>();
+ const tickets=collection(db,'supportTickets');
+ async function run(fn:()=>Promise<void>,failure:string){
+   if(busy)return;
+   setBusy(true);setNotice('');
+   try{await fn()}catch{setNotice(failure)}finally{setBusy(false)}
+ }
+ function send(e:FormEvent<HTMLFormElement>){
+   e.preventDefault();
+   const form=e.currentTarget,f=new FormData(form),message=String(f.get('message')).trim();
+   if(message.length<5){setNotice('Please describe the issue in at least five characters.');return}
+   void run(async()=>{
+     const id='OUT-'+doc(tickets).id, batch=writeBatch(db);
+     batch.set(doc(tickets,id),{owner:uid,kind:call?'Callback':'Complaint',message,consent:call&&f.has('consent'),phone:call?String(f.get('phone')):'',slot:call?String(f.get('slot')):'',status:'Received',reply:'',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+     batch.set(doc(db,'supportLimits',uid),{at:serverTimestamp(),ticket:id});
+     await batch.commit();
+     setItems([]);setCursor(undefined);setCode(id);form.reset();setCall(false);
+     setNotice('Received — '+id+' · Save this number to track your request. Your copy — '+message);
+   },'Could not save the request. Wait at least one minute between requests. If the problem continues, email support.')
+ }
+ function track(e:FormEvent){
+   e.preventDefault();setItems([]);setCursor(undefined);
+   void run(async()=>{
+     if(!/^OUT-[a-zA-Z0-9]{20}$/.test(code.trim()))throw Error();
+     const snap=await getDocFromServer(doc(tickets,code.trim()));if(!snap.exists())throw Error();
+     setItems([readTicket(snap)]);
+   },'Unable to open this ticket. Check the number, account and connection.')
+ }
+ function list(next=false){
+   void run(async()=>{
+     const q=query(tickets,orderBy('createdAt','desc'),...(next&&cursor?[startAfter(cursor)]:[]),limit(25));
+     const result=await getDocsFromServer(q);
+     setItems(result.docs.map(readTicket));setCursor(result.size===25?result.docs[24]:undefined);
+     if(result.empty)setNotice('No more tickets.');
+   },'Could not load the support queue.')
+ }
+ function update(e:FormEvent<HTMLFormElement>,id:string){
+   e.preventDefault();const f=new FormData(e.currentTarget),status=String(f.get('status')),reply=String(f.get('reply')).trim();
+   void run(async()=>{
+     if(reply.length<2)throw Error();
+     const patch={status,reply,...(status==='Resolved'?{phone:'',slot:''}:{})};
+     await updateDoc(doc(tickets,id),{...patch,updatedAt:serverTimestamp()});
+     setItems(old=>old.map(t=>t.id===id?{...t,...patch}:t));setNotice('Updated '+id);
+   },'Could not update this ticket. Check the reply and reload the queue.')
+ }
+ return <div>
+ <form onSubmit={send} className="my-5">
+   <fieldset disabled={busy}>
+   <label>Request type<select className={field} value={call?'Callback':'Complaint'} onChange={e=>setCall(e.target.value==='Callback')}><option>Complaint</option><option>Callback</option></select></label>
+   <label>What happened, and how can we help?<textarea name="message" className={field} required minLength={5} maxLength={1000}/></label>
+   {call&&<><label>Indian mobile number (+91)<input required name="phone" className={field} type="tel" pattern="[6-9][0-9]{9}" maxLength={10}/></label>
+   <label>Preferred time (IST, subject to availability)<select name="slot" className={field}><option>10am–1pm</option><option>1pm–5pm</option><option>5pm–7pm</option></select></label>
+   <label className="block mb-3"><input required type="checkbox" name="consent"/> I agree to a support call about this request. The support team will use this number only for this callback and clear the number field on resolution.</label></>}
+   <button className={button}>{busy?'Please wait…':call?'Request a call':'File complaint'}</button>
+   </fieldset>
+ </form>
+ <p role="status" className="font-bold break-words whitespace-pre-wrap bg-brand-lavender rounded-xl empty:hidden p-3">{notice}</p>
+ <form onSubmit={track} className="my-5"><label>Ticket number<input className={field} required value={code} onChange={e=>setCode(e.target.value)} placeholder="OUT-…" autoCapitalize="none"/></label>
+ <button className={button} disabled={busy}>Track request</button></form>
+ {admin&&<div className="flex flex-wrap gap-3"><button disabled={busy} className={button} onClick={()=>list()}>Support queue</button>{cursor&&<button disabled={busy} onClick={()=>list(true)}>Older tickets</button>}</div>}
+ {items.map(t=><article key={t.id} className="border-t mt-4 pt-4 break-words">
+ <h3 className="font-bold">{t.kind} · {t.status} · {t.id}</h3>
+ <small>{t.createdAt.toDate().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</small>
+ <p className="my-2 whitespace-pre-wrap">{t.message}</p>
+ {admin&&t.phone&&<p>+91 {t.phone} · {t.slot} IST</p>}
+ {t.reply&&<p className="font-semibold">Response — {t.reply}</p>}
+ {admin&&t.status!=='Resolved'&&<form onSubmit={e=>update(e,t.id)}>
+ <label>Status<select className={field} name="status"><option>Reviewing</option><option>Resolved</option></select></label>
+ <label>Response visible to the requester<input className={field} required minLength={2} maxLength={500} name="reply" defaultValue={t.reply}/></label>
+ <button className={button} disabled={busy}>Save response</button></form>}
+ </article>)}
+ </div>
+}
+END COMPONENT. ADDITIONAL FIRESTORE RULES ONLY
+    // OUTS11 support. Insert inside match /databases/{database}/documents.
+    match /supportLimits/{uid} {
+      allow create, update: if isVerifiedUser() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['at','ticket'])
+        && request.resource.data.at == request.time
+        && request.resource.data.ticket.matches('^OUT-[A-Za-z0-9]{20}$')
+        && (resource == null || request.time >= resource.data.at + duration.value(60,'s'))
+        && getAfter(/databases/$(database)/documents/supportTickets/$(request.resource.data.ticket)).data.owner == uid
+        && getAfter(/databases/$(database)/documents/supportTickets/$(request.resource.data.ticket)).data.createdAt == request.time;
+    }
+    match /supportTickets/{id} {
+      function validTicket(d) {
+        return d.keys().hasOnly(['owner','kind','message','phone','slot','consent','status','createdAt','updatedAt','reply'])
+          && d.owner == request.auth.uid && d.createdAt == request.time && d.updatedAt == request.time
+          && d.status == 'Received' && d.reply == ''
+          && d.message is string && d.message.size() >= 5 && d.message.size() <= 1000
+          && ((d.kind == 'Complaint' && d.phone == '' && d.slot == '' && d.consent == false)
+          || (d.kind == 'Callback' && d.phone.matches('^[6-9][0-9]{9}$')
+          && d.slot in ['10am–1pm','1pm–5pm','5pm–7pm'] && d.consent == true));
+      }
+      allow create: if isVerifiedUser() && id.matches('^OUT-[A-Za-z0-9]{20}$')
+        && validTicket(request.resource.data)
+        && getAfter(/databases/$(database)/documents/supportLimits/$(request.auth.uid)).data.at == request.time
+        && getAfter(/databases/$(database)/documents/supportLimits/$(request.auth.uid)).data.ticket == id;
+      allow get: if isVerifiedUser() && (resource.data.owner == request.auth.uid || isAdmin());
+      allow list: if isAdmin() && request.query.limit <= 25;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reply','updatedAt','phone','slot'])
+        && request.resource.data.status in ['Reviewing','Resolved']
+        && resource.data.status != 'Resolved'
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.reply is string && request.resource.data.reply.size() >= 2 && request.resource.data.reply.size() <= 500
+        && ((request.resource.data.status == 'Resolved' && request.resource.data.phone == '' && request.resource.data.slot == '')
+        || (request.resource.data.status == 'Reviewing' && request.resource.data.phone == resource.data.phone && request.resource.data.slot == resource.data.slot));
+    }

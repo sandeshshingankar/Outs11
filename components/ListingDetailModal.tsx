@@ -53,7 +53,7 @@ import {
   TransactionRecord,
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
-import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
+import { RazorpayUxStage, startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
 
 interface ListingDetailModalProps {
   item: OpportunityItem | null;
@@ -88,6 +88,10 @@ export function ListingDetailModal({
   const [appAttachments, setAppAttachments] = useState<UploadedAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [paymentStage, setPaymentStage] = useState<{
+    stage: RazorpayUxStage | 'refund_processing' | 'refund_completed' | 'idle';
+    message: string;
+  }>({ stage: 'idle', message: '' });
 
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
@@ -113,6 +117,8 @@ export function ListingDetailModal({
     devMockEnabled: false,
     mode: 'disabled',
   });
+  const [gatewayLoaded, setGatewayLoaded] = useState(false);
+  const [gatewayLoaded, setGatewayLoaded] = useState(false);
 
   const isOwner = Boolean(user && item && !item.isSample && item.ownerId === user.uid);
 
@@ -164,10 +170,13 @@ export function ListingDetailModal({
                 ? data.setupInstructions
                 : undefined,
             });
+            setGatewayLoaded(true);
           }
         }
       )
-      .catch(() => {});
+      .catch(() => {
+        if (active) setGatewayLoaded(true);
+      });
 
     if (!user || item.isSample) {
       return () => {
@@ -302,90 +311,93 @@ export function ListingDetailModal({
 
   const handlePayUnpaidTask = async () => {
     if (!user || !isOwner || submitting) return;
-    if (gatewayInfo.upiGatewayConfigured || gatewayInfo.devMockEnabled) {
-      setShowUpiCheckout(true);
-      setErrorMsg('');
-      return;
-    }
-
-    if (!gatewayInfo.razorpayConfigured) {
-      setShowUpiCheckout(true);
-      setErrorMsg(
-        gatewayInfo.message ||
-          'Live UPI Gateway credentials are not configured yet. Your task stays saved as a draft.'
-      );
-      return;
-    }
-
     setSubmitting(true);
     setErrorMsg('');
+
     try {
-      const idToken = await user.getIdToken();
-      const orderRes = await fetch('/api/payments/razorpay/order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ transactionId: item.id, purpose: 'listing' }),
+      let activeGateway = gatewayInfo;
+      if (!gatewayLoaded || gatewayInfo.mode === 'disabled') {
+        try {
+          const cfgRes = await fetch('/api/payments/config', { cache: 'no-store' });
+          if (cfgRes.ok) {
+            const cfgData = (await cfgRes.json()) as Partial<typeof gatewayInfo>;
+            activeGateway = {
+              configured: Boolean(cfgData.configured),
+              upiGatewayConfigured: Boolean(cfgData.upiGatewayConfigured),
+              razorpayConfigured: Boolean(cfgData.razorpayConfigured),
+              devMockEnabled: Boolean(cfgData.devMockEnabled),
+              mode: cfgData.mode || 'disabled',
+              message: cfgData.message,
+              setupInstructions: Array.isArray(cfgData.setupInstructions)
+                ? cfgData.setupInstructions
+                : undefined,
+            };
+            setGatewayInfo(activeGateway);
+            setGatewayLoaded(true);
+          }
+        } catch {
+          // Proceed with loaded state
+        }
+      }
+
+      if (activeGateway.upiGatewayConfigured || activeGateway.devMockEnabled) {
+        setShowUpiCheckout(true);
+        return;
+      }
+
+      if (!activeGateway.razorpayConfigured) {
+        setShowUpiCheckout(true);
+        setErrorMsg(
+          activeGateway.message ||
+            'Payments are currently unavailable. Your task stays saved as a draft.'
+        );
+        return;
+      }
+
+      setPaymentStage({
+        stage: 'processing',
+        message: 'Payment processing — preparing Razorpay Test Mode checkout...',
       });
-      const orderJson = (await orderRes.json()) as {
-        message?: string;
-        keyId?: string;
-        orderId?: string;
-        amountPaise?: number;
-        mode?: 'razorpay_test' | 'razorpay_live';
-      };
-      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-        setErrorMsg(orderJson.message || 'Could not start payment.');
-        return;
-      }
-      const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay) {
-        setErrorMsg('Could not load Razorpay Checkout.');
-        return;
-      }
-      const rzp = new window.Razorpay({
-        key: orderJson.keyId,
-        amount: orderJson.amountPaise,
-        currency: 'INR',
+      const outcome = await startRazorpayCheckoutFlow({
+        recordId: item.id,
+        purpose: 'listing',
         name: 'OUTS11',
         description: item.title,
-        order_id: orderJson.orderId,
         prefill: { name: firstName, email: user.email || '' },
-        handler: async (resp: RazorpayCheckoutResponse) => {
-          try {
-            const verifyRes = await fetch('/api/payments/razorpay/verify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify(resp),
-            });
-            const verifyJson = (await verifyRes.json()) as { verified?: boolean };
-            if (!verifyRes.ok || !verifyJson.verified) {
-              setErrorMsg('Payment verification failed.');
-              return;
-            }
-            await updateDoc(doc(db, 'listings', item.id), {
-              status: 'open',
-              isPublic: true,
-              fundingStatus: 'verified',
-              fundingGateway: orderJson.mode || 'razorpay_test',
-              fundingOrderId: resp.razorpay_order_id,
-              fundingPaymentId: resp.razorpay_payment_id,
-              updatedAt: serverTimestamp(),
-            });
-            onListingUpdated();
-            onToast('Task paid and published ✓');
-            onClose();
-          } catch {
-            setErrorMsg('Could not publish task.');
-          }
-        },
+        getIdToken: () => user.getIdToken(),
+        onAttemptFailed: (msg) => setErrorMsg(msg),
+        onStatusChange: (stage, message) => setPaymentStage({ stage, message }),
       });
-      rzp.open();
+
+      if (outcome.status !== 'verified') {
+        setErrorMsg(outcome.message);
+        return;
+      }
+
+      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+      await addDoc(collection(db, 'activities'), {
+        userId: uid,
+        listingId: item.id,
+        title: item.title.slice(0, 120),
+        category: item.cat,
+        priceLabel: (item.price || '₹0').slice(0, 30),
+        netLabel: (item.net || item.price || '₹0').slice(0, 30),
+        actionType: 'task_published',
+        status: 'active',
+        note: `Funded via ${outcome.data.mode} (${outcome.data.paymentId})${
+          outcome.data.isTestMode ? ' [TEST MODE]' : ''
+        }`.slice(0, 300),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      onListingUpdated();
+      onToast(
+        outcome.data.isTestMode
+          ? 'Test payment successful ✓ Task saved in isolated Test Mode.'
+          : 'Task paid and published ✓'
+      );
+      onClose();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `listings/${item.id}`);
       setErrorMsg('Payment failed. Please try again.');
@@ -651,6 +663,10 @@ export function ListingDetailModal({
 
     setSubmitting(true);
     setErrorMsg('');
+    setPaymentStage({
+      stage: 'refund_processing',
+      message: 'Refund processing — contacting OUTS11 payment server...',
+    });
     const effectiveReason = (cancelReason.trim() || 'Cancelled by task owner').slice(0, 300);
 
     try {
@@ -669,12 +685,24 @@ export function ListingDetailModal({
         error?: string;
         message?: string;
         wasFunded?: boolean;
+        orderState?: string;
         nextFundingStatus?: OpportunityItem['fundingStatus'];
       };
 
       if (!cancelRes.ok || !cancelJson.allowed) {
+        setPaymentStage({ stage: 'failed', message: cancelJson.message || 'Refund failed.' });
         setErrorMsg(cancelJson.message || 'Could not cancel this task.');
         return;
+      }
+
+      if (cancelJson.wasFunded) {
+        setPaymentStage({
+          stage: cancelJson.orderState === 'REFUNDED' ? 'refund_completed' : 'refund_processing',
+          message:
+            cancelJson.orderState === 'REFUNDED'
+              ? 'Refund completed ✓ Full ₹0-fee refund issued.'
+              : 'Refund processing — Razorpay will finalize shortly.',
+        });
       }
 
       await updateDoc(doc(db, 'listings', item.id), {
@@ -708,6 +736,13 @@ export function ListingDetailModal({
       onClose();
     } catch (err) {
       console.error('[OUTS11 Task Cancel]', err);
+      const isNet = err instanceof TypeError;
+      setPaymentStage({
+        stage: isNet ? 'network_error' : 'failed',
+        message: isNet
+          ? 'Network error while requesting cancellation refund.'
+          : getFriendlyFirestoreMessage(err),
+      });
       setErrorMsg(getFriendlyFirestoreMessage(err));
     } finally {
       setSubmitting(false);
@@ -976,17 +1011,30 @@ export function ListingDetailModal({
           )}
         </div>
 
+        {item.fundingGateway === 'razorpay_test' && item.status !== 'cancelled' && (
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-center justify-between gap-2">
+            <span className="font-bold">
+              <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] mr-1.5 uppercase">
+                TEST MODE
+              </span>
+              Isolated Razorpay Test Mode task (not visible on public marketplace).
+            </span>
+          </div>
+        )}
+
         {item.status === 'cancelled' && (
           <div className="p-4 rounded-2xl bg-error-soft/50 border border-error/40 text-xs font-bold text-on-error-soft flex flex-col gap-1">
             <span>
               {item.fundingStatus === 'dev_mock_refunded'
                 ? 'Task Cancelled · Development Simulation Refunded (₹0 fee; Not real money)'
                 : item.fundingStatus === 'sandbox_refunded'
-                  ? 'Task Cancelled · UPI Sandbox Refund Recorded (₹0 fee)'
+                  ? item.fundingGateway === 'razorpay_test'
+                    ? 'Task Cancelled · TEST MODE Refund Completed (₹0 fee)'
+                    : 'Task Cancelled · Sandbox Refund Completed (₹0 fee)'
                   : item.fundingStatus === 'refund_processing'
-                    ? 'Task Cancelled · Full Refund Processing (₹0 cancellation fee)'
+                    ? 'Task Cancelled · Refund Processing (₹0 cancellation fee)'
                     : item.fundingStatus === 'refunded'
-                      ? 'Task Cancelled · Full Refund Completed (₹0 cancellation fee)'
+                      ? 'Task Cancelled · Refund Completed (₹0 cancellation fee)'
                       : 'Task Cancelled · Removed from marketplace (₹0 fee)'}
             </span>
             <span className="text-[11px] font-medium text-light-on-surface-variant">
@@ -995,13 +1043,34 @@ export function ListingDetailModal({
           </div>
         )}
 
+        {paymentStage.stage !== 'idle' && (
+          <div className="p-3 rounded-xl bg-brand-lavender/50 border border-brand-purple/30 text-xs font-bold text-light-on-surface flex items-center gap-2">
+            {(paymentStage.stage === 'processing' || paymentStage.stage === 'refund_processing') && (
+              <Loader2 className="w-4 h-4 animate-spin text-brand-purple shrink-0" aria-hidden="true" />
+            )}
+            <span>{paymentStage.message}</span>
+          </div>
+        )}
+
         {/* Resume Unpaid Paid Task */}
         {needsOwnerTaskFunding && (
           <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/40 flex flex-col gap-3">
+            {gatewayInfo.mode === 'razorpay_test' && (
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+                <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] uppercase">
+                  TEST MODE
+                </span>
+                <span>Razorpay Sandbox active — non-financial test payment only.</span>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-bold text-light-on-surface">
-                  Pay via UPI to publish this task
+                  {gatewayInfo.razorpayConfigured
+                    ? gatewayInfo.mode === 'razorpay_test'
+                      ? 'Pay via Razorpay (Test Mode) to publish this task'
+                      : 'Pay via Razorpay to publish this task'
+                    : 'Pay via UPI to publish this task'}
                 </p>
                 <p className="text-xs text-light-on-surface-variant">
                   Total to pay: {formatInrFromPaise(item.customerTotalPaise)}

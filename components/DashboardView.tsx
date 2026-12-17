@@ -73,7 +73,7 @@ import {
   TransactionRecord,
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
-import { loadRazorpayScript, RazorpayCheckoutResponse } from '@/lib/razorpay-client';
+import { startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
 import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 
 type FilterTab = 'All' | ModuleCategory;
@@ -214,7 +214,7 @@ export function DashboardView() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/payments/config')
+    fetch('/api/payments/config', { cache: 'no-store' })
       .then((r) => r.json())
       .then(
         (data: {
@@ -312,7 +312,7 @@ export function DashboardView() {
     if (!authReady) return;
     setLoadError('');
 
-    // 1. Public approved listings
+    // 1. Public approved listings (strictly exclude isolated test-mode listings)
     try {
       const q = query(
         collection(db, 'listings'),
@@ -321,12 +321,16 @@ export function DashboardView() {
         limit(40)
       );
       const snap = await getDocs(q);
-      setPublicListings(snap.docs.map((d) => mapListingDoc(d.id, d.data())));
+      setPublicListings(
+        snap.docs
+          .map((d) => mapListingDoc(d.id, d.data()))
+          .filter((item) => item.fundingGateway !== 'razorpay_test' && item.fundingStatus !== 'sandbox_paid')
+      );
     } catch {
       // Sample listings remain visible
     }
 
-    // 2. Public approved + paid + active Sponsored Ads (matches firestore.rules exactly)
+    // 2. Public approved + paid + active Sponsored Ads (strictly exclude isolated test-mode campaigns)
     try {
       const adsQ = query(
         collection(db, 'adCampaigns'),
@@ -337,10 +341,12 @@ export function DashboardView() {
       );
       const adsSnap = await getDocs(adsQ);
       setApprovedAds(
-        adsSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<AdCampaignRecord, 'id'>),
-        }))
+        adsSnap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AdCampaignRecord, 'id'>),
+          }))
+          .filter((ad) => ad.paymentMode !== 'razorpay_test' && ad.paymentStatus !== 'sandbox_paid')
       );
     } catch {
       // Ignore empty/permission edge
@@ -607,81 +613,62 @@ export function DashboardView() {
   const handlePayAd = async (ad: AdCampaignRecord) => {
     if (!user || payingAdId) return;
 
-    // Default to direct UPI Gateway Checkout (live, sandbox, dev simulation, or setup notice)
-    if (
-      gatewayMode.upiGatewayConfigured ||
-      gatewayMode.devMockEnabled ||
-      !gatewayMode.razorpayConfigured
-    ) {
-      setActivePayAd(ad);
-      return;
-    }
-
-    // Optional Razorpay adapter fallback when explicitly configured instead of UPI Gateway
     setPayingAdId(ad.id);
     try {
-      const idToken = await user.getIdToken();
-      const orderRes = await fetch('/api/payments/razorpay/order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ transactionId: ad.id, purpose: 'ad' }),
-      });
-      const orderJson = (await orderRes.json()) as {
-        keyId?: string;
-        orderId?: string;
-        amountPaise?: number;
-        mode?: 'razorpay_test' | 'razorpay_live';
-        message?: string;
-      };
-      if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
-        showToast(orderJson.message || 'Could not start payment.');
+      let activeGateway = gatewayMode;
+      if (gatewayMode.mode === 'disabled') {
+        try {
+          const cfgRes = await fetch('/api/payments/config', { cache: 'no-store' });
+          if (cfgRes.ok) {
+            const cfg = (await cfgRes.json()) as Partial<typeof gatewayMode>;
+            activeGateway = {
+              configured: Boolean(cfg.configured),
+              upiGatewayConfigured: Boolean(cfg.upiGatewayConfigured),
+              razorpayConfigured: Boolean(cfg.razorpayConfigured),
+              devMockEnabled: Boolean(cfg.devMockEnabled),
+              mode: cfg.mode || 'disabled',
+              message: cfg.message,
+              setupInstructions: Array.isArray(cfg.setupInstructions)
+                ? cfg.setupInstructions
+                : undefined,
+            };
+            setGatewayMode(activeGateway);
+          }
+        } catch {
+          // Proceed with loaded config
+        }
+      }
+
+      if (
+        activeGateway.upiGatewayConfigured ||
+        activeGateway.devMockEnabled ||
+        !activeGateway.razorpayConfigured
+      ) {
+        setActivePayAd(ad);
         return;
       }
-      const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay) {
-        showToast('Could not load Razorpay Checkout.');
-        return;
-      }
-      const rzp = new window.Razorpay({
-        key: orderJson.keyId,
-        amount: orderJson.amountPaise,
-        currency: 'INR',
+
+      const outcome = await startRazorpayCheckoutFlow({
+        recordId: ad.id,
+        purpose: 'ad',
         name: 'OUTS11 Ads',
         description: ad.title,
-        order_id: orderJson.orderId,
         prefill: { name: firstName, email: user.email || '' },
-        handler: async (resp: RazorpayCheckoutResponse) => {
-          try {
-            const verifyRes = await fetch('/api/payments/razorpay/verify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify(resp),
-            });
-            const verifyJson = (await verifyRes.json()) as { verified?: boolean };
-            if (!verifyRes.ok || !verifyJson.verified) {
-              showToast('Payment verification failed.');
-              return;
-            }
-            await updateDoc(doc(db, 'adCampaigns', ad.id), {
-              paymentMode: orderJson.mode || 'razorpay_test',
-              paymentStatus: 'verified',
-              status: 'active',
-              updatedAt: serverTimestamp(),
-            });
-            showToast('Ad paid and published ✓');
-            void refreshMarketplaceData();
-          } catch {
-            showToast('Something went wrong. Please try again.');
-          }
-        },
+        getIdToken: () => user.getIdToken(),
+        onAttemptFailed: (msg) => showToast(msg),
       });
-      rzp.open();
+
+      if (outcome.status !== 'verified') {
+        showToast(outcome.message);
+        return;
+      }
+
+      showToast(
+        outcome.data.isTestMode
+          ? 'Test payment successful ✓ Ad saved in isolated Test Mode.'
+          : 'Ad paid and published ✓'
+      );
+      void refreshMarketplaceData();
     } catch {
       showToast('Something went wrong. Please try again.');
     } finally {
@@ -961,40 +948,56 @@ export function DashboardView() {
                 <span>{isStudentVerified ? 'Verified' : 'Verify ID'}</span>
               </button>
             ) : (
-              <Link
-                href="/login"
-                className="min-h-[44px] px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight text-xs font-bold inline-flex items-center"
-              >
-                Sign in
-              </Link>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/login"
+                  className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-light-on-surface text-xs font-bold inline-flex items-center hover:border-brand-purple transition-colors whitespace-nowrap"
+                >
+                  Log In
+                </Link>
+                <Link
+                  href="/register"
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight text-xs font-bold inline-flex items-center hover:bg-brand-purple-deep transition-colors whitespace-nowrap"
+                >
+                  Sign Up
+                </Link>
+              </div>
             )}
           </div>
         </header>
 
         {/* Mobile Sticky Header */}
-        <header className="lg:hidden sticky top-0 z-40 bg-light-surface-container/95 backdrop-blur-xs border-b border-light-outline-variant px-4 h-16 flex items-center justify-between gap-2">
+        <header className="lg:hidden sticky top-0 z-40 bg-light-surface-container/95 backdrop-blur-xs border-b border-light-outline-variant px-2.5 sm:px-4 h-16 flex items-center justify-between gap-1.5">
           <BrandLogo href="/" size="sm" />
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {isAdmin && (
               <Link
                 href="/admin"
-                className="min-h-[36px] px-3 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-[11px] inline-flex items-center"
+                className="min-h-[36px] px-2.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold text-[11px] inline-flex items-center whitespace-nowrap"
               >
                 Admin
               </Link>
             )}
             {!user ? (
-              <Link
-                href="/login"
-                className="min-h-[36px] px-3 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs inline-flex items-center"
-              >
-                Sign in
-              </Link>
+              <>
+                <Link
+                  href="/login"
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-full border border-light-outline text-light-on-surface font-bold text-[11px] inline-flex items-center whitespace-nowrap"
+                >
+                  Log In
+                </Link>
+                <Link
+                  href="/register"
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-[11px] inline-flex items-center whitespace-nowrap"
+                >
+                  Sign Up
+                </Link>
+              </>
             ) : (
               <button
                 type="button"
                 onClick={() => setProfileModalOpen(true)}
-                className="min-h-[36px] px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-[11px] cursor-pointer"
+                className="min-h-[36px] px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-[11px] cursor-pointer whitespace-nowrap"
               >
                 {isStudentVerified ? 'Verified' : 'Verify ID'}
               </button>
@@ -1274,6 +1277,11 @@ export function DashboardView() {
                             <span className="font-mono shrink-0">{item.price}</span>
                           </div>
                           <h3 className="text-base font-bold mt-1">{item.title}</h3>
+                          {item.fundingGateway === 'razorpay_test' && (
+                            <p className="text-[10px] font-extrabold uppercase text-amber-900 bg-amber-100 border border-amber-300 rounded px-2 py-0.5 w-fit mt-1">
+                              TEST MODE (Isolated)
+                            </p>
+                          )}
                           {refundBadge && (
                             <p className="text-[11px] font-bold text-brand-purple mt-1">
                               {refundBadge}
@@ -1312,7 +1320,9 @@ export function DashboardView() {
                                 : ad.moderationStatus === 'rejected'
                                   ? 'Rejected'
                                   : isPaid
-                                    ? 'Live'
+                                    ? ad.paymentMode === 'razorpay_test'
+                                      ? 'Test Mode (Isolated)'
+                                      : 'Live'
                                     : 'Approved'}
                             </span>
                             <span className="font-mono">{formatInrFromPaise(ad.totalPaise)}</span>
@@ -1333,15 +1343,19 @@ export function DashboardView() {
                             <span>
                               {payingAdId === ad.id
                                 ? 'Processing...'
-                                : `Pay via UPI ${formatInrFromPaise(ad.totalPaise)}${
-                                    !gatewayMode.upiGatewayConfigured &&
-                                    !gatewayMode.razorpayConfigured &&
-                                    gatewayMode.devMockEnabled
-                                      ? ' (Dev Test)'
-                                      : gatewayMode.mode === 'upi_gateway_sandbox'
-                                        ? ' (Sandbox)'
-                                        : ''
-                                  }`}
+                                : gatewayMode.razorpayConfigured
+                                  ? `Pay ${formatInrFromPaise(ad.totalPaise)}${
+                                      gatewayMode.mode === 'razorpay_test' ? ' (Test Mode)' : ''
+                                    }`
+                                  : `Pay via UPI ${formatInrFromPaise(ad.totalPaise)}${
+                                      !gatewayMode.upiGatewayConfigured &&
+                                      !gatewayMode.razorpayConfigured &&
+                                      gatewayMode.devMockEnabled
+                                        ? ' (Dev Test)'
+                                        : gatewayMode.mode === 'upi_gateway_sandbox'
+                                          ? ' (Sandbox)'
+                                          : ''
+                                    }`}
                             </span>
                           </button>
                         )}
@@ -1410,6 +1424,11 @@ export function DashboardView() {
                         </span>
                       </div>
                       <h3 className="text-base font-bold">{tx.title}</h3>
+                      {tx.paymentGateway === 'razorpay_test' && (
+                        <span className="text-[10px] font-extrabold uppercase text-amber-900 bg-amber-100 border border-amber-300 rounded px-2 py-0.5 w-fit">
+                          TEST MODE · {tx.paymentStatus}
+                        </span>
+                      )}
                       <span className="text-xs font-bold text-brand-purple">Open →</span>
                     </div>
                   ))}
