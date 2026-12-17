@@ -3,11 +3,13 @@ import { getPaymentGatewayConfig } from '@/lib/payment-config';
 import {
   assertRazorpayModeAllowed,
   computeExpectedRazorpayAmountPaise,
+  ensureDurableLedgerAvailable,
   findTrackedRazorpayOrdersForRecord,
   getTrackedRazorpayOrder,
   inferOrderState,
   razorpayApiRequest,
   RazorpayPurpose,
+  reconcileRazorpayOrderWithProvider,
   upsertTrackedRazorpayOrder,
 } from '@/lib/razorpay-server';
 import {
@@ -40,6 +42,19 @@ export async function POST(req: NextRequest) {
         message: auth.message,
       },
       { status: auth.status }
+    );
+  }
+
+  const durableCheck = await ensureDurableLedgerAvailable();
+  if (!durableCheck.ok) {
+    return NextResponse.json(
+      {
+        error: durableCheck.error || 'DURABLE_LEDGER_UNAVAILABLE',
+        reason: durableCheck.reason,
+        message: durableCheck.message,
+        remediation: durableCheck.remediation,
+      },
+      { status: 503 }
     );
   }
 
@@ -147,8 +162,19 @@ export async function POST(req: NextRequest) {
     }
     const amountPaise = amountCheck.amountPaise;
 
-    // Duplicate & idempotency check in server ledger
-    const existingOrders = findTrackedRazorpayOrdersForRecord(purpose, txId);
+    // Duplicate & idempotency check in durable server ledger
+    const existingRes = await findTrackedRazorpayOrdersForRecord(purpose, txId);
+    if (!existingRes.ok) {
+      return NextResponse.json(
+        {
+          error: existingRes.error || 'DURABLE_LEDGER_UNAVAILABLE',
+          message: 'Could not query durable payment ledger.',
+        },
+        { status: existingRes.status || 503 }
+      );
+    }
+    const existingOrders = existingRes.orders;
+
     const paidOrder = existingOrders.find((o) => {
       const s = inferOrderState(o);
       return (
@@ -165,15 +191,71 @@ export async function POST(req: NextRequest) {
           orderState: inferOrderState(paidOrder),
           message: 'Payment for this record was already verified on the server.',
           orderId: paidOrder.orderId,
+          paymentId: paidOrder.paymentId || null,
         },
         { status: 409 }
       );
     }
 
+    // Check recent prior orders (including CREATED, PENDING, CANCELLED, FAILED) with Razorpay
+    // so a lost Checkout callback never issues a second order against a captured/authorized payment.
+    const ordersToReconcile = existingOrders
+      .filter((o) => {
+        const s = inferOrderState(o);
+        return (
+          (s === 'CREATED' || s === 'PENDING' || s === 'CANCELLED' || s === 'FAILED') &&
+          o.environment === auth.mode
+        );
+      })
+      .slice(0, 4);
+
+    for (const candidate of ordersToReconcile) {
+      const rec = await reconcileRazorpayOrderWithProvider({
+        orderId: candidate.orderId,
+        auth,
+        trackedOrder: candidate,
+        expectedRecordId: txId,
+        expectedPurpose: purpose,
+        expectedPayerUid: expectedPayer || user.uid,
+        actorUid: user.uid,
+        actorName: user.name,
+      });
+
+      if (rec.outcome === 'paid') {
+        return NextResponse.json(
+          {
+            error: 'ALREADY_PAID',
+            reconciled: true,
+            orderState: rec.orderState,
+            orderId: rec.orderId,
+            paymentId: rec.paymentId || null,
+            fundingStatus: rec.fundingStatus,
+            message:
+              'Your previous Razorpay payment was already captured and has now been verified cleanly.',
+          },
+          { status: 409 }
+        );
+      }
+
+      if (rec.outcome === 'pending') {
+        return NextResponse.json(
+          {
+            error: 'VERIFICATION_PENDING',
+            pendingVerification: true,
+            orderState: 'PENDING',
+            orderId: rec.orderId,
+            paymentId: rec.paymentId || null,
+            message: rec.message,
+          },
+          { status: 202 }
+        );
+      }
+    }
+
     const recentCreated = existingOrders.find((o) => {
       const s = inferOrderState(o);
       return (
-        (s === 'CREATED' || s === 'PENDING') &&
+        s === 'CREATED' &&
         o.environment === auth.mode &&
         o.payerUid === user.uid &&
         o.expectedAmountPaise === amountPaise &&
@@ -193,35 +275,23 @@ export async function POST(req: NextRequest) {
         method: 'GET',
       });
 
-      if (upstreamCheck.ok && upstreamCheck.data.id) {
-        if (upstreamCheck.data.status === 'paid') {
-          return NextResponse.json(
-            {
-              error: 'ALREADY_PAID',
-              orderState: 'PAID',
-              message:
-                'This Razorpay order was already paid. Please refresh to see the updated status.',
-              orderId: recentCreated.orderId,
-            },
-            { status: 409 }
-          );
-        }
-        if (
-          (upstreamCheck.data.status === 'created' || upstreamCheck.data.status === 'attempted') &&
-          Number(upstreamCheck.data.amount) === amountPaise
-        ) {
-          return NextResponse.json({
-            configured: true,
-            mode: auth.mode,
-            isTestMode: auth.isTestMode,
-            keyId: auth.keyId,
-            orderId: recentCreated.orderId,
-            orderState: inferOrderState(recentCreated),
-            amountPaise,
-            currency: 'INR',
-            reused: true,
-          });
-        }
+      if (
+        upstreamCheck.ok &&
+        upstreamCheck.data.id &&
+        (upstreamCheck.data.status === 'created' || upstreamCheck.data.status === 'attempted') &&
+        Number(upstreamCheck.data.amount) === amountPaise
+      ) {
+        return NextResponse.json({
+          configured: true,
+          mode: auth.mode,
+          isTestMode: auth.isTestMode,
+          keyId: auth.keyId,
+          orderId: recentCreated.orderId,
+          orderState: inferOrderState(recentCreated),
+          amountPaise,
+          currency: 'INR',
+          reused: true,
+        });
       }
     }
 
@@ -263,7 +333,7 @@ export async function POST(req: NextRequest) {
     }
 
     const nowIso = new Date().toISOString();
-    await upsertTrackedRazorpayOrder({
+    const saveRes = await upsertTrackedRazorpayOrder({
       orderId: rzpRes.data.id,
       purpose,
       recordId: txId,
@@ -276,6 +346,16 @@ export async function POST(req: NextRequest) {
       createdAt: nowIso,
       updatedAt: nowIso,
     });
+
+    if (!saveRes.ok) {
+      return NextResponse.json(
+        {
+          error: saveRes.error,
+          message: saveRes.message,
+        },
+        { status: saveRes.status || 503 }
+      );
+    }
 
     return NextResponse.json({
       configured: true,
@@ -315,11 +395,23 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const durableCheck = await ensureDurableLedgerAvailable();
+  if (!durableCheck.ok) {
+    return NextResponse.json(
+      { error: 'DURABLE_LEDGER_UNAVAILABLE', message: durableCheck.message },
+      { status: 503 }
+    );
+  }
+
   if (orderIdParam) {
     if (!/^order_[A-Za-z0-9]+$/.test(orderIdParam)) {
       return NextResponse.json({ error: 'INVALID_ORDER_ID' }, { status: 400 });
     }
-    const order = getTrackedRazorpayOrder(orderIdParam);
+    const orderRes = await getTrackedRazorpayOrder(orderIdParam);
+    if (!orderRes.ok) {
+      return NextResponse.json({ error: orderRes.error || 'DURABLE_LEDGER_UNAVAILABLE' }, { status: orderRes.status || 503 });
+    }
+    const order = orderRes.order;
     if (!order) {
       return NextResponse.json({ error: 'NOT_FOUND' }, { status: 404 });
     }
@@ -346,7 +438,11 @@ export async function GET(req: NextRequest) {
   }
   const purpose: RazorpayPurpose =
     purposeParam === 'ad' ? 'ad' : purposeParam === 'listing' ? 'listing' : 'transaction';
-  const orders = findTrackedRazorpayOrdersForRecord(purpose, recordIdParam).filter(
+  const ordersRes = await findTrackedRazorpayOrdersForRecord(purpose, recordIdParam);
+  if (!ordersRes.ok) {
+    return NextResponse.json({ error: ordersRes.error || 'DURABLE_LEDGER_UNAVAILABLE' }, { status: ordersRes.status || 503 });
+  }
+  const orders = ordersRes.orders.filter(
     (o) => o.payerUid === user.uid || user.isAdmin
   );
   const latest = orders[0];

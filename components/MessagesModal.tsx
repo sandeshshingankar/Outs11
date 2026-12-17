@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   Ban,
   Flag,
@@ -8,6 +9,7 @@ import {
   MessageSquare,
   Paperclip,
   Send,
+  ShieldAlert,
   Video,
   X,
 } from 'lucide-react';
@@ -29,6 +31,11 @@ import { useFirebase } from '@/components/FirebaseProvider';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { MediaUploader } from '@/components/MediaUploader';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
+import {
+  checkActionRateLimit,
+  detectOffPlatformPaymentSignal,
+  OFF_PLATFORM_WARNING_COPY,
+} from '@/lib/safety';
 
 export interface ConversationRecord {
   id: string;
@@ -75,7 +82,11 @@ export function MessagesModal({
   const [sending, setSending] = useState(false);
 
   const [reportTargetOpen, setReportTargetOpen] = useState(false);
-  const [reportReason, setReportReason] = useState<'Harassment' | 'Spam' | 'Copyright'>('Harassment');
+  const [reportTargetType, setReportTargetType] = useState<'user' | 'message'>('user');
+  const [reportTargetIdOverride, setReportTargetIdOverride] = useState('');
+  const [reportReason, setReportReason] = useState<
+    'Harassment' | 'Spam' | 'Misleading' | 'Copyright'
+  >('Harassment');
   const [reportDetails, setReportDetails] = useState('');
   const [showVideoInfo, setShowVideoInfo] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -190,6 +201,12 @@ export function MessagesModal({
     const cleanText = text.trim().slice(0, 1500);
     if (!cleanText && pendingAttachments.length === 0) return;
 
+    const rl = checkActionRateLimit(`chat_msg_${user.uid}`, 15000, 8);
+    if (!rl.allowed) {
+      onToast(`Please slow down slightly — try again in ${rl.waitSeconds}s.`);
+      return;
+    }
+
     setSending(true);
     try {
       const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
@@ -273,8 +290,8 @@ export function MessagesModal({
     if (!user || !activeConv || reportDetails.trim().length < 5) return;
     await addDoc(collection(db, 'reports'), {
       reporterId: user.uid,
-      targetType: 'user',
-      targetId: otherUserId || activeConv.id,
+      targetType: reportTargetType,
+      targetId: reportTargetIdOverride || otherUserId || activeConv.id,
       reason: reportReason,
       details: reportDetails.trim().slice(0, 1000),
       evidenceAttachments: [],
@@ -283,9 +300,40 @@ export function MessagesModal({
       updatedAt: serverTimestamp(),
     });
     setReportTargetOpen(false);
+    setReportTargetType('user');
+    setReportTargetIdOverride('');
     setReportDetails('');
-    onToast('Conversation reported to OUTS11 moderation.');
+    onToast('Report submitted to OUTS11 moderation.');
   };
+
+  const openMessageReport = (
+    msg: ChatMessageRecord,
+    kind: 'message' | 'off_platform' | 'appeal'
+  ) => {
+    if (!activeConv) return;
+    setReportTargetOpen(true);
+    if (kind === 'appeal') {
+      setReportTargetType('user');
+      setReportTargetIdOverride(user?.uid || activeConv.id);
+      setReportReason('Misleading');
+      setReportDetails('[USER APPEAL] ');
+      return;
+    }
+    setReportTargetType('message');
+    setReportTargetIdOverride(`${activeConv.id}_${msg.id}`.slice(0, 128));
+    if (kind === 'off_platform') {
+      setReportReason('Misleading');
+      setReportDetails(
+        `[OFF-PLATFORM PAYMENT REQUEST] Message "${msg.text.slice(0, 160)}"`
+      );
+    } else {
+      setReportReason('Harassment');
+      setReportDetails(`Reported message: "${msg.text.slice(0, 160)}" `);
+    }
+  };
+
+  const draftSignal = detectOffPlatformPaymentSignal(text);
+  const threadSignal = messages.find((m) => detectOffPlatformPaymentSignal(m.text).flagged);
 
   return (
     <div
@@ -388,11 +436,15 @@ export function MessagesModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setReportTargetOpen((v) => !v)}
+                        onClick={() => {
+                          setReportTargetType('user');
+                          setReportTargetIdOverride('');
+                          setReportTargetOpen((v) => !v);
+                        }}
                         className="px-2.5 py-1 rounded-full bg-light-surface-container border border-light-outline text-[11px] font-bold text-error inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Flag className="w-3 h-3" aria-hidden="true" />
-                        <span>Report</span>
+                        <span>Report / Appeal</span>
                       </button>
                       <button
                         type="button"
@@ -407,6 +459,25 @@ export function MessagesModal({
                     </div>
                   </div>
 
+                  {(threadSignal || draftSignal.flagged) && (
+                    <div className="px-4 py-2 bg-amber-50 border-b border-amber-300 text-amber-950 text-[11px] font-semibold flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                        <span>
+                          {draftSignal.flagged
+                            ? draftSignal.summary
+                            : OFF_PLATFORM_WARNING_COPY}
+                        </span>
+                      </div>
+                      <Link
+                        href="/contact#support"
+                        className="underline font-bold shrink-0 text-amber-900"
+                      >
+                        Help
+                      </Link>
+                    </div>
+                  )}
+
                   {showVideoInfo && (
                     <div className="px-4 py-2 bg-warning-soft text-on-warning-soft text-[11px] font-medium border-b border-light-outline-variant">
                       Live built-in WebRTC SFU/TURN relay requires external signaling/TURN server
@@ -418,31 +489,58 @@ export function MessagesModal({
                   {reportTargetOpen && (
                     <form
                       onSubmit={handleSubmitReport}
-                      className="p-3 bg-error-soft/50 border-b border-error/30 flex flex-wrap items-center gap-2"
+                      className="p-3 bg-error-soft/50 border-b border-error/30 flex flex-col gap-2"
                     >
-                      <select
-                        value={reportReason}
-                        onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
-                        className="rounded-lg border border-light-outline bg-light-surface px-2 py-1 text-xs font-bold"
-                      >
-                        <option value="Harassment">Harassment / Abuse</option>
-                        <option value="Spam">Spam / Solicitation</option>
-                        <option value="Copyright">Copyright / Illegal Content</option>
-                      </select>
-                      <input
-                        type="text"
-                        required
-                        value={reportDetails}
-                        onChange={(e) => setReportDetails(e.target.value)}
-                        placeholder="Describe what happened..."
-                        className="flex-1 rounded-lg border border-light-outline bg-light-surface px-2.5 py-1 text-xs"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-1 rounded-full bg-error text-on-error text-xs font-bold cursor-pointer"
-                      >
-                        Submit
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-light-on-surface">
+                          {reportTargetType === 'message'
+                            ? 'Report specific chat message'
+                            : 'Report conversation or submit an appeal'}
+                        </span>
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportTargetType('user');
+                              setReportTargetIdOverride(user.uid);
+                              setReportReason('Misleading');
+                              setReportDetails('[USER APPEAL] ');
+                            }}
+                            className="font-bold text-brand-purple underline cursor-pointer"
+                          >
+                            Switch to Moderation Appeal
+                          </button>
+                          <Link href="/contact#support" className="font-bold underline">
+                            Open Support Desk
+                          </Link>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={reportReason}
+                          onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
+                          className="rounded-lg border border-light-outline bg-light-surface px-2 py-1 text-xs font-bold"
+                        >
+                          <option value="Harassment">Harassment / Abuse</option>
+                          <option value="Misleading">Off-platform Payment / Appeal</option>
+                          <option value="Spam">Spam / Solicitation</option>
+                          <option value="Copyright">Copyright / Illegal Content</option>
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          value={reportDetails}
+                          onChange={(e) => setReportDetails(e.target.value)}
+                          placeholder="Describe what happened..."
+                          className="flex-1 min-w-[180px] rounded-lg border border-light-outline bg-light-surface px-2.5 py-1 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1 rounded-full bg-error text-on-error text-xs font-bold cursor-pointer"
+                        >
+                          Submit
+                        </button>
+                      </div>
                     </form>
                   )}
 
@@ -450,6 +548,7 @@ export function MessagesModal({
                   <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
                     {messages.map((m) => {
                       const mine = m.senderId === user.uid;
+                      const msgSignal = detectOffPlatformPaymentSignal(m.text);
                       return (
                         <div
                           key={m.id}
@@ -461,6 +560,17 @@ export function MessagesModal({
                         >
                           <span className="text-[10px] font-bold opacity-80">{m.senderName}</span>
                           {m.text && <p className="text-xs leading-relaxed">{m.text}</p>}
+                          {msgSignal.flagged && (
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-1 rounded-lg ${
+                                mine
+                                  ? 'bg-white/15 text-white'
+                                  : 'bg-amber-50 text-amber-950 border border-amber-300'
+                              }`}
+                            >
+                              Reminder: {OFF_PLATFORM_WARNING_COPY}
+                            </span>
+                          )}
                           {m.attachments && m.attachments.length > 0 && (
                             <div className="text-light-on-surface">
                               <AttachmentGallery
@@ -468,6 +578,24 @@ export function MessagesModal({
                                 contextId={activeConv.id}
                                 compact
                               />
+                            </div>
+                          )}
+                          {!mine && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] text-light-on-surface-variant">
+                              <button
+                                type="button"
+                                onClick={() => openMessageReport(m, 'message')}
+                                className="hover:text-error underline cursor-pointer"
+                              >
+                                Report message
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openMessageReport(m, 'off_platform')}
+                                className="hover:text-amber-800 underline cursor-pointer"
+                              >
+                                Report off-platform payment
+                              </button>
                             </div>
                           )}
                         </div>

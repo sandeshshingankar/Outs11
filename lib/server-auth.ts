@@ -155,12 +155,81 @@ export function verifySignedMediaToken(token: string, fileId: string): { uid: st
   return { uid: decoded.uid };
 }
 
-function getFirestoreDocumentsBaseUrl(): string {
-  return `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
+function getFirestoreEmulatorHost(): string {
+  return (process.env.FIRESTORE_EMULATOR_HOST || '').trim();
+}
+
+function getFirestoreApiOrigin(): string {
+  const emulatorHost = getFirestoreEmulatorHost();
+  if (emulatorHost) {
+    return /^https?:\/\//i.test(emulatorHost)
+      ? emulatorHost.replace(/\/+$/, '')
+      : `http://${emulatorHost.replace(/\/+$/, '')}`;
+  }
+  return 'https://firestore.googleapis.com';
 }
 
 function getFirestoreDatabasePrefix(): string {
   return `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
+}
+
+function getFirestoreDocumentsBaseUrl(): string {
+  return `${getFirestoreApiOrigin()}/v1/${getFirestoreDatabasePrefix()}`;
+}
+
+export async function getBackendFirestoreToken(): Promise<{
+  token: string | null;
+  method: 'metadata_iam' | 'emulator' | 'unavailable';
+  reason: string;
+  statusCode?: number;
+}> {
+  if (getFirestoreEmulatorHost()) {
+    return { token: 'owner', method: 'emulator', reason: 'OK' };
+  }
+
+  try {
+    const metaCtrl = new AbortController();
+    const metaTimer = setTimeout(() => metaCtrl.abort(), 1800);
+    const metaRes = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        cache: 'no-store',
+        signal: metaCtrl.signal,
+      }
+    ).finally(() => clearTimeout(metaTimer));
+
+    if (!metaRes.ok) {
+      return {
+        token: null,
+        method: 'unavailable',
+        reason: 'RUNTIME_METADATA_TOKEN_UNAVAILABLE',
+        statusCode: metaRes.status,
+      };
+    }
+
+    const tokenJson = (await metaRes.json().catch(() => ({}))) as { access_token?: string };
+    if (!tokenJson.access_token) {
+      return {
+        token: null,
+        method: 'unavailable',
+        reason: 'RUNTIME_METADATA_TOKEN_EMPTY',
+        statusCode: metaRes.status,
+      };
+    }
+
+    return {
+      token: tokenJson.access_token,
+      method: 'metadata_iam',
+      reason: 'OK',
+    };
+  } catch {
+    return {
+      token: null,
+      method: 'unavailable',
+      reason: 'HOSTING_RUNTIME_METADATA_UNREACHABLE',
+    };
+  }
 }
 
 /**
@@ -199,28 +268,31 @@ export interface FirestoreCommitOutcome {
 export interface BackendFirestoreAccessStatus {
   available: boolean;
   checkedAt: string;
-  method: 'metadata_iam' | 'unavailable';
+  method: 'metadata_iam' | 'emulator' | 'unavailable';
   statusCode?: number;
   reason: string;
 }
 
 declare global {
   var __outs11BackendFirestoreProbe:
-    | { expiresAt: number; status: BackendFirestoreAccessStatus }
+    | { origin: string; expiresAt: number; status: BackendFirestoreAccessStatus }
     | undefined;
 }
 
 /**
  * Probes whether the hosting runtime holds trusted Google Cloud IAM credentials
- * able to read/write the OUTS11 Firestore database directly without a user ID token.
- * Cached for 5 minutes; fails safely and never fakes permissions.
+ * (or Firestore Emulator owner access during isolated tests) able to read/write
+ * server-only collections (`serverRazorpayOrders`).
+ * Never logs or exposes service account metadata emails.
  */
 export async function probeBackendFirestoreAccess(
   forceRefresh = false
 ): Promise<BackendFirestoreAccessStatus> {
+  const origin = getFirestoreApiOrigin();
   if (
     !forceRefresh &&
     globalThis.__outs11BackendFirestoreProbe &&
+    globalThis.__outs11BackendFirestoreProbe.origin === origin &&
     Date.now() < globalThis.__outs11BackendFirestoreProbe.expiresAt
   ) {
     return globalThis.__outs11BackendFirestoreProbe.status;
@@ -236,40 +308,29 @@ export async function probeBackendFirestoreAccess(
       reason,
     };
     globalThis.__outs11BackendFirestoreProbe = {
-      expiresAt: Date.now() + 5 * 60 * 1000,
+      origin,
+      expiresAt: Date.now() + 60 * 1000,
       status: out,
     };
     return out;
   };
 
   try {
-    const metaCtrl = new AbortController();
-    const metaTimer = setTimeout(() => metaCtrl.abort(), 1800);
-    const metaRes = await fetch(
-      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-      {
-        headers: { 'Metadata-Flavor': 'Google' },
-        cache: 'no-store',
-        signal: metaCtrl.signal,
-      }
-    ).finally(() => clearTimeout(metaTimer));
-
-    if (!metaRes.ok) {
-      return fail('RUNTIME_METADATA_TOKEN_UNAVAILABLE', metaRes.status);
-    }
-
-    const tokenJson = (await metaRes.json().catch(() => ({}))) as { access_token?: string };
-    if (!tokenJson.access_token) {
-      return fail('RUNTIME_METADATA_TOKEN_EMPTY', metaRes.status);
+    const tok = await getBackendFirestoreToken();
+    if (!tok.token) {
+      return fail(tok.reason, tok.statusCode);
     }
 
     const fsCtrl = new AbortController();
     const fsTimer = setTimeout(() => fsCtrl.abort(), 2200);
-    const fsRes = await fetch(`${getFirestoreDocumentsBaseUrl()}/listings?pageSize=1`, {
-      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-      cache: 'no-store',
-      signal: fsCtrl.signal,
-    }).finally(() => clearTimeout(fsTimer));
+    const fsRes = await fetch(
+      `${getFirestoreDocumentsBaseUrl()}/serverRazorpayOrders?pageSize=1`,
+      {
+        headers: { Authorization: `Bearer ${tok.token}` },
+        cache: 'no-store',
+        signal: fsCtrl.signal,
+      }
+    ).finally(() => clearTimeout(fsTimer));
 
     if (!fsRes.ok) {
       return fail(
@@ -283,18 +344,454 @@ export async function probeBackendFirestoreAccess(
     const okStatus: BackendFirestoreAccessStatus = {
       available: true,
       checkedAt,
-      method: 'metadata_iam',
+      method: tok.method === 'emulator' ? 'emulator' : 'metadata_iam',
       statusCode: fsRes.status,
       reason: 'OK',
     };
     globalThis.__outs11BackendFirestoreProbe = {
-      expiresAt: Date.now() + 5 * 60 * 1000,
+      origin,
+      expiresAt: Date.now() + 60 * 1000,
       status: okStatus,
     };
     return okStatus;
   } catch {
     return fail('HOSTING_RUNTIME_METADATA_UNREACHABLE');
   }
+}
+
+export interface ServerDocSnapshot {
+  exists: boolean;
+  id: string;
+  docPath: string;
+  data: Record<string, unknown> | null;
+  updateTime?: string;
+}
+
+export async function getFirestoreDocAsServer(docPath: string): Promise<{
+  ok: boolean;
+  status: number;
+  snapshot?: ServerDocSnapshot;
+  error?: string;
+}> {
+  const tok = await getBackendFirestoreToken();
+  if (!tok.token) {
+    return { ok: false, status: 503, error: tok.reason };
+  }
+  const safePath = docPath.replace(/^\/+|\/+$/g, '');
+  const parts = safePath.split('/');
+  const id = parts[parts.length - 1] || '';
+  const url = `${getFirestoreDocumentsBaseUrl()}/${safePath}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${tok.token}` },
+    cache: 'no-store',
+  });
+  if (res.status === 404) {
+    return {
+      ok: true,
+      status: 404,
+      snapshot: { exists: false, id, docPath: safePath, data: null },
+    };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: res.status === 403 || res.status === 401 ? 'HOSTING_RUNTIME_LACKS_FIRESTORE_IAM' : `HTTP_${res.status}`,
+    };
+  }
+  const json = (await res.json().catch(() => ({}))) as {
+    fields?: Record<string, unknown>;
+    updateTime?: string;
+  };
+  return {
+    ok: true,
+    status: 200,
+    snapshot: {
+      exists: true,
+      id,
+      docPath: safePath,
+      data: json.fields ? decodeFirestoreFields(json.fields) : {},
+      updateTime: json.updateTime,
+    },
+  };
+}
+
+export async function queryFirestoreCollectionAsServer(params: {
+  collectionId: string;
+  filters?: Array<{ fieldPath: string; value: string | number | boolean }>;
+  orderByField?: string;
+  orderDirection?: 'ASCENDING' | 'DESCENDING';
+  limitCount?: number;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  error?: string;
+  docs: Array<{ id: string; data: Record<string, unknown>; updateTime?: string }>;
+}> {
+  const tok = await getBackendFirestoreToken();
+  if (!tok.token) {
+    return { ok: false, status: 503, error: tok.reason, docs: [] };
+  }
+
+  const structuredQuery: Record<string, unknown> = {
+    from: [{ collectionId: params.collectionId }],
+    limit: params.limitCount || 100,
+  };
+
+  if (params.filters && params.filters.length === 1) {
+    const f = params.filters[0];
+    structuredQuery.where = {
+      fieldFilter: {
+        field: { fieldPath: f.fieldPath },
+        op: 'EQUAL',
+        value: encodeFirestoreValue(f.value),
+      },
+    };
+  } else if (params.filters && params.filters.length > 1) {
+    structuredQuery.where = {
+      compositeFilter: {
+        op: 'AND',
+        filters: params.filters.map((f) => ({
+          fieldFilter: {
+            field: { fieldPath: f.fieldPath },
+            op: 'EQUAL',
+            value: encodeFirestoreValue(f.value),
+          },
+        })),
+      },
+    };
+  }
+
+  if (params.orderByField) {
+    structuredQuery.orderBy = [
+      {
+        field: { fieldPath: params.orderByField },
+        direction: params.orderDirection || 'DESCENDING',
+      },
+    ];
+  }
+
+  const res = await fetch(`${getFirestoreDocumentsBaseUrl()}:runQuery`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${tok.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ structuredQuery }),
+    cache: 'no-store',
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: res.status === 403 || res.status === 401 ? 'HOSTING_RUNTIME_LACKS_FIRESTORE_IAM' : `HTTP_${res.status}`,
+      docs: [],
+    };
+  }
+
+  const rows = (await res.json().catch(() => [])) as Array<{
+    document?: { name?: string; fields?: Record<string, unknown>; updateTime?: string };
+  }>;
+  const docs: Array<{ id: string; data: Record<string, unknown>; updateTime?: string }> = [];
+  for (const row of rows) {
+    if (row.document?.fields) {
+      const nameParts = String(row.document.name || '').split('/');
+      const id = nameParts[nameParts.length - 1] || '';
+      docs.push({
+        id,
+        data: decodeFirestoreFields(row.document.fields),
+        updateTime: row.document.updateTime,
+      });
+    }
+  }
+  return { ok: true, status: 200, docs };
+}
+
+export interface FirestoreServerTransactionContext {
+  get: (docPath: string) => Promise<ServerDocSnapshot>;
+  create: (
+    docPath: string,
+    fields: Record<string, unknown>,
+    serverTimestampFields?: string[]
+  ) => void;
+  set: (
+    docPath: string,
+    fields: Record<string, unknown>,
+    serverTimestampFields?: string[]
+  ) => void;
+  update: (
+    docPath: string,
+    fields: Record<string, unknown>,
+    updateMaskFields: string[],
+    serverTimestampFields?: string[],
+    preconditionUpdateTime?: string
+  ) => void;
+}
+
+class FirestoreTransactionHttpError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export async function runFirestoreServerTransaction<T>(
+  fn: (tx: FirestoreServerTransactionContext) => Promise<T>,
+  maxRetries = 3
+): Promise<
+  | { ok: true; status: number; committed: boolean; result: T }
+  | { ok: false; status: number; error: string; message: string }
+> {
+  const tok = await getBackendFirestoreToken();
+  if (!tok.token) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'DURABLE_LEDGER_UNAVAILABLE',
+      message: `Server database credentials unavailable (${tok.reason}).`,
+    };
+  }
+
+  const baseUrl = getFirestoreDocumentsBaseUrl();
+  const dbPrefix = getFirestoreDatabasePrefix();
+
+  const rollbackTx = async (txId: string) => {
+    await fetch(`${baseUrl}:rollback`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tok.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transaction: txId }),
+      cache: 'no-store',
+    }).catch(() => {});
+  };
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    let txId = '';
+    try {
+      const beginRes = await fetch(`${baseUrl}:beginTransaction`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tok.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ options: { readWrite: {} } }),
+        cache: 'no-store',
+      });
+
+      if (!beginRes.ok) {
+        const errJson = (await beginRes.json().catch(() => ({}))) as {
+          error?: { status?: string; message?: string };
+        };
+        const isPerm = beginRes.status === 401 || beginRes.status === 403;
+        return {
+          ok: false,
+          status: isPerm ? 503 : beginRes.status,
+          error: isPerm
+            ? 'DURABLE_LEDGER_UNAVAILABLE'
+            : errJson.error?.status || `HTTP_${beginRes.status}`,
+          message:
+            errJson.error?.message ||
+            'Could not start durable Firestore server transaction.',
+        };
+      }
+
+      const beginJson = (await beginRes.json().catch(() => ({}))) as { transaction?: string };
+      if (!beginJson.transaction) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'DURABLE_LEDGER_UNAVAILABLE',
+          message: 'Firestore did not return a transaction handle.',
+        };
+      }
+      txId = beginJson.transaction;
+
+      const stagedWrites: Array<Record<string, unknown>> = [];
+
+      const buildWrite = (
+        docPath: string,
+        fields: Record<string, unknown>,
+        currentDocument?: Record<string, unknown>,
+        updateMaskFields?: string[],
+        serverTimestampFields?: string[]
+      ) => {
+        const safePath = docPath.replace(/^\/+|\/+$/g, '');
+        const encodedFields: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(fields)) {
+          if (v === undefined) continue;
+          encodedFields[k] = encodeFirestoreValue(v);
+        }
+        const w: Record<string, unknown> = {
+          update: {
+            name: `${dbPrefix}/${safePath}`,
+            fields: encodedFields,
+          },
+        };
+        if (currentDocument) {
+          w.currentDocument = currentDocument;
+        }
+        if (updateMaskFields && updateMaskFields.length > 0) {
+          w.updateMask = { fieldPaths: updateMaskFields };
+        }
+        if (serverTimestampFields && serverTimestampFields.length > 0) {
+          w.updateTransforms = serverTimestampFields.map((fieldPath) => ({
+            fieldPath,
+            setToServerValue: 'REQUEST_TIME',
+          }));
+        }
+        return w;
+      };
+
+      const txCtx: FirestoreServerTransactionContext = {
+        async get(docPath: string): Promise<ServerDocSnapshot> {
+          const safePath = docPath.replace(/^\/+|\/+$/g, '');
+          const parts = safePath.split('/');
+          const id = parts[parts.length - 1] || '';
+          const res = await fetch(
+            `${baseUrl}/${safePath}?transaction=${encodeURIComponent(txId)}`,
+            {
+              headers: { Authorization: `Bearer ${tok.token}` },
+              cache: 'no-store',
+            }
+          );
+          if (res.status === 404) {
+            return { exists: false, id, docPath: safePath, data: null };
+          }
+          if (!res.ok) {
+            const errJson = (await res.json().catch(() => ({}))) as {
+              error?: { status?: string; message?: string };
+            };
+            throw new FirestoreTransactionHttpError(
+              res.status,
+              errJson.error?.status || `HTTP_${res.status}`,
+              errJson.error?.message || `Firestore transactional read failed (${res.status}).`
+            );
+          }
+          const json = (await res.json().catch(() => ({}))) as {
+            fields?: Record<string, unknown>;
+            updateTime?: string;
+          };
+          return {
+            exists: true,
+            id,
+            docPath: safePath,
+            data: json.fields ? decodeFirestoreFields(json.fields) : {},
+            updateTime: json.updateTime,
+          };
+        },
+        create(docPath, fields, serverTimestampFields) {
+          stagedWrites.push(
+            buildWrite(docPath, fields, { exists: false }, undefined, serverTimestampFields)
+          );
+        },
+        set(docPath, fields, serverTimestampFields) {
+          stagedWrites.push(
+            buildWrite(docPath, fields, undefined, undefined, serverTimestampFields)
+          );
+        },
+        update(docPath, fields, updateMaskFields, serverTimestampFields, preconditionUpdateTime) {
+          stagedWrites.push(
+            buildWrite(
+              docPath,
+              fields,
+              preconditionUpdateTime ? { updateTime: preconditionUpdateTime } : { exists: true },
+              updateMaskFields,
+              serverTimestampFields
+            )
+          );
+        },
+      };
+
+      const result = await fn(txCtx);
+
+      if (stagedWrites.length === 0) {
+        await rollbackTx(txId);
+        return { ok: true, status: 200, committed: false, result };
+      }
+
+      const commitRes = await fetch(`${baseUrl}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tok.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          transaction: txId,
+          writes: stagedWrites,
+        }),
+        cache: 'no-store',
+      });
+
+      if (commitRes.ok) {
+        return { ok: true, status: 200, committed: true, result };
+      }
+
+      const errJson = (await commitRes.json().catch(() => ({}))) as {
+        error?: { status?: string; message?: string };
+      };
+      const errCode = errJson.error?.status || `HTTP_${commitRes.status}`;
+
+      if (
+        (commitRes.status === 409 || errCode === 'ABORTED' || errCode === 'FAILED_PRECONDITION') &&
+        attempt < maxRetries - 1
+      ) {
+        await rollbackTx(txId);
+        await new Promise((r) => setTimeout(r, 20 + attempt * 35));
+        continue;
+      }
+
+      await rollbackTx(txId);
+      const isPerm = commitRes.status === 401 || commitRes.status === 403;
+      return {
+        ok: false,
+        status: isPerm ? 503 : commitRes.status >= 400 ? commitRes.status : 503,
+        error: isPerm ? 'DURABLE_LEDGER_UNAVAILABLE' : errCode,
+        message:
+          errJson.error?.message ||
+          'Durable Firestore server commit failed; all writes rolled back.',
+      };
+    } catch (err) {
+      if (txId) await rollbackTx(txId);
+      if (err instanceof FirestoreTransactionHttpError) {
+        if (
+          (err.status === 409 || err.code === 'ABORTED') &&
+          attempt < maxRetries - 1
+        ) {
+          await new Promise((r) => setTimeout(r, 20 + attempt * 35));
+          continue;
+        }
+        const isPerm = err.status === 401 || err.status === 403;
+        return {
+          ok: false,
+          status: isPerm ? 503 : err.status,
+          error: isPerm ? 'DURABLE_LEDGER_UNAVAILABLE' : err.code,
+          message: err.message,
+        };
+      }
+      return {
+        ok: false,
+        status: 503,
+        error: 'DURABLE_LEDGER_COMMIT_FAILED',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected transaction failure; all writes rolled back.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    status: 409,
+    error: 'TRANSACTION_CONTENTION',
+    message: 'Concurrent update conflict could not be resolved after retries.',
+  };
 }
 
 /**

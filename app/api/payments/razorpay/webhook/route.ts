@@ -5,7 +5,6 @@ import {
   RazorpayWebhookPayload,
   verifyRazorpayWebhookSignature,
 } from '@/lib/razorpay-server';
-import { probeBackendFirestoreAccess } from '@/lib/server-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,23 +63,17 @@ export async function POST(req: NextRequest) {
       allowLive,
     });
 
-    const backendDbAccess = await probeBackendFirestoreAccess();
-
     return NextResponse.json(
       {
         status: result.status,
         duplicate: result.duplicate,
+        durableCommitted: result.durableCommitted,
         eventId: result.eventId,
         event: result.event,
         orderId: result.orderId,
         orderState: result.orderState,
         refundedAmountPaise: result.refundedAmountPaise,
-        ledgerPersisted: result.status === 'accepted' || result.status === 'already_processed',
-        firestoreSynced: false,
-        firestoreSyncBlocked: !backendDbAccess.available,
-        firestoreBlocker: backendDbAccess.available
-          ? 'ADMIN_SDK_UNCONFIGURED'
-          : backendDbAccess.reason,
+        firestoreSynced: result.durableCommitted || result.status === 'already_processed',
         error: result.error,
         message: result.message,
       },
@@ -90,9 +83,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: 'WEBHOOK_PROCESSING_ERROR',
-        message: 'Could not atomically process webhook event.',
+        durableCommitted: false,
+        message: 'Could not atomically process webhook event; event was not marked done.',
       },
-      { status: 500 }
+      { status: 503 }
     );
   }
 }

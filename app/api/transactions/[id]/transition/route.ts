@@ -8,6 +8,7 @@ import {
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
+import { findTrackedRazorpayOrdersForRecord, inferOrderState } from '@/lib/razorpay-server';
 import { verifySettlementProofToken } from '@/lib/upi-gateway';
 
 export async function POST(
@@ -77,11 +78,50 @@ export async function POST(
         verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
     );
 
+    const txGateway = String(tx.paymentGateway || '');
+    const isPaymentOrRefundState =
+      nextState === 'Payment Verified' ||
+      (currentState === 'Awaiting Payment' && nextState === 'In Progress') ||
+      nextState === 'Refund Processing' ||
+      nextState === 'Refunded';
+
+    let hasVerifiedTestOrder = false;
+    let hasRefundedTestOrder = false;
+
+    if (isPaymentOrRefundState && txGateway === 'razorpay_test') {
+      const trackedRes = await findTrackedRazorpayOrdersForRecord('transaction', id);
+      if (!trackedRes.ok) {
+        return NextResponse.json(
+          { error: trackedRes.error || 'DURABLE_LEDGER_UNAVAILABLE' },
+          { status: trackedRes.status || 503 }
+        );
+      }
+      hasVerifiedTestOrder = trackedRes.orders.some(
+        (o) => o.environment === 'razorpay_test' && inferOrderState(o) === 'PAID'
+      );
+      hasRefundedTestOrder = trackedRes.orders.some(
+        (o) => o.environment === 'razorpay_test' && inferOrderState(o) === 'REFUNDED'
+      );
+    }
+
+    const isSandboxOrTestRefundCompletion =
+      body.isDevMock === true &&
+      nextState === 'Refunded' &&
+      ((txGateway === 'razorpay_test' &&
+        (hasRefundedTestOrder || String(tx.paymentStatus || '') === 'sandbox_refunded')) ||
+        txGateway === 'upi_gateway_sandbox' ||
+        txGateway === 'dev_mock');
+
     const isDevMockAllowed =
       (process.env.NODE_ENV !== 'production' &&
         body.isDevMock === true &&
-        (String(tx.paymentGateway || '') === 'dev_mock' ||
+        (txGateway === 'dev_mock' ||
           (currentState === 'Awaiting Payment' && nextState === 'In Progress'))) ||
+      (txGateway === 'razorpay_test' &&
+        hasVerifiedTestOrder &&
+        currentState === 'Awaiting Payment' &&
+        nextState === 'In Progress') ||
+      isSandboxOrTestRefundCompletion ||
       isTestOrMockProofValid;
 
     const verdict = canTransitionTransaction({

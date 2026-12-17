@@ -33,7 +33,7 @@ export const ALLOWED_TRANSITIONS: Record<TransactionState, TransactionState[]> =
   'Performer Selected': ['Awaiting Payment', 'In Progress', 'Cancelled'],
   'Awaiting Payment': ['Payment Verified', 'In Progress', 'Cancelled', 'Disputed'],
   'Payment Verified': ['In Progress', 'Refund Processing', 'Cancelled', 'Disputed'],
-  'In Progress': ['Work Submitted', 'Disputed', 'Refund Processing'],
+  'In Progress': ['Work Submitted', 'Disputed', 'Refund Processing', 'Cancelled'],
   'Work Submitted': ['Under Review', 'Revision Requested', 'Completed', 'Disputed'],
   'Under Review': ['Revision Requested', 'Completed', 'Disputed'],
   'Revision Requested': ['Work Submitted', 'In Progress', 'Disputed'],
@@ -103,11 +103,17 @@ export function canTransitionTransaction(params: {
     }
   }
 
-  // Free partner meetups can move Performer Selected -> In Progress without payment
+  // Free partner meetups can move Performer Selected -> In Progress or cancel from In Progress without payment
   if (from === 'Performer Selected' && to === 'In Progress' && !isFreePartner) {
     return {
       ok: false,
       reason: 'Paid engagements must complete Awaiting Payment and Payment Verified before work starts.',
+    };
+  }
+  if (from === 'In Progress' && to === 'Cancelled' && !isFreePartner) {
+    return {
+      ok: false,
+      reason: 'Paid engagements in progress must use Refund Processing or Raise Dispute instead of direct cancellation.',
     };
   }
 

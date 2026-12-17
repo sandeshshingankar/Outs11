@@ -142,3 +142,97 @@ export function validateMarketplaceCompliance(text: string): {
   }
   return { allowed: true };
 }
+
+export type CancellationScenario =
+  | 'customer_unilateral_post_acceptance'
+  | 'pre_selection'
+  | 'provider_initiated'
+  | 'mutual_agreement'
+  | 'provider_non_performance'
+  | 'safety_concern'
+  | 'fraud_suspected'
+  | 'technical_failure'
+  | 'dispute_resolution';
+
+export interface SimulatedCancellationQuote {
+  isTestOnly: true;
+  scenario: CancellationScenario;
+  exemptFromFee: boolean;
+  exemptionReason: string;
+  baseAmountPaise: number;
+  paidAmountPaise: number;
+  simulatedFeePaise: number;
+  simulatedRefundPaise: number;
+  feeRatePercent: number;
+  feeCapPaise: number;
+  realActiveFeePaise: 0;
+  realActiveRefundPaise: number;
+  explanation: string;
+}
+
+export const SIMULATED_CANCELLATION_FEE_BPS = 200; // 2.00%
+export const SIMULATED_CANCELLATION_CAP_PAISE = 3000; // ₹30 cap
+
+/**
+ * TEST-ONLY Cancellation Fee Simulator (Rule: 2% of base amount capped at ₹30).
+ * Real cancellation fees remain disabled (₹0) across all flows until explicitly activated.
+ */
+export function simulateTestCancellationFee(params: {
+  baseAmountPaise: number;
+  paidAmountPaise: number;
+  scenario: CancellationScenario;
+}): SimulatedCancellationQuote {
+  const base = Math.max(0, Math.round(params.baseAmountPaise || 0));
+  const paid = Math.max(0, Math.round(params.paidAmountPaise || 0));
+
+  const exemptionReasons: Record<CancellationScenario, string> = {
+    customer_unilateral_post_acceptance: 'Unilateral customer cancellation after performer acceptance (subject to simulated 2% fee, capped at ₹30).',
+    pre_selection: 'Cancelled before performer selection — full refund (₹0 fee).',
+    provider_initiated: 'Provider-initiated cancellation — exempt (₹0 fee).',
+    mutual_agreement: 'Mutual cancellation agreed by both students — exempt (₹0 fee).',
+    provider_non_performance: 'Provider non-performance / no-show — exempt (₹0 fee).',
+    safety_concern: 'Safety concern reported — exempt (₹0 fee).',
+    fraud_suspected: 'Suspected fraud or policy violation — exempt (₹0 fee).',
+    technical_failure: 'Payment/platform technical failure — exempt (₹0 fee).',
+    dispute_resolution: 'Genuine dispute under OUTS11 review — exempt (₹0 fee).',
+  };
+
+  const exempt = params.scenario !== 'customer_unilateral_post_acceptance' || base === 0 || paid === 0;
+  const rawSimulated = exempt
+    ? 0
+    : Math.min(
+        SIMULATED_CANCELLATION_CAP_PAISE,
+        Math.round((base * SIMULATED_CANCELLATION_FEE_BPS) / 10000)
+      );
+  const simulatedFeePaise = Math.min(paid, rawSimulated);
+  const simulatedRefundPaise = Math.max(0, paid - simulatedFeePaise);
+
+  return {
+    isTestOnly: true,
+    scenario: params.scenario,
+    exemptFromFee: exempt,
+    exemptionReason: exemptionReasons[params.scenario],
+    baseAmountPaise: base,
+    paidAmountPaise: paid,
+    simulatedFeePaise,
+    simulatedRefundPaise,
+    feeRatePercent: 2,
+    feeCapPaise: SIMULATED_CANCELLATION_CAP_PAISE,
+    realActiveFeePaise: 0,
+    realActiveRefundPaise: paid,
+    explanation: exempt
+      ? `Simulated refund: ${formatInrFromPaise(paid)} (₹0 simulated fee — ${exemptionReasons[params.scenario]})`
+      : `TEST-ONLY simulation: Base ${formatInrFromPaise(base)}, paid ${formatInrFromPaise(paid)}, 2% fee capped at ₹30 = ${formatInrFromPaise(simulatedFeePaise)}, simulated refund = ${formatInrFromPaise(simulatedRefundPaise)}. Real policy currently charges ₹0.`,
+  };
+}
+
+/**
+ * Estimates gateway processing + tax overhead separately from gross commission
+ * so Admin Console never claims gross commission equals net profit.
+ */
+export function estimateGatewayChargePaise(grossCustomerVolumePaise: number): number {
+  const vol = Math.max(0, Math.round(grossCustomerVolumePaise || 0));
+  // Estimated ~2% blended UPI/Card gateway charge (+18% GST on gateway fee ≈ 2.36%)
+  return Math.round((vol * 236) / 10000);
+}
+

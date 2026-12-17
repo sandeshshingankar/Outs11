@@ -27,7 +27,11 @@ import { useFirebase } from '@/components/FirebaseProvider';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { MediaUploader } from '@/components/MediaUploader';
 import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
-import { formatInrFromPaise } from '@/lib/commission';
+import {
+  CancellationScenario,
+  formatInrFromPaise,
+  simulateTestCancellationFee,
+} from '@/lib/commission';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
 import { TransactionRecord } from '@/lib/marketplace-data';
 import {
@@ -35,7 +39,11 @@ import {
   TRANSACTION_STATES,
   TransactionState,
 } from '@/lib/transactions';
-import { RazorpayUxStage, startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
+import {
+  RazorpayUxStage,
+  reconcileRazorpayPayment,
+  startRazorpayCheckoutFlow,
+} from '@/lib/razorpay-client';
 
 interface TransactionWorkspaceModalProps {
   transaction: TransactionRecord | null;
@@ -89,6 +97,10 @@ export function TransactionWorkspaceModal({
     message: string;
   }>({ stage: 'idle', message: '' });
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
+  const [simScenario, setSimScenario] = useState<CancellationScenario>(
+    'customer_unilateral_post_acceptance'
+  );
 
   useEffect(() => {
     if (!transaction) return;
@@ -143,6 +155,58 @@ export function TransactionWorkspaceModal({
       active = false;
     };
   }, [transaction]);
+
+  useEffect(() => {
+    if (
+      !transaction ||
+      !user ||
+      transaction.state !== 'Awaiting Payment' ||
+      (transaction.category === 'Partner' && transaction.baseAmountPaise === 0) ||
+      user.uid !== transaction.customerId ||
+      !gatewayInfo?.razorpayConfigured
+    ) {
+      return;
+    }
+
+    let active = true;
+    const runReconcile = async () => {
+      if (!active || busy) return;
+      const rec = await reconcileRazorpayPayment({
+        recordId: transaction.id,
+        purpose: 'transaction',
+        orderId: transaction.razorpayOrderId || undefined,
+        getIdToken: () => user.getIdToken(),
+      });
+      if (!active) return;
+      if (rec.status === 'verified') {
+        setPaymentStage({ stage: 'succeeded', message: rec.message });
+        onUpdated({
+          ...transaction,
+          state: 'In Progress',
+          paymentGateway: rec.data.mode,
+          razorpayOrderId: rec.data.orderId,
+          razorpayPaymentId: rec.data.paymentId,
+          paymentStatus: rec.data.fundingStatus,
+        });
+        onToast(rec.message);
+      } else if (rec.status === 'pending_verification') {
+        setPaymentStage({ stage: 'pending_verification', message: rec.message });
+      }
+    };
+
+    void runReconcile();
+    const onFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void runReconcile();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [transaction, user, gatewayInfo?.razorpayConfigured, busy, onUpdated, onToast]);
 
   if (!transaction || !user) return null;
 
@@ -421,6 +485,7 @@ export function TransactionWorkspaceModal({
         }),
       });
       const json = (await res.json()) as {
+        committedOnServer?: boolean;
         refundStatus?: TransactionRecord['paymentStatus'];
         refundId?: string;
         message?: string;
@@ -439,6 +504,31 @@ export function TransactionWorkspaceModal({
             : isRazorpayTx
               ? 'refunded'
               : 'dev_mock_refunded');
+
+      if (isRazorpayTx && json.committedOnServer) {
+        const nextHistory = [
+          ...(transaction.history || []),
+          {
+            state: 'Refunded' as TransactionState,
+            actorId: user.uid,
+            actorName: firstName || 'Student',
+            note: `Refund completed (${json.refundId || nextPayStatus})`,
+            timestamp: new Date().toISOString(),
+          },
+        ].slice(-32);
+        onUpdated({
+          ...transaction,
+          state: 'Refunded',
+          paymentStatus: nextPayStatus,
+          history: nextHistory,
+        });
+        setPaymentStage({
+          stage: 'refund_completed',
+          message: 'Refund completed ✓ Full ₹0-fee refund recorded.',
+        });
+        onToast(json.message || 'Refund completed ✓');
+        return;
+      }
 
       const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
         method: 'POST',
@@ -586,6 +676,16 @@ export function TransactionWorkspaceModal({
 
   const handleCancelTransaction = async () => {
     if (isTerminal) return;
+    const isPostAcceptancePaid =
+      (transaction.state === 'Payment Verified' ||
+        transaction.state === 'In Progress' ||
+        transaction.state === 'Disputed') &&
+      !isFreePartner &&
+      transaction.customerTotalPaise > 0;
+    if (isPostAcceptancePaid && cancelReason.trim().length < 5) {
+      setErrorMsg('Please enter a short cancellation reason (at least 5 characters) before cancelling.');
+      return;
+    }
     const reasonText = (cancelReason.trim() || 'Cancelled before work completion').slice(0, 300);
     const needsRefund =
       (transaction.paymentStatus === 'verified' ||
@@ -627,6 +727,7 @@ export function TransactionWorkspaceModal({
         }),
       });
       const refundJson = (await refundRes.json()) as {
+        committedOnServer?: boolean;
         refundStatus?: TransactionRecord['paymentStatus'];
         refundId?: string;
         message?: string;
@@ -646,6 +747,39 @@ export function TransactionWorkspaceModal({
       const targetState: TransactionState = immediateTestRefund ? 'Refunded' : 'Refund Processing';
       const firestorePayStatus: TransactionRecord['paymentStatus'] =
         nextPayStatus === 'sandbox_refunded' ? 'sandbox_refunded' : nextPayStatus;
+
+      if (isRazorpayTx && refundJson.committedOnServer) {
+        const nowIso = new Date().toISOString();
+        const nextHistory = [
+          ...(transaction.history || []),
+          {
+            state: targetState,
+            actorId: user.uid,
+            actorName: firstName || 'Student',
+            note: refundJson.message || `${reasonText} (₹0 cancellation fee)`,
+            timestamp: nowIso,
+          },
+        ].slice(-32);
+        onUpdated({
+          ...transaction,
+          state: targetState,
+          paymentStatus: firestorePayStatus,
+          cancellationReason: reasonText,
+          cancellationFeePaise: 0,
+          history: nextHistory,
+        });
+        setPaymentStage({
+          stage: targetState === 'Refunded' ? 'refund_completed' : 'refund_processing',
+          message:
+            refundJson.message ||
+            (targetState === 'Refunded'
+              ? 'Refund completed ✓ Full ₹0-fee refund issued.'
+              : 'Refund processing — Razorpay will finalize shortly.'),
+        });
+        onToast(refundJson.message || 'Order cancelled & refund recorded ✓');
+        setCancelOpen(false);
+        return;
+      }
 
       if (immediateTestRefund) {
         const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
@@ -932,15 +1066,73 @@ export function TransactionWorkspaceModal({
                 </span>
               </div>
               <p className="text-[11px] pt-1">
-                Cancel before work starts for a full refund (₹0 fee).
+                Cancel before work starts for a full refund (₹0 fee). Standard payment gateway charges &amp; applicable taxes, if any, are separate from OUTS11&apos;s 5% platform fee.
               </p>
+              {(transaction.razorpayOrderId || transaction.razorpayPaymentId) && (
+                <div className="mt-1 pt-1.5 border-t border-light-outline-variant flex flex-wrap gap-3 text-[11px] font-mono">
+                  {transaction.razorpayOrderId && <span>Order: {transaction.razorpayOrderId}</span>}
+                  {transaction.razorpayPaymentId && <span>Payment: {transaction.razorpayPaymentId}</span>}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setSimOpen((v) => !v)}
+                className="text-[11px] font-bold text-brand-purple underline w-fit pt-1 cursor-pointer"
+              >
+                {simOpen
+                  ? 'Hide TEST-ONLY Cancellation Fee Simulator'
+                  : 'Open TEST-ONLY Cancellation Fee Simulator'}
+              </button>
+              {simOpen && (() => {
+                const sim = simulateTestCancellationFee({
+                  baseAmountPaise: transaction.baseAmountPaise,
+                  paidAmountPaise: transaction.customerTotalPaise,
+                  scenario: simScenario,
+                });
+                return (
+                  <div className="mt-1 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold uppercase text-[10px] px-2 py-0.5 rounded bg-amber-200">
+                        TEST-ONLY SIMULATOR — REAL FEES REMAIN ₹0
+                      </span>
+                      <span className="text-[10px] font-bold">Rule: 2% of base, max ₹30</span>
+                    </div>
+                    <select
+                      aria-label="Cancellation simulator scenario"
+                      value={simScenario}
+                      onChange={(e) => setSimScenario(e.target.value as CancellationScenario)}
+                      className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-950"
+                    >
+                      <option value="customer_unilateral_post_acceptance">
+                        Customer unilateral cancellation (after acceptance)
+                      </option>
+                      <option value="pre_selection">Pre-selection cancellation (Exempt ₹0)</option>
+                      <option value="provider_initiated">Provider-initiated cancellation (Exempt ₹0)</option>
+                      <option value="mutual_agreement">Mutual agreement (Exempt ₹0)</option>
+                      <option value="provider_non_performance">Provider non-performance (Exempt ₹0)</option>
+                      <option value="safety_concern">Safety concern (Exempt ₹0)</option>
+                      <option value="fraud_suspected">Fraud concern (Exempt ₹0)</option>
+                      <option value="technical_failure">Technical failure (Exempt ₹0)</option>
+                      <option value="dispute_resolution">Dispute resolution (Exempt ₹0)</option>
+                    </select>
+                    <div className="flex flex-wrap justify-between gap-2 text-[11px] font-mono">
+                      <span>Simulated fee: {formatInrFromPaise(sim.simulatedFeePaise)}</span>
+                      <span>Simulated refund: {formatInrFromPaise(sim.simulatedRefundPaise)}</span>
+                      <span>Real active fee: ₹0</span>
+                    </div>
+                    <p className="text-[11px] font-medium">{sim.explanation}</p>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
 
         {paymentStage.stage !== 'idle' && (
           <div className="p-3 rounded-xl bg-brand-lavender/50 border border-brand-purple/30 text-xs font-bold text-light-on-surface flex items-center gap-2">
-            {(paymentStage.stage === 'processing' || paymentStage.stage === 'refund_processing') && (
+            {(paymentStage.stage === 'processing' ||
+              paymentStage.stage === 'pending_verification' ||
+              paymentStage.stage === 'refund_processing') && (
               <Loader2 className="w-4 h-4 animate-spin text-brand-purple shrink-0" aria-hidden="true" />
             )}
             <span>{paymentStage.message}</span>
@@ -992,15 +1184,17 @@ export function TransactionWorkspaceModal({
             ) : isCustomer && gatewayInfo?.razorpayConfigured ? (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || paymentStage.stage === 'pending_verification'}
                 onClick={() => void handleRazorpayCheckout()}
                 className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
               >
-                {busy
-                  ? 'Opening Checkout...'
-                  : gatewayInfo.mode === 'razorpay_test'
-                    ? `Pay via Razorpay Test Mode (${formatInrFromPaise(transaction.customerTotalPaise)})`
-                    : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
+                {paymentStage.stage === 'pending_verification'
+                  ? 'Verification Pending...'
+                  : busy
+                    ? 'Opening Checkout...'
+                    : gatewayInfo.mode === 'razorpay_test'
+                      ? `Pay via Razorpay Test Mode (${formatInrFromPaise(transaction.customerTotalPaise)})`
+                      : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
               </button>
             ) : isCustomer && gatewayInfo ? (
               <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex flex-col gap-1.5">
@@ -1384,7 +1578,11 @@ export function TransactionWorkspaceModal({
               type="text"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Optional cancellation note..."
+              placeholder={
+                transaction.state === 'In Progress' || transaction.state === 'Payment Verified'
+                  ? 'Required reason for cancellation (at least 5 characters)...'
+                  : 'Optional cancellation note...'
+              }
               className="min-h-[40px] rounded-xl border border-light-outline bg-light-surface px-3 py-2 text-xs"
             />
             <div className="flex flex-wrap gap-2">

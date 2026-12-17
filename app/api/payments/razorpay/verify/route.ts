@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertRazorpayModeAllowed,
+  commitPaidRazorpayOrderAtomically,
   computeExpectedRazorpayAmountPaise,
+  ensureDurableLedgerAvailable,
   findTrackedRazorpayOrdersForRecord,
   getTrackedRazorpayOrder,
   inferOrderState,
@@ -11,11 +13,9 @@ import {
   verifyRazorpayCheckoutSignature,
 } from '@/lib/razorpay-server';
 import {
-  commitFirestoreDocWriteDetailed,
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
-import { TransactionState } from '@/lib/transactions';
 
 interface RazorpayOrderResponse {
   id?: string;
@@ -55,6 +55,21 @@ export async function POST(req: NextRequest) {
         message: auth.message,
       },
       { status: auth.status }
+    );
+  }
+
+  const durableCheck = await ensureDurableLedgerAvailable();
+  if (!durableCheck.ok) {
+    return NextResponse.json(
+      {
+        error: durableCheck.error || 'DURABLE_LEDGER_UNAVAILABLE',
+        verified: false,
+        committedOnServer: false,
+        reason: durableCheck.reason,
+        message: durableCheck.message,
+        remediation: durableCheck.remediation,
+      },
+      { status: 503 }
     );
   }
 
@@ -116,8 +131,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Fetch authoritative Razorpay order & payment from Razorpay API
-    const [orderRes, paymentRes] = await Promise.all([
+    // 2. Fetch authoritative Razorpay order & payment + durable tracked order
+    const [orderRes, paymentRes, trackedRes] = await Promise.all([
       razorpayApiRequest<RazorpayOrderResponse>({
         keyId: auth.keyId,
         keySecret: auth.keySecret,
@@ -130,7 +145,20 @@ export async function POST(req: NextRequest) {
         path: `/payments/${encodeURIComponent(paymentId)}`,
         method: 'GET',
       }),
+      getTrackedRazorpayOrder(orderId),
     ]);
+
+    if (!trackedRes.ok) {
+      return NextResponse.json(
+        {
+          error: trackedRes.error || 'DURABLE_LEDGER_UNAVAILABLE',
+          verified: false,
+          committedOnServer: false,
+          message: 'Could not read durable payment ledger.',
+        },
+        { status: trackedRes.status || 503 }
+      );
+    }
 
     if (!orderRes.ok || !orderRes.data.id || !paymentRes.ok || !paymentRes.data.id) {
       return NextResponse.json(
@@ -161,10 +189,22 @@ export async function POST(req: NextRequest) {
     }
 
     // Resolve target OUTS11 recordId & purpose strictly from body + tracked order + Razorpay order notes
-    const trackedOrder = getTrackedRazorpayOrder(orderId);
+    const trackedOrder = trackedRes.order;
     const notesRecordId = rzpOrder.notes?.outs11RecordId?.trim() || '';
     const notesPurpose = rzpOrder.notes?.purpose?.trim() || '';
     const notesPayerUid = rzpOrder.notes?.payerUid?.trim() || '';
+    const notesEnvironment = rzpOrder.notes?.environment?.trim() || '';
+
+    if (notesEnvironment && notesEnvironment !== auth.mode) {
+      return NextResponse.json(
+        {
+          error: 'ENVIRONMENT_MISMATCH',
+          verified: false,
+          message: 'Order environment does not match active Razorpay mode.',
+        },
+        { status: 400 }
+      );
+    }
 
     const requestedRecordId = (body.recordId || body.transactionId || '').trim();
     const recordId = requestedRecordId || trackedOrder?.recordId || notesRecordId;
@@ -196,7 +236,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (notesPayerUid && notesPayerUid !== user.uid && !user.isAdmin) {
+    if (
+      (trackedOrder?.payerUid && trackedOrder.payerUid !== user.uid && !user.isAdmin) ||
+      (notesPayerUid && notesPayerUid !== user.uid && !user.isAdmin)
+    ) {
       return NextResponse.json(
         { error: 'FORBIDDEN', verified: false, message: 'Payment order belongs to a different user.' },
         { status: 403 }
@@ -250,8 +293,20 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Duplicate payment guard
-    const existingForRecord = findTrackedRazorpayOrdersForRecord(purpose, recordId);
-    const conflictingPaid = existingForRecord.find((o) => {
+    const existingForRecordRes = await findTrackedRazorpayOrdersForRecord(purpose, recordId);
+    if (!existingForRecordRes.ok) {
+      return NextResponse.json(
+        {
+          error: existingForRecordRes.error || 'DURABLE_LEDGER_UNAVAILABLE',
+          verified: false,
+          committedOnServer: false,
+          message: 'Could not query durable payment ledger.',
+        },
+        { status: existingForRecordRes.status || 503 }
+      );
+    }
+
+    const conflictingPaid = existingForRecordRes.orders.find((o) => {
       const s = inferOrderState(o);
       return (
         (s === 'PAID' ||
@@ -424,7 +479,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (rzpPayment.status !== 'captured') {
+    if (rzpPayment.status !== 'captured' && rzpPayment.captured !== true) {
       return NextResponse.json(
         {
           error: 'PAYMENT_NOT_CAPTURED',
@@ -436,157 +491,43 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const nowIso = new Date().toISOString();
-    const alreadyIdempotent =
-      trackedOrder && inferOrderState(trackedOrder) === 'PAID' && trackedOrder.paymentId === paymentId;
-
-    await upsertTrackedRazorpayOrder({
+    // 6. Atomically commit durable order ledger + target record in a single server transaction
+    const commitRes = await commitPaidRazorpayOrderAtomically({
       orderId,
+      paymentId,
       purpose,
       recordId,
       payerUid: expectedPayer || user.uid,
       expectedAmountPaise,
-      currency: 'INR',
       environment: auth.mode,
-      orderState: 'PAID',
-      status: 'paid',
-      paymentId,
       verifiedBy: 'checkout_verify',
-      verifiedAt: trackedOrder?.verifiedAt || nowIso,
-      refundStatus: trackedOrder?.refundStatus || 'none',
-      createdAt: trackedOrder?.createdAt || nowIso,
-      updatedAt: nowIso,
+      actorUid: user.uid,
+      actorName: user.name || 'Student',
     });
 
-    // 6. Isolate test-mode records from public marketplace activity & persist on server
-    const nextFundingOrPayStatus = auth.isTestMode ? 'sandbox_paid' : 'verified';
-    let commitOutcome = { ok: false, status: 500, errorStatus: 'UNKNOWN', message: '' } as {
-      ok: boolean;
-      status: number;
-      errorStatus?: string;
-      message?: string;
-    };
-
-    if (purpose === 'listing') {
-      commitOutcome = await commitFirestoreDocWriteDetailed({
-        docPath: `listings/${recordId}`,
-        mode: 'update',
-        idToken: user.rawToken,
-        fields: {
-          status: 'open',
-          isPublic: !auth.isTestMode,
-          fundingStatus: nextFundingOrPayStatus,
-          fundingGateway: auth.mode,
-          fundingOrderId: orderId,
-          fundingPaymentId: paymentId,
-        },
-        updateMaskFields: [
-          'status',
-          'isPublic',
-          'fundingStatus',
-          'fundingGateway',
-          'fundingOrderId',
-          'fundingPaymentId',
-          'updatedAt',
-        ],
-        serverTimestampFields: ['updatedAt'],
-      }).catch(() => ({ ok: false, status: 502, errorStatus: 'FIRESTORE_COMMIT_FAILED' }));
-    } else if (purpose === 'transaction') {
-      const existingHistory = Array.isArray(record.history)
-        ? (record.history as Array<Record<string, unknown>>)
-        : [];
-      const alreadyVerifiedInTx =
-        String(record.state || '') === 'In Progress' &&
-        String(record.razorpayPaymentId || '') === paymentId;
-
-      if (alreadyVerifiedInTx) {
-        commitOutcome = { ok: true, status: 200 };
-      } else {
-        const nextHistory = [
-          ...existingHistory,
-          {
-            state: 'Payment Verified' as TransactionState,
-            actorId: user.uid,
-            actorName: user.name || 'Student',
-            note: `Razorpay payment verified (${paymentId})`,
-            timestamp: nowIso,
-          },
-          {
-            state: 'In Progress' as TransactionState,
-            actorId: user.uid,
-            actorName: user.name || 'Student',
-            note: auth.isTestMode
-              ? 'Razorpay Test Mode verified (isolated) — work started'
-              : 'Escrow verified — work started',
-            timestamp: nowIso,
-          },
-        ].slice(-32);
-
-        commitOutcome = await commitFirestoreDocWriteDetailed({
-          docPath: `transactions/${recordId}`,
-          mode: 'update',
-          idToken: user.rawToken,
-          fields: {
-            state: 'In Progress',
-            paymentGateway: auth.mode,
-            razorpayOrderId: orderId,
-            razorpayPaymentId: paymentId,
-            paymentStatus: nextFundingOrPayStatus,
-            history: nextHistory,
-          },
-          updateMaskFields: [
-            'state',
-            'paymentGateway',
-            'razorpayOrderId',
-            'razorpayPaymentId',
-            'paymentStatus',
-            'history',
-            'updatedAt',
-          ],
-          serverTimestampFields: ['updatedAt'],
-        }).catch(() => ({ ok: false, status: 502, errorStatus: 'FIRESTORE_COMMIT_FAILED' }));
-      }
-    } else if (purpose === 'ad') {
-      commitOutcome = await commitFirestoreDocWriteDetailed({
-        docPath: `adCampaigns/${recordId}`,
-        mode: 'update',
-        idToken: user.rawToken,
-        fields: {
-          paymentMode: auth.mode,
-          paymentStatus: nextFundingOrPayStatus,
-          status: auth.isTestMode ? 'paused' : 'active',
-        },
-        updateMaskFields: ['paymentMode', 'paymentStatus', 'status', 'updatedAt'],
-        serverTimestampFields: ['updatedAt'],
-      }).catch(() => ({ ok: false, status: 502, errorStatus: 'FIRESTORE_COMMIT_FAILED' }));
-    }
-
-    if (!commitOutcome.ok) {
+    if (!commitRes.ok) {
       return NextResponse.json(
         {
-          error: 'DATABASE_PERSISTENCE_FAILED',
-          verified: true,
+          error: commitRes.error || 'DURABLE_LEDGER_COMMIT_FAILED',
+          verified: false,
           committedOnServer: false,
-          orderState: 'PAID',
-          firestoreStatus: commitOutcome.errorStatus || 'COMMIT_FAILED',
           mode: auth.mode,
           isTestMode: auth.isTestMode,
           purpose,
           recordId,
           orderId,
           paymentId,
-          message:
-            'Razorpay Test payment was verified, but saving the update to Firestore failed. We never fake persistence — please retry.',
+          message: commitRes.message,
         },
-        { status: 502 }
+        { status: commitRes.status || 503 }
       );
     }
 
     return NextResponse.json({
       verified: true,
-      alreadyVerified: Boolean(alreadyIdempotent),
+      alreadyVerified: commitRes.alreadyPaid,
       committedOnServer: true,
-      orderState: 'PAID',
+      orderState: commitRes.order.orderState,
       mode: auth.mode,
       isTestMode: auth.isTestMode,
       isolatedTestRecord: auth.isTestMode,
@@ -595,10 +536,10 @@ export async function POST(req: NextRequest) {
       orderId,
       paymentId,
       amountPaise: expectedAmountPaise,
-      fundingStatus: nextFundingOrPayStatus,
+      fundingStatus: commitRes.nextFundingOrPayStatus,
       fundingGateway: auth.mode,
       verifiedBy: user.uid,
-      verifiedAt: nowIso,
+      verifiedAt: commitRes.order.verifiedAt || new Date().toISOString(),
     });
   } catch {
     return NextResponse.json(

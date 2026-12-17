@@ -11,6 +11,8 @@ export type AuthErrorCategory =
   | 'weak_password'
   | 'invalid_email'
   | 'email_unverified'
+  | 'session_expired'
+  | 'account_disabled'
   | 'terms_required'
   | 'generic';
 
@@ -298,6 +300,36 @@ export function classifyAuthError(
       title: 'Check your email address',
       message: 'Please enter a valid email address before continuing.',
       nextSteps: ['Check for missing @ or domain characters (for example, you@college.edu.in).'],
+      actionKinds: [],
+    };
+  }
+
+  if (
+    code === 'auth/user-token-expired' ||
+    code === 'auth/id-token-expired' ||
+    code === 'auth/requires-recent-login' ||
+    rawLower.includes('user-token-expired') ||
+    rawLower.includes('requires-recent-login')
+  ) {
+    return {
+      category: 'session_expired',
+      title: 'Your session expired',
+      message: 'For your security, please log in again to refresh your account session.',
+      nextSteps: [
+        'Tap Log In below to sign back in and continue where you left off.',
+      ],
+      actionKinds: ['login'],
+    };
+  }
+
+  if (code === 'auth/user-disabled' || rawLower.includes('user-disabled')) {
+    return {
+      category: 'account_disabled',
+      title: 'Account access restricted',
+      message: 'This account is currently disabled and cannot sign in.',
+      nextSteps: [
+        'If you believe this is a mistake, reach out to our team via Contact Us to submit an appeal.',
+      ],
       actionKinds: [],
     };
   }

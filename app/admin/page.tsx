@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  CreditCard,
   HardDrive,
   Loader2,
   Megaphone,
@@ -29,13 +30,15 @@ import { db } from '@/lib/firebase';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { BrandLogo } from '@/components/BrandLogo';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
-import { formatInrFromPaise } from '@/lib/commission';
+import { estimateGatewayChargePaise, formatInrFromPaise } from '@/lib/commission';
 import { formatBytes, UploadedAttachment } from '@/lib/media-client';
 import { TransactionRecord } from '@/lib/marketplace-data';
 import { AdCampaignRecord } from '@/components/AdsCampaignModal';
+import { RazorpayOrderState } from '@/lib/razorpay-server';
 
 type AdminTab =
   | 'overview'
+  | 'payments'
   | 'users'
   | 'ads'
   | 'listings'
@@ -65,6 +68,8 @@ interface AdminListingRow {
   status: string;
   moderationStatus: string;
   baseAmountPaise: number;
+  fundingStatus?: string;
+  fundingGateway?: string;
 }
 
 interface AdminDisputeRow {
@@ -84,6 +89,7 @@ interface AdminReportRow {
   reason: string;
   details: string;
   status: string;
+  adminNote?: string;
 }
 
 interface AdminFeedbackRow {
@@ -126,6 +132,78 @@ interface AuditLogRow {
   note?: string;
 }
 
+interface AdminLedgerOrderRow {
+  orderId: string;
+  purpose: string;
+  recordId: string;
+  payerUid: string;
+  expectedAmountPaise: number;
+  currency: string;
+  environment: 'razorpay_test' | 'razorpay_live';
+  orderState: RazorpayOrderState;
+  status: string;
+  paymentId: string | null;
+  refundId: string | null;
+  refundedAmountPaise: number;
+  refundReason: string | null;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
+  lastErrorDescription: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface AdminWebhookRow {
+  eventId: string;
+  event: string;
+  orderId?: string;
+  outcome: string;
+  receivedAt: string;
+}
+
+interface AdminPaymentsTelemetry {
+  gateway: {
+    mode: string;
+    configured: boolean;
+    razorpayConfigured: boolean;
+    razorpayMode: string;
+    livePaymentsEnabled: boolean;
+  };
+  backendDbAccess: {
+    available: boolean;
+    method?: string;
+    reason?: string;
+  };
+  durableLedgerAvailable?: boolean;
+  durableLedgerBlocker?: string | null;
+  countsByState: Record<RazorpayOrderState, number>;
+  testSummary: {
+    ordersCount: number;
+    paidVolumePaise: number;
+    refundedPaise: number;
+  };
+  liveSummary: {
+    ordersCount: number;
+    paidVolumePaise: number;
+    refundedPaise: number;
+  };
+  totalWebhookEventsCount: number;
+  recentWebhookEvents: AdminWebhookRow[];
+  orders: AdminLedgerOrderRow[];
+}
+
+const ORDER_STATE_BADGE_STYLES: Record<RazorpayOrderState, string> = {
+  CREATED: 'bg-light-surface border border-light-outline text-light-on-surface-variant',
+  PENDING: 'bg-warning-soft text-on-warning-soft',
+  PAID: 'bg-success-soft text-on-success-soft',
+  FAILED: 'bg-error-soft text-on-error-soft',
+  CANCELLED: 'bg-light-surface border border-light-outline text-light-on-surface-variant',
+  REFUND_PENDING: 'bg-amber-100 text-amber-950',
+  PARTIALLY_REFUNDED: 'bg-amber-100 text-amber-950',
+  REFUNDED: 'bg-brand-lavender text-on-brand-lavender',
+  REFUND_FAILED: 'bg-error-soft text-on-error-soft',
+};
+
 export default function AdminConsolePage() {
   const { user, authReady, isAdmin, signInGoogle } = useFirebase();
 
@@ -143,6 +221,11 @@ export default function AdminConsolePage() {
   const [mediaFiles, setMediaFiles] = useState<AdminMediaRow[]>([]);
   const [storageUsage, setStorageUsage] = useState<StorageUsageSummary | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
+  const [paymentsData, setPaymentsData] = useState<AdminPaymentsTelemetry | null>(null);
+
+  const [pendingOnlyUsers, setPendingOnlyUsers] = useState(false);
+  const [paymentEnvFilter, setPaymentEnvFilter] = useState<'all' | 'razorpay_test' | 'razorpay_live'>('all');
+  const [visibleLimit, setVisibleLimit] = useState(30);
 
   const writeAudit = useCallback(
     async (action: string, targetType: string, targetId: string, note?: string) => {
@@ -169,14 +252,14 @@ export default function AdminConsolePage() {
     setLoading(true);
     try {
       const [uSnap, aSnap, lSnap, tSnap, dSnap, rSnap, fSnap, logSnap] = await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(100))),
-        getDocs(query(collection(db, 'adCampaigns'), limit(60))),
-        getDocs(query(collection(db, 'listings'), limit(100))),
-        getDocs(query(collection(db, 'transactions'), limit(100))),
-        getDocs(query(collection(db, 'disputes'), limit(60))),
-        getDocs(query(collection(db, 'reports'), limit(60))),
-        getDocs(query(collection(db, 'feedback'), limit(60))),
-        getDocs(query(collection(db, 'auditLogs'), limit(80))),
+        getDocs(query(collection(db, 'users'), limit(120))),
+        getDocs(query(collection(db, 'adCampaigns'), limit(80))),
+        getDocs(query(collection(db, 'listings'), limit(120))),
+        getDocs(query(collection(db, 'transactions'), limit(120))),
+        getDocs(query(collection(db, 'disputes'), limit(80))),
+        getDocs(query(collection(db, 'reports'), limit(80))),
+        getDocs(query(collection(db, 'feedback'), limit(80))),
+        getDocs(query(collection(db, 'auditLogs'), limit(100))),
       ]);
 
       setUsers(
@@ -197,6 +280,8 @@ export default function AdminConsolePage() {
             status: x.status || 'open',
             moderationStatus: x.moderationStatus || 'approved',
             baseAmountPaise: Number(x.baseAmountPaise || 0),
+            fundingStatus: x.fundingStatus,
+            fundingGateway: x.fundingGateway,
           };
         })
       );
@@ -217,9 +302,16 @@ export default function AdminConsolePage() {
       );
 
       const idToken = await user.getIdToken();
-      const mediaRes = await fetch('/api/uploads?scope=admin', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
+      const [mediaRes, payRes] = await Promise.all([
+        fetch('/api/uploads?scope=admin', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        }),
+        fetch('/api/admin/payments', {
+          headers: { Authorization: `Bearer ${idToken}` },
+          cache: 'no-store',
+        }),
+      ]);
+
       if (mediaRes.ok) {
         const mediaJson = (await mediaRes.json()) as {
           usage?: StorageUsageSummary;
@@ -227,6 +319,11 @@ export default function AdminConsolePage() {
         };
         if (mediaJson.usage) setStorageUsage(mediaJson.usage);
         if (mediaJson.files) setMediaFiles(mediaJson.files);
+      }
+
+      if (payRes.ok) {
+        const payJson = (await payRes.json()) as AdminPaymentsTelemetry;
+        setPaymentsData(payJson);
       }
     } finally {
       setLoading(false);
@@ -259,6 +356,10 @@ export default function AdminConsolePage() {
     uid: string,
     nextStatus: 'verified' | 'rejected'
   ) => {
+    if (user && uid === user.uid) {
+      setStatusMsg('Self-verification is blocked. Another admin must review this profile.');
+      return;
+    }
     await updateDoc(doc(db, 'users', uid), {
       studentVerificationStatus: nextStatus,
       updatedAt: serverTimestamp(),
@@ -269,6 +370,10 @@ export default function AdminConsolePage() {
   };
 
   const handleToggleSuspend = async (u: AdminUserRow) => {
+    if (user && u.uid === user.uid) {
+      setStatusMsg('You cannot suspend your own active admin account.');
+      return;
+    }
     const nextSuspended = !u.isSuspended;
     await updateDoc(doc(db, 'users', u.uid), {
       isSuspended: nextSuspended,
@@ -314,14 +419,34 @@ export default function AdminConsolePage() {
     void loadAdminData();
   };
 
-  const handleModerateListing = async (listingId: string, status: 'rejected' | 'approved') => {
-    await updateDoc(doc(db, 'listings', listingId), {
+  const handleModerateListing = async (listing: AdminListingRow, status: 'rejected' | 'approved') => {
+    const isIsolatedTest =
+      listing.fundingGateway === 'razorpay_test' ||
+      listing.fundingStatus === 'sandbox_paid' ||
+      listing.fundingStatus === 'sandbox_refunded';
+    const nonPublicStatus =
+      listing.status === 'draft' ||
+      listing.status === 'awaiting_payment' ||
+      listing.status === 'cancelled' ||
+      listing.status === 'in_progress' ||
+      listing.status === 'completed' ||
+      listing.status === 'closed';
+    const nextPublic = status === 'approved' && !isIsolatedTest && !nonPublicStatus;
+
+    await updateDoc(doc(db, 'listings', listing.id), {
       moderationStatus: status,
-      isPublic: status === 'approved',
+      isPublic: nextPublic,
       updatedAt: serverTimestamp(),
     });
-    await writeAudit('moderate_listing', 'listing', listingId, status);
-    setStatusMsg(`Listing ${listingId} marked ${status}.`);
+    await writeAudit(
+      'moderate_listing',
+      'listing',
+      listing.id,
+      `${status} (isPublic=${nextPublic})`
+    );
+    setStatusMsg(
+      `Listing ${listing.id} marked ${status}${isIsolatedTest ? ' (kept isolated as Test Mode)' : ''}.`
+    );
     void loadAdminData();
   };
 
@@ -341,7 +466,12 @@ export default function AdminConsolePage() {
     ].slice(-32);
     await updateDoc(doc(db, 'transactions', tx.id), {
       state: nextState,
-      ...(nextState === 'Refunded' ? { paymentStatus: 'refunded' } : {}),
+      ...(nextState === 'Refunded'
+        ? {
+            paymentStatus:
+              tx.paymentGateway === 'razorpay_test' ? 'sandbox_refunded' : 'refunded',
+          }
+        : {}),
       history: nextHistory,
       updatedAt: serverTimestamp(),
     });
@@ -361,6 +491,21 @@ export default function AdminConsolePage() {
     });
     await writeAudit('resolve_dispute', 'dispute', disputeId, status);
     setStatusMsg(`Dispute ${disputeId} resolved (${status}).`);
+    void loadAdminData();
+  };
+
+  const handleModerateReport = async (
+    reportId: string,
+    status: 'reviewed' | 'action_taken' | 'dismissed',
+    note: string
+  ) => {
+    await updateDoc(doc(db, 'reports', reportId), {
+      status,
+      adminNote: note.slice(0, 400),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAudit('moderate_report', 'report', reportId, `${status}: ${note}`);
+    setStatusMsg(`Report ${reportId} updated to ${status}.`);
     void loadAdminData();
   };
 
@@ -389,6 +534,114 @@ export default function AdminConsolePage() {
     setStatusMsg(`Cleaned up ${data.removedCount ?? 0} abandoned staging upload(s).`);
     void loadAdminData();
   };
+
+  // Financial & Risk Metrics (strictly separating Test vs Real)
+  const metrics = useMemo(() => {
+    const isTestTx = (t: TransactionRecord) =>
+      t.paymentGateway === 'razorpay_test' ||
+      t.paymentGateway === 'upi_gateway_sandbox' ||
+      t.paymentGateway === 'dev_mock' ||
+      t.paymentStatus === 'sandbox_paid' ||
+      t.paymentStatus === 'sandbox_refunded' ||
+      t.paymentStatus === 'dev_mock_paid' ||
+      t.paymentStatus === 'dev_mock_refunded';
+
+    const realActiveTxs = transactions.filter(
+      (t) =>
+        !isTestTx(t) &&
+        t.paymentStatus === 'verified' &&
+        t.state !== 'Cancelled' &&
+        t.state !== 'Refunded'
+    );
+    const realVolumePaise = realActiveTxs.reduce(
+      (s, t) => s + Number(t.customerTotalPaise || 0),
+      0
+    );
+    const realGrossCommissionPaise = realActiveTxs.reduce(
+      (s, t) => s + Number(t.platformRevenuePaise || 0),
+      0
+    );
+    const realRefundedTxs = transactions.filter(
+      (t) => !isTestTx(t) && (t.state === 'Refunded' || t.paymentStatus === 'refunded')
+    );
+    const realRefundCommissionAdjustmentPaise = realRefundedTxs.reduce(
+      (s, t) => s + Number(t.platformRevenuePaise || 0),
+      0
+    );
+    const realEstGatewayPaise = estimateGatewayChargePaise(realVolumePaise);
+    const realEstNetPaise =
+      realGrossCommissionPaise - realEstGatewayPaise - realRefundCommissionAdjustmentPaise;
+
+    const testTxs = transactions.filter((t) => isTestTx(t));
+    const testCommissionPaise = testTxs
+      .filter((t) => t.state !== 'Cancelled' && t.state !== 'Refunded')
+      .reduce((s, t) => s + Number(t.platformRevenuePaise || 0), 0);
+
+    // Repeat cancellation counts per user (advisory flag only)
+    const cancelCountsByUid: Record<string, number> = {};
+    for (const t of transactions) {
+      if (t.state === 'Cancelled' || t.state === 'Refunded') {
+        cancelCountsByUid[t.customerId] = (cancelCountsByUid[t.customerId] || 0) + 1;
+      }
+    }
+
+    // Daily & Monthly ledger breakdown from tracked Razorpay orders
+    const dailyMap = new Map<string, { testCount: number; liveCount: number; testVol: number; liveVol: number }>();
+    const monthlyMap = new Map<string, { testCount: number; liveCount: number; testVol: number; liveVol: number }>();
+    for (const o of paymentsData?.orders || []) {
+      const day = (o.createdAt || '').slice(0, 10) || 'Unknown';
+      const month = (o.createdAt || '').slice(0, 7) || 'Unknown';
+      const isTest = o.environment === 'razorpay_test';
+      const isPaid = o.orderState === 'PAID' || o.orderState === 'PARTIALLY_REFUNDED' || o.orderState === 'REFUNDED';
+
+      const dEntry = dailyMap.get(day) || { testCount: 0, liveCount: 0, testVol: 0, liveVol: 0 };
+      if (isTest) {
+        dEntry.testCount += 1;
+        if (isPaid) dEntry.testVol += o.expectedAmountPaise;
+      } else {
+        dEntry.liveCount += 1;
+        if (isPaid) dEntry.liveVol += o.expectedAmountPaise;
+      }
+      dailyMap.set(day, dEntry);
+
+      const mEntry = monthlyMap.get(month) || { testCount: 0, liveCount: 0, testVol: 0, liveVol: 0 };
+      if (isTest) {
+        mEntry.testCount += 1;
+        if (isPaid) mEntry.testVol += o.expectedAmountPaise;
+      } else {
+        mEntry.liveCount += 1;
+        if (isPaid) mEntry.liveVol += o.expectedAmountPaise;
+      }
+      monthlyMap.set(month, mEntry);
+    }
+
+    return {
+      verifiedStudents: users.filter((u) => u.studentVerificationStatus === 'verified').length,
+      pendingStudents: users.filter((u) => u.studentVerificationStatus === 'pending').length,
+      suspendedUsers: users.filter((u) => u.isSuspended).length,
+      openListings: listings.filter((l) => l.status === 'open').length,
+      activeOrders: transactions.filter((t) =>
+        ['In Progress', 'Work Submitted', 'Under Review', 'Revision Requested'].includes(t.state)
+      ).length,
+      completedOrders: transactions.filter((t) =>
+        ['Completed', 'Payout Processing', 'Settled'].includes(t.state)
+      ).length,
+      cancelledOrRefundedOrders: transactions.filter((t) =>
+        ['Cancelled', 'Refund Processing', 'Refunded'].includes(t.state)
+      ).length,
+      openDisputes: disputes.filter((d) => d.status === 'open').length,
+      openReports: reports.filter((r) => r.status === 'open').length,
+      realVolumePaise,
+      realGrossCommissionPaise,
+      realEstGatewayPaise,
+      realRefundCommissionAdjustmentPaise,
+      realEstNetPaise,
+      testCommissionPaise,
+      cancelCountsByUid,
+      dailyBreakdown: Array.from(dailyMap.entries()).slice(0, 7),
+      monthlyBreakdown: Array.from(monthlyMap.entries()).slice(0, 6),
+    };
+  }, [transactions, users, listings, disputes, reports, paymentsData]);
 
   if (!authReady) {
     return (
@@ -429,10 +682,15 @@ export default function AdminConsolePage() {
     );
   }
 
-  const totalPlatformCommissionPaise = transactions.reduce(
-    (sum, t) => sum + Number(t.platformRevenuePaise || 0),
-    0
-  );
+  const displayedUsers = (
+    pendingOnlyUsers
+      ? users.filter((u) => u.studentVerificationStatus === 'pending')
+      : users
+  ).slice(0, visibleLimit);
+
+  const displayedLedgerOrders = (paymentsData?.orders || [])
+    .filter((o) => paymentEnvFilter === 'all' || o.environment === paymentEnvFilter)
+    .slice(0, visibleLimit);
 
   return (
     <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
@@ -483,12 +741,16 @@ export default function AdminConsolePage() {
           {(
             [
               { id: 'overview', label: 'Overview' },
+              {
+                id: 'payments',
+                label: `Payments & Refunds (${paymentsData?.orders.length || 0})`,
+              },
               { id: 'users', label: `Users & Student ID (${users.length})` },
               { id: 'ads', label: `Ads Moderation (${ads.length})` },
               { id: 'listings', label: `Listings (${listings.length})` },
-              { id: 'transactions', label: `Transactions (${transactions.length})` },
+              { id: 'transactions', label: `Orders (${transactions.length})` },
               { id: 'disputes', label: `Disputes (${disputes.length})` },
-              { id: 'reports', label: `Reports & Feedback (${reports.length + feedbacks.length})` },
+              { id: 'reports', label: `Reports & Appeals (${reports.length + feedbacks.length})` },
               { id: 'media', label: `Media & Storage (${mediaFiles.length})` },
               { id: 'audit', label: `Audit Logs (${auditLogs.length})` },
             ] as const
@@ -510,97 +772,433 @@ export default function AdminConsolePage() {
 
         {/* OVERVIEW */}
         {tab === 'overview' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
-              <Users className="w-5 h-5 text-brand-purple mb-2" aria-hidden="true" />
-              <span className="text-xs font-bold text-light-on-surface-variant block">
-                Registered Profiles
-              </span>
-              <span className="font-mono text-2xl font-bold">{users.length}</span>
+          <div className="flex flex-col gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
+                <Users className="w-5 h-5 text-brand-purple mb-2" aria-hidden="true" />
+                <span className="text-xs font-bold text-light-on-surface-variant block">
+                  Users (Verified / Pending ID)
+                </span>
+                <span className="font-mono text-2xl font-bold">{users.length}</span>
+                <p className="text-[11px] text-light-on-surface-variant mt-1">
+                  {metrics.verifiedStudents} verified ·{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingOnlyUsers(true);
+                      setTab('users');
+                    }}
+                    className="text-brand-purple font-bold underline cursor-pointer"
+                  >
+                    {metrics.pendingStudents} pending review
+                  </button>
+                </p>
+              </div>
+
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
+                <CreditCard className="w-5 h-5 text-brand-purple mb-2" aria-hidden="true" />
+                <span className="text-xs font-bold text-light-on-surface-variant block">
+                  Orders Breakdown
+                </span>
+                <span className="font-mono text-2xl font-bold">{transactions.length}</span>
+                <p className="text-[11px] text-light-on-surface-variant mt-1">
+                  {metrics.activeOrders} active · {metrics.completedOrders} completed ·{' '}
+                  {metrics.cancelledOrRefundedOrders} cancelled/refunded
+                </p>
+              </div>
+
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
+                <Megaphone className="w-5 h-5 text-brand-orange mb-2" aria-hidden="true" />
+                <span className="text-xs font-bold text-light-on-surface-variant block">
+                  Moderation &amp; Disputes
+                </span>
+                <span className="font-mono text-2xl font-bold">
+                  {metrics.openDisputes + metrics.openReports}
+                </span>
+                <p className="text-[11px] text-light-on-surface-variant mt-1">
+                  {metrics.openDisputes} open disputes · {metrics.openReports} open reports ·{' '}
+                  {ads.filter((a) => a.moderationStatus === 'pending').length} pending ads
+                </p>
+              </div>
+
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
+                <HardDrive className="w-5 h-5 text-brand-purple mb-2" aria-hidden="true" />
+                <span className="text-xs font-bold text-light-on-surface-variant block">
+                  Storage &amp; Support Desk
+                </span>
+                <span className="font-mono text-2xl font-bold">
+                  {storageUsage ? formatBytes(storageUsage.totalActiveBytes) : '0 B'}
+                </span>
+                <p className="text-[11px] text-light-on-surface-variant mt-1">
+                  <Link href="/contact#support" className="text-brand-purple font-bold underline">
+                    Open Support Desk Queue →
+                  </Link>
+                </p>
+              </div>
             </div>
-            <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
-              <Megaphone className="w-5 h-5 text-brand-orange mb-2" aria-hidden="true" />
-              <span className="text-xs font-bold text-light-on-surface-variant block">
-                Pending Ad Reviews
-              </span>
-              <span className="font-mono text-2xl font-bold">
-                {ads.filter((a) => a.moderationStatus === 'pending').length}
-              </span>
+
+            {/* Financial Summary separating Real vs Test */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-headline text-base font-bold flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-brand-purple" aria-hidden="true" />
+                    <span>Real Revenue Summary (LIVE Only)</span>
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full bg-light-surface border border-light-outline text-[10px] font-bold">
+                    {paymentsData?.gateway.livePaymentsEnabled ? 'LIVE ACTIVE' : 'LIVE DISABLED'}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5 text-xs">
+                  <div className="flex justify-between">
+                    <span>Gross Commission (5% + 5%)</span>
+                    <span className="font-mono font-bold">
+                      {formatInrFromPaise(metrics.realGrossCommissionPaise)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>− Estimated Gateway Charges (~2.36% MDR+GST)</span>
+                    <span className="font-mono">
+                      -{formatInrFromPaise(metrics.realEstGatewayPaise)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>− Refund Adjustments</span>
+                    <span className="font-mono">
+                      -{formatInrFromPaise(metrics.realRefundCommissionAdjustmentPaise)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-light-outline-variant font-bold text-sm text-brand-purple">
+                    <span>= Estimated Net Revenue</span>
+                    <span className="font-mono">
+                      {metrics.realEstNetPaise < 0
+                        ? `-${formatInrFromPaise(Math.abs(metrics.realEstNetPaise))}`
+                        : formatInrFromPaise(metrics.realEstNetPaise)}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-light-on-surface-variant">
+                  Gross platform commission does not equal net profit; real payment gateway
+                  charges, taxes, and refunds reduce net revenue. Test Mode transactions are
+                  strictly excluded above.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-3xl bg-amber-50/70 border border-amber-300 flex flex-col gap-3 text-amber-950">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-headline text-base font-bold">
+                    Test Mode Telemetry (Non-Financial)
+                  </h2>
+                  <span className="px-2 py-0.5 rounded bg-amber-200 text-[10px] font-extrabold uppercase">
+                    TEST ONLY
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5 text-xs">
+                  <div className="flex justify-between">
+                    <span>Razorpay Test Ledger Orders</span>
+                    <span className="font-mono font-bold">
+                      {paymentsData?.testSummary.ordersCount ?? 0}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Simulated Paid Volume</span>
+                    <span className="font-mono font-bold">
+                      {formatInrFromPaise(paymentsData?.testSummary.paidVolumePaise ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Simulated Refunded Volume</span>
+                    <span className="font-mono font-bold">
+                      {formatInrFromPaise(paymentsData?.testSummary.refundedPaise ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-amber-300 font-bold">
+                    <span>Simulated Test Commission</span>
+                    <span className="font-mono">
+                      {formatInrFromPaise(metrics.testCommissionPaise)}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px]">
+                  Isolated test transactions cannot count as real platform earnings and remain hidden
+                  from public campus feeds.
+                </p>
+              </div>
             </div>
-            <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
-              <Shield className="w-5 h-5 text-brand-purple mb-2" aria-hidden="true" />
-              <span className="text-xs font-bold text-light-on-surface-variant block">
-                Tracked 5%+5% Commission
-              </span>
-              <span className="font-mono text-2xl font-bold">
-                {formatInrFromPaise(totalPlatformCommissionPaise)}
-              </span>
+
+            {/* Daily & Monthly Breakdown */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline flex flex-col gap-2">
+                <h3 className="font-bold text-sm">Daily Gateway Activity (Recent Days)</h3>
+                {metrics.dailyBreakdown.length === 0 ? (
+                  <p className="text-light-on-surface-variant">No tracked gateway orders yet.</p>
+                ) : (
+                  metrics.dailyBreakdown.map(([day, d]) => (
+                    <div key={day} className="flex items-center justify-between py-1 border-b border-light-outline-variant last:border-b-0">
+                      <span className="font-mono font-bold">{day}</span>
+                      <span>
+                        Test: {d.testCount} ({formatInrFromPaise(d.testVol)}) · Real: {d.liveCount} (
+                        {formatInrFromPaise(d.liveVol)})
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline flex flex-col gap-2">
+                <h3 className="font-bold text-sm">Monthly Summary</h3>
+                {metrics.monthlyBreakdown.length === 0 ? (
+                  <p className="text-light-on-surface-variant">No monthly order history yet.</p>
+                ) : (
+                  metrics.monthlyBreakdown.map(([month, m]) => (
+                    <div key={month} className="flex items-center justify-between py-1 border-b border-light-outline-variant last:border-b-0">
+                      <span className="font-mono font-bold">{month}</span>
+                      <span>
+                        Test: {m.testCount} ({formatInrFromPaise(m.testVol)}) · Real: {m.liveCount} (
+                        {formatInrFromPaise(m.liveVol)})
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
-            <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
-              <HardDrive className="w-5 h-5 text-brand-purple mb-2" aria-hidden="true" />
-              <span className="text-xs font-bold text-light-on-surface-variant block">
-                Persistent Storage Used
-              </span>
-              <span className="font-mono text-2xl font-bold">
-                {storageUsage ? formatBytes(storageUsage.totalActiveBytes) : '0 B'}
-              </span>
+          </div>
+        )}
+
+        {/* PAYMENTS & REFUND HISTORY */}
+        {tab === 'payments' && (
+          <div className="flex flex-col gap-4 text-xs">
+            <div className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-sm">
+                  Server Payment &amp; Refund Ledger ({paymentsData?.gateway.mode || 'loading'})
+                </p>
+                <p className="text-light-on-surface-variant">
+                  Processed webhooks deduplicated: {paymentsData?.totalWebhookEventsCount || 0} ·{' '}
+                  Durable Server Ledger:{' '}
+                  {paymentsData?.durableLedgerAvailable
+                    ? 'Active'
+                    : 'Unavailable (Firestore server IAM blocked — fail-closed mode)'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'All Environments' },
+                    { id: 'razorpay_test', label: 'Test Mode Only' },
+                    { id: 'razorpay_live', label: 'Real Live Only' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setPaymentEnvFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-full font-bold cursor-pointer ${
+                      paymentEnvFilter === f.id
+                        ? 'bg-brand-purple text-on-brand-purple'
+                        : 'bg-light-surface border border-light-outline'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            {paymentsData && (
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(paymentsData.countsByState).map(([state, count]) => (
+                  <span
+                    key={state}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                      ORDER_STATE_BADGE_STYLES[state as RazorpayOrderState]
+                    }`}
+                  >
+                    {state}: {count}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2.5">
+              {displayedLedgerOrders.length === 0 ? (
+                <p className="p-4 rounded-2xl bg-light-surface-container border border-light-outline text-light-on-surface-variant">
+                  No payment ledger orders recorded for this filter yet.
+                </p>
+              ) : (
+                displayedLedgerOrders.map((o) => (
+                  <div
+                    key={o.orderId}
+                    className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                            o.environment === 'razorpay_test'
+                              ? 'bg-amber-200 text-amber-950'
+                              : 'bg-success-soft text-on-success-soft'
+                          }`}
+                        >
+                          {o.environment === 'razorpay_test' ? 'TEST MODE' : 'REAL'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            ORDER_STATE_BADGE_STYLES[o.orderState]
+                          }`}
+                        >
+                          {o.orderState}
+                        </span>
+                        <span className="font-mono font-bold">{o.orderId}</span>
+                        <span className="text-light-on-surface-variant">
+                          ({o.purpose}: {o.recordId})
+                        </span>
+                      </div>
+                      <p className="text-light-on-surface-variant">
+                        Amount: <strong>{formatInrFromPaise(o.expectedAmountPaise)}</strong>
+                        {o.refundedAmountPaise > 0 &&
+                          ` · Refunded: ${formatInrFromPaise(o.refundedAmountPaise)}`}
+                        {o.paymentId && ` · Payment: ${o.paymentId}`}
+                        {o.refundId && ` · Refund: ${o.refundId}`}
+                      </p>
+                      {o.lastErrorDescription && (
+                        <p className="text-error font-semibold">{o.lastErrorDescription}</p>
+                      )}
+                    </div>
+                    <div className="text-right text-[11px] text-light-on-surface-variant">
+                      <p>Verified by: {o.verifiedBy || 'pending'}</p>
+                      <p>{new Date(o.updatedAt || o.createdAt).toLocaleString()}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {paymentsData && paymentsData.recentWebhookEvents.length > 0 && (
+              <div className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-col gap-2">
+                <h3 className="font-bold text-sm">Recent Webhook Events</h3>
+                {paymentsData.recentWebhookEvents.slice(0, 15).map((ev) => (
+                  <div
+                    key={ev.eventId}
+                    className="flex flex-wrap items-center justify-between gap-2 py-1 border-b border-light-outline-variant last:border-b-0 text-[11px]"
+                  >
+                    <span>
+                      <strong>{ev.event}</strong> ({ev.eventId}) → {ev.outcome}
+                    </span>
+                    <span className="text-light-on-surface-variant">
+                      {new Date(ev.receivedAt).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {/* USERS & STUDENT ID QUEUE */}
         {tab === 'users' && (
           <div className="flex flex-col gap-3">
-            {users.map((u) => (
-              <div
-                key={u.uid}
-                className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div>
-                  <p className="text-sm font-bold">
-                    {u.fullName}{' '}
-                    <span className="text-light-on-surface-variant font-normal">({u.email || u.uid})</span>
-                  </p>
-                  <p className="text-light-on-surface-variant">
-                    Role: <strong>{u.role}</strong> · Student Status:{' '}
-                    <strong className="uppercase text-brand-purple">{u.studentVerificationStatus}</strong>
-                    {u.collegeName ? ` · ${u.collegeName} (${u.collegeEmail || ''})` : ''}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {u.collegeIdFileId && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingOnlyUsers(false)}
+                  className={`px-3 py-1.5 rounded-full font-bold cursor-pointer ${
+                    !pendingOnlyUsers
+                      ? 'bg-brand-purple text-on-brand-purple'
+                      : 'bg-light-surface-container border border-light-outline'
+                  }`}
+                >
+                  All Users ({users.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingOnlyUsers(true)}
+                  className={`px-3 py-1.5 rounded-full font-bold cursor-pointer ${
+                    pendingOnlyUsers
+                      ? 'bg-brand-orange text-on-brand-orange'
+                      : 'bg-light-surface-container border border-light-outline'
+                  }`}
+                >
+                  Pending ID Queue ({metrics.pendingStudents})
+                </button>
+              </div>
+              {users.length > visibleLimit && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((n) => n + 30)}
+                  className="font-bold text-brand-purple underline cursor-pointer"
+                >
+                  Load more rows
+                </button>
+              )}
+            </div>
+
+            {displayedUsers.map((u) => {
+              const cancelCount = metrics.cancelCountsByUid[u.uid] || 0;
+              return (
+                <div
+                  key={u.uid}
+                  className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <p className="text-sm font-bold">
+                      {u.fullName}{' '}
+                      <span className="text-light-on-surface-variant font-normal">
+                        ({u.email || u.uid})
+                      </span>
+                    </p>
+                    <p className="text-light-on-surface-variant">
+                      Role: <strong>{u.role}</strong> · Student Status:{' '}
+                      <strong className="uppercase text-brand-purple">
+                        {u.studentVerificationStatus}
+                      </strong>
+                      {u.collegeName ? ` · ${u.collegeName} (${u.collegeEmail || ''})` : ''}
+                      {cancelCount >= 2 && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-warning-soft text-on-warning-soft font-bold">
+                          {cancelCount} cancellations/refunds (review manually)
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {u.collegeIdFileId && (
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenPrivateFile(u.collegeIdFileId!)}
+                        className="px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold cursor-pointer"
+                      >
+                        Inspect Private ID
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => void handleOpenPrivateFile(u.collegeIdFileId!)}
-                      className="px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold cursor-pointer"
+                      disabled={u.uid === user.uid}
+                      onClick={() => void handleVerifyStudent(u.uid, 'verified')}
+                      className="px-3 py-1.5 rounded-full bg-success text-on-success font-bold cursor-pointer disabled:opacity-40"
                     >
-                      Inspect Private ID
+                      Approve ID
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleVerifyStudent(u.uid, 'verified')}
-                    className="px-3 py-1.5 rounded-full bg-success text-on-success font-bold cursor-pointer"
-                  >
-                    Approve ID
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleVerifyStudent(u.uid, 'rejected')}
-                    className="px-3 py-1.5 rounded-full border border-light-outline text-error font-bold cursor-pointer"
-                  >
-                    Reject ID
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleSuspend(u)}
-                    className="px-3 py-1.5 rounded-full bg-error-soft text-on-error-soft font-bold cursor-pointer"
-                  >
-                    {u.isSuspended ? 'Unsuspend' : 'Suspend'}
-                  </button>
+                    <button
+                      type="button"
+                      disabled={u.uid === user.uid}
+                      onClick={() => void handleVerifyStudent(u.uid, 'rejected')}
+                      className="px-3 py-1.5 rounded-full border border-light-outline text-error font-bold cursor-pointer disabled:opacity-40"
+                    >
+                      Reject ID
+                    </button>
+                    <button
+                      type="button"
+                      disabled={u.uid === user.uid}
+                      onClick={() => void handleToggleSuspend(u)}
+                      className="px-3 py-1.5 rounded-full bg-error-soft text-on-error-soft font-bold cursor-pointer disabled:opacity-40"
+                    >
+                      {u.isSuspended ? 'Unsuspend' : 'Suspend'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -613,7 +1211,9 @@ export default function AdminConsolePage() {
                 className="p-4 rounded-3xl bg-light-surface-container border border-light-outline flex flex-col gap-3 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm">{ad.businessName} — {ad.title}</span>
+                  <span className="font-bold text-sm">
+                    {ad.businessName} — {ad.title}
+                  </span>
                   <span className="px-2 py-0.5 rounded-full bg-brand-lavender font-bold uppercase">
                     {ad.moderationStatus}
                   </span>
@@ -649,7 +1249,7 @@ export default function AdminConsolePage() {
         {/* LISTINGS MODERATION */}
         {tab === 'listings' && (
           <div className="flex flex-col gap-2.5">
-            {listings.map((l) => (
+            {listings.slice(0, visibleLimit).map((l) => (
               <div
                 key={l.id}
                 className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -658,19 +1258,20 @@ export default function AdminConsolePage() {
                   <span className="font-bold text-sm">{l.title}</span>
                   <p className="text-light-on-surface-variant">
                     {l.category} · Owner: {l.ownerName} · Status: {l.status} · Mod: {l.moderationStatus}
+                    {l.fundingGateway === 'razorpay_test' ? ' · [TEST MODE]' : ''}
                   </p>
                 </div>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleModerateListing(l.id, 'approved')}
+                    onClick={() => void handleModerateListing(l, 'approved')}
                     className="px-3 py-1.5 rounded-full bg-success text-on-success font-bold cursor-pointer"
                   >
                     Approve
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleModerateListing(l.id, 'rejected')}
+                    onClick={() => void handleModerateListing(l, 'rejected')}
                     className="px-3 py-1.5 rounded-full bg-error text-on-error font-bold cursor-pointer"
                   >
                     Reject / Hide
@@ -684,16 +1285,24 @@ export default function AdminConsolePage() {
         {/* TRANSACTIONS & PAYOUTS */}
         {tab === 'transactions' && (
           <div className="flex flex-col gap-3">
-            {transactions.map((tx) => (
+            {transactions.slice(0, visibleLimit).map((tx) => (
               <div
                 key={tx.id}
                 className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-3 text-xs"
               >
                 <div>
-                  <p className="font-bold text-sm">{tx.title}</p>
+                  <p className="font-bold text-sm">
+                    {tx.title}{' '}
+                    {tx.paymentGateway === 'razorpay_test' && (
+                      <span className="ml-1 px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-extrabold">
+                        TEST MODE
+                      </span>
+                    )}
+                  </p>
                   <p className="text-light-on-surface-variant">
-                    State: <strong>{tx.state}</strong> · Total {formatInrFromPaise(tx.customerTotalPaise)} ·
-                    Platform 10%: {formatInrFromPaise(tx.platformRevenuePaise)}
+                    State: <strong>{tx.state}</strong> · Payment: {tx.paymentStatus} · Total{' '}
+                    {formatInrFromPaise(tx.customerTotalPaise)} · Gross Commission:{' '}
+                    {formatInrFromPaise(tx.platformRevenuePaise)}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -765,23 +1374,94 @@ export default function AdminConsolePage() {
           </div>
         )}
 
-        {/* REPORTS & FEEDBACK */}
+        {/* REPORTS, OFF-PLATFORM ALERTS & APPEALS */}
         {tab === 'reports' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="flex flex-col gap-2.5">
-              <h3 className="font-bold text-sm">Safety &amp; Copyright Reports</h3>
-              {reports.map((r) => (
-                <div key={r.id} className="p-3.5 rounded-2xl bg-light-surface-container border border-light-outline">
-                  <p className="font-bold">{r.reason} ({r.targetType}) — {r.status}</p>
-                  <p className="text-light-on-surface-variant mt-1">{r.details}</p>
-                </div>
-              ))}
+              <h3 className="font-bold text-sm">
+                Safety Reports, Off-Platform Flags &amp; Appeals
+              </h3>
+              {reports.map((r) => {
+                const isAppeal = r.details.includes('[USER APPEAL]');
+                const isOffPlatform = r.details.includes('[OFF-PLATFORM PAYMENT REQUEST]');
+                return (
+                  <div
+                    key={r.id}
+                    className="p-3.5 rounded-2xl bg-light-surface-container border border-light-outline flex flex-col gap-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold">
+                        {r.reason} ({r.targetType})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {isAppeal && (
+                          <span className="px-2 py-0.5 rounded bg-brand-lavender text-on-brand-lavender text-[10px] font-bold">
+                            APPEAL
+                          </span>
+                        )}
+                        {isOffPlatform && (
+                          <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-bold">
+                            OFF-PLATFORM PAYMENT
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-light-surface border border-light-outline uppercase font-bold text-[10px]">
+                          {r.status}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-light-on-surface-variant">{r.details}</p>
+                    {r.adminNote && (
+                      <p className="text-[11px] font-semibold text-brand-purple">
+                        Admin Note: {r.adminNote}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleModerateReport(r.id, 'reviewed', 'Reviewed by OUTS11 Admin')
+                        }
+                        className="px-2.5 py-1 rounded-full bg-brand-lavender text-on-brand-lavender font-bold cursor-pointer"
+                      >
+                        Mark Reviewed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleModerateReport(
+                            r.id,
+                            'action_taken',
+                            isAppeal ? 'Appeal accepted / account updated' : 'Action taken under safety policy'
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-full bg-success text-on-success font-bold cursor-pointer"
+                      >
+                        {isAppeal ? 'Accept Appeal' : 'Action Taken'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleModerateReport(r.id, 'dismissed', 'No violation confirmed')
+                        }
+                        className="px-2.5 py-1 rounded-full border border-light-outline font-bold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
             <div className="flex flex-col gap-2.5">
               <h3 className="font-bold text-sm">User Feedback Submissions</h3>
               {feedbacks.map((f) => (
-                <div key={f.id} className="p-3.5 rounded-2xl bg-light-surface-container border border-light-outline flex flex-col gap-2">
-                  <p className="font-bold">{f.category} ({f.sourceContext || 'app'})</p>
+                <div
+                  key={f.id}
+                  className="p-3.5 rounded-2xl bg-light-surface-container border border-light-outline flex flex-col gap-2"
+                >
+                  <p className="font-bold">
+                    {f.category} ({f.sourceContext || 'app'})
+                  </p>
                   <p className="text-light-on-surface-variant">{f.message}</p>
                   {f.attachments && f.attachments.length > 0 && (
                     <AttachmentGallery attachments={f.attachments} contextId={f.id} compact />

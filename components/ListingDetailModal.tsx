@@ -40,6 +40,7 @@ import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { CampusImage } from '@/components/CampusImage';
 import { MediaUploader } from '@/components/MediaUploader';
 import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
+import { checkActionRateLimit } from '@/lib/safety';
 import {
   calculateCommissionQuote,
   formatInrFromPaise,
@@ -53,7 +54,11 @@ import {
   TransactionRecord,
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
-import { RazorpayUxStage, startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
+import {
+  RazorpayUxStage,
+  reconcileRazorpayPayment,
+  startRazorpayCheckoutFlow,
+} from '@/lib/razorpay-client';
 
 interface ListingDetailModalProps {
   item: OpportunityItem | null;
@@ -117,7 +122,6 @@ export function ListingDetailModal({
     devMockEnabled: false,
     mode: 'disabled',
   });
-  const [gatewayLoaded, setGatewayLoaded] = useState(false);
   const [gatewayLoaded, setGatewayLoaded] = useState(false);
 
   const isOwner = Boolean(user && item && !item.isSample && item.ownerId === user.uid);
@@ -227,6 +231,63 @@ export function ListingDetailModal({
       active = false;
     };
   }, [item, user]);
+
+  useEffect(() => {
+    if (
+      !item ||
+      !user ||
+      item.isSample ||
+      item.ownerId !== user.uid ||
+      item.cat !== 'Tasks' ||
+      item.baseAmountPaise <= 0 ||
+      item.fundingStatus === 'verified' ||
+      item.fundingStatus === 'sandbox_paid' ||
+      item.fundingStatus === 'dev_mock_paid' ||
+      item.status === 'cancelled' ||
+      item.status === 'completed' ||
+      item.status === 'closed' ||
+      !gatewayInfo.razorpayConfigured
+    ) {
+      return;
+    }
+
+    let active = true;
+    const checkStatus = async () => {
+      if (!active || submitting) return;
+      const rec = await reconcileRazorpayPayment({
+        recordId: item.id,
+        purpose: 'listing',
+        orderId: item.fundingOrderId || undefined,
+        getIdToken: () => user.getIdToken(),
+      });
+      if (!active) return;
+      if (rec.status === 'verified') {
+        setPaymentStage({ stage: 'succeeded', message: rec.message });
+        onListingUpdated();
+        onToast(
+          rec.data.isTestMode
+            ? 'Test payment recovered ✓ Task saved in isolated Test Mode.'
+            : 'Task payment verified ✓'
+        );
+        onClose();
+      } else if (rec.status === 'pending_verification') {
+        setPaymentStage({ stage: 'pending_verification', message: rec.message });
+      }
+    };
+
+    void checkStatus();
+    const onFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void checkStatus();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [item, user, gatewayInfo.razorpayConfigured, submitting, onListingUpdated, onToast, onClose]);
 
   if (!item) return null;
 
@@ -439,6 +500,12 @@ export function ListingDetailModal({
     }
     if (proposal.trim().length < 5) {
       setErrorMsg('Please write a short message (at least 5 characters).');
+      return;
+    }
+
+    const rl = checkActionRateLimit(`apply_${user.uid}`, 60000, 6);
+    if (!rl.allowed) {
+      setErrorMsg(`Please wait ${rl.waitSeconds}s before sending another application.`);
       return;
     }
 
@@ -682,6 +749,7 @@ export function ListingDetailModal({
 
       const cancelJson = (await cancelRes.json()) as {
         allowed?: boolean;
+        committedOnServer?: boolean;
         error?: string;
         message?: string;
         wasFunded?: boolean;
@@ -705,15 +773,14 @@ export function ListingDetailModal({
         });
       }
 
-      await updateDoc(doc(db, 'listings', item.id), {
-        status: 'cancelled',
-        isPublic: false,
-        isPaused: false,
-        ...(cancelJson.wasFunded && cancelJson.nextFundingStatus
-          ? { fundingStatus: cancelJson.nextFundingStatus }
-          : {}),
-        updatedAt: serverTimestamp(),
-      });
+      if (!cancelJson.committedOnServer && !cancelJson.wasFunded) {
+        await updateDoc(doc(db, 'listings', item.id), {
+          status: 'cancelled',
+          isPublic: false,
+          isPaused: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
       await addDoc(collection(db, 'activities'), {
@@ -1045,7 +1112,9 @@ export function ListingDetailModal({
 
         {paymentStage.stage !== 'idle' && (
           <div className="p-3 rounded-xl bg-brand-lavender/50 border border-brand-purple/30 text-xs font-bold text-light-on-surface flex items-center gap-2">
-            {(paymentStage.stage === 'processing' || paymentStage.stage === 'refund_processing') && (
+            {(paymentStage.stage === 'processing' ||
+              paymentStage.stage === 'pending_verification' ||
+              paymentStage.stage === 'refund_processing') && (
               <Loader2 className="w-4 h-4 animate-spin text-brand-purple shrink-0" aria-hidden="true" />
             )}
             <span>{paymentStage.message}</span>
@@ -1079,17 +1148,19 @@ export function ListingDetailModal({
               {!showUpiCheckout && (
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || paymentStage.stage === 'pending_verification'}
                   onClick={() => void handlePayUnpaidTask()}
-                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep"
+                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
                 >
-                  {submitting ? (
+                  {submitting || paymentStage.stage === 'pending_verification' ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                   ) : (
                     <CreditCard className="w-4 h-4" aria-hidden="true" />
                   )}
                   <span>
-                    Pay &amp; Post Task ({formatInrFromPaise(item.customerTotalPaise)})
+                    {paymentStage.stage === 'pending_verification'
+                      ? 'Verification Pending...'
+                      : `Pay & Post Task (${formatInrFromPaise(item.customerTotalPaise)})`}
                   </span>
                 </button>
               )}

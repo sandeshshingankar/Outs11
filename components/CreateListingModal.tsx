@@ -39,7 +39,12 @@ import {
   ModuleCategory,
   OpportunityItem,
 } from '@/lib/marketplace-data';
-import { RazorpayUxStage, startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
+import {
+  RazorpayUxStage,
+  reconcileRazorpayPayment,
+  startRazorpayCheckoutFlow,
+} from '@/lib/razorpay-client';
+import { checkActionRateLimit } from '@/lib/safety';
 
 export type CreateActionMode =
   | 'post_task'
@@ -113,6 +118,53 @@ export function CreateListingModal({
     message: string;
   }>({ stage: 'idle', message: '' });
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open || view !== 'checkout' || !pendingListing || !user || !gatewayInfo.razorpayConfigured) {
+      return;
+    }
+    let active = true;
+    const runReconcile = async () => {
+      if (!active || submitting) return;
+      const rec = await reconcileRazorpayPayment({
+        recordId: pendingListing.id,
+        purpose: 'listing',
+        getIdToken: () => user.getIdToken(),
+      });
+      if (!active) return;
+      if (rec.status === 'verified') {
+        setPaymentStatusBanner({ stage: 'succeeded', message: rec.message });
+        onPublished(
+          {
+            ...pendingListing,
+            badgeLabel: rec.data.isTestMode ? 'Test Mode • Tasks' : 'Campus • Tasks',
+            status: 'open',
+            isPublic: !rec.data.isTestMode,
+            fundingStatus: rec.data.fundingStatus,
+            fundingGateway: rec.data.mode,
+            fundingOrderId: rec.data.orderId,
+            fundingPaymentId: rec.data.paymentId,
+          },
+          false
+        );
+        onClose();
+      } else if (rec.status === 'pending_verification') {
+        setPaymentStatusBanner({ stage: 'pending_verification', message: rec.message });
+      }
+    };
+
+    const onFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void runReconcile();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [open, view, pendingListing, user, gatewayInfo.razorpayConfigured, submitting, onPublished, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -528,6 +580,14 @@ export function CreateListingModal({
     if (!user || !user.emailVerified) {
       setErrorMsg('Please sign in first.');
       return;
+    }
+
+    if (!editItem) {
+      const rl = checkActionRateLimit(`listing_create_${user.uid}`, 60000, 4);
+      if (!rl.allowed) {
+        setErrorMsg(`Too many listings submitted quickly. Please wait ${rl.waitSeconds}s before posting again.`);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -1050,7 +1110,7 @@ export function CreateListingModal({
                   </span>
                 </div>
                 <p className="text-[11px] pt-1">
-                  Cancel before selecting a performer for a full refund (₹0 fee).
+                  Cancel before selecting a performer for a full refund (₹0 fee). Standard payment gateway charges &amp; applicable taxes, if any, are shown before final checkout.
                 </p>
               </div>
             )}
@@ -1153,7 +1213,7 @@ export function CreateListingModal({
                       </span>
                     </div>
                     <p className="text-[11px] pt-1">
-                      Full refund (₹0 fee) if cancelled before selecting a performer.
+                      Full refund (₹0 fee) if cancelled before selecting a performer. External gateway &amp; applicable tax rules are disclosed on checkout.
                     </p>
                   </div>
                 )}
@@ -1192,19 +1252,21 @@ export function CreateListingModal({
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || paymentStatusBanner.stage === 'pending_verification'}
                       onClick={() => void handleRazorpayRetryCheckout()}
                       className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
                     >
-                      {submitting ? (
+                      {submitting || paymentStatusBanner.stage === 'pending_verification' ? (
                         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                       ) : (
                         <CreditCard className="w-4 h-4" aria-hidden="true" />
                       )}
                       <span>
-                        {gatewayInfo.mode === 'razorpay_test'
-                          ? `Pay via Razorpay Test Mode (${formatInrFromPaise(pendingListing.customerTotalPaise)})`
-                          : `Pay via Razorpay (${formatInrFromPaise(pendingListing.customerTotalPaise)})`}
+                        {paymentStatusBanner.stage === 'pending_verification'
+                          ? 'Verification Pending...'
+                          : gatewayInfo.mode === 'razorpay_test'
+                            ? `Pay via Razorpay Test Mode (${formatInrFromPaise(pendingListing.customerTotalPaise)})`
+                            : `Pay via Razorpay (${formatInrFromPaise(pendingListing.customerTotalPaise)})`}
                       </span>
                     </button>
                   </div>

@@ -154,9 +154,40 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isSandboxFunding(data) {
+      return (
+        ('fundingGateway' in data && data.fundingGateway in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock']) ||
+        ('fundingStatus' in data && data.fundingStatus in ['sandbox_paid', 'sandbox_refunded', 'dev_mock_paid', 'dev_mock_refunded'])
+      );
+    }
+
+    function isSandboxTransaction(data) {
+      return (
+        data.paymentGateway in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock'] ||
+        data.paymentStatus in ['sandbox_paid', 'sandbox_refunded', 'dev_mock_paid', 'dev_mock_refunded']
+      );
+    }
+
+    function isSandboxAd(data) {
+      return (
+        ('paymentMode' in data && data.paymentMode in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock']) ||
+        ('paymentStatus' in data && data.paymentStatus in ['sandbox_paid', 'dev_mock_paid'])
+      );
+    }
+
+    function hasValidCommissionBreakdown(data) {
+      return data.customerFeePaise == math.round((data.baseAmountPaise * 500) / 10000.0)
+        && data.providerFeePaise == math.round((data.baseAmountPaise * 500) / 10000.0)
+        && data.customerTotalPaise == data.baseAmountPaise + data.customerFeePaise
+        && data.providerPayoutPaise == data.baseAmountPaise - data.providerFeePaise
+        && data.platformRevenuePaise == data.customerFeePaise + data.providerFeePaise;
+    }
+
     function isPaidTaskPublicationAllowed(data) {
       return (
         !(data.status in ['draft', 'awaiting_payment']) || data.isPublic == false
+      ) && (
+        !isSandboxFunding(data) || data.isPublic == false
       ) && (
         data.category != 'Tasks' ||
         data.baseAmountPaise == 0 ||
@@ -357,9 +388,9 @@ service cloud.firestore {
         && data.destinationUrl is string && data.destinationUrl.size() <= 300
         && data.dailyBudgetInr is number && data.dailyBudgetInr == 100
         && data.days is number && data.days >= 1 && data.days <= 60
-        && data.baseAmountPaise is number && data.baseAmountPaise >= 10000
-        && data.gstPaise is number && data.gstPaise >= 0
-        && data.totalPaise is number && data.totalPaise >= data.baseAmountPaise
+        && data.baseAmountPaise is number && data.baseAmountPaise == data.days * 10000
+        && data.gstPaise is number && data.gstPaise == math.round((data.baseAmountPaise * 1800) / 10000.0)
+        && data.totalPaise is number && data.totalPaise == data.baseAmountPaise + data.gstPaise
         && data.aspectRatio in ['1:1', '16:9', '9:16']
         && isValidAttachmentList(data.logoAttachment, 1)
         && isValidAttachmentList(data.mediaAttachments, 3)
@@ -530,10 +561,19 @@ service cloud.firestore {
       }
     }
 
+    // Server-only durable Razorpay payment & webhook ledgers (server REST IAM only)
+    match /serverRazorpayOrders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /serverRazorpayWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
     // Marketplace Listings
     match /listings/{listingId} {
       allow get: if isValidId(listingId) && (
-        (existing().isPublic == true && existing().moderationStatus == 'approved') ||
+        (existing().isPublic == true && existing().moderationStatus == 'approved' && !isSandboxFunding(existing())) ||
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
         isAdmin()
       );
@@ -543,15 +583,32 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(listingId)
         && isValidListing(incoming())
+        && hasValidCommissionBreakdown(incoming())
         && isPaidTaskPublicationAllowed(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().moderationStatus == 'approved'
-        && incoming().status in ['draft', 'awaiting_payment', 'open']
+        && (!('fundingGateway' in incoming()) || incoming().fundingGateway == 'none')
+        && (!('fundingOrderId' in incoming()) || incoming().fundingOrderId == '')
+        && (!('fundingPaymentId' in incoming()) || incoming().fundingPaymentId == '')
+        && (
+          (
+            incoming().category == 'Tasks'
+            && incoming().baseAmountPaise > 0
+            && (!('fundingStatus' in incoming()) || incoming().fundingStatus == 'unpaid')
+            && incoming().isPublic == false
+            && incoming().status in ['draft', 'awaiting_payment']
+          ) || (
+            (incoming().category != 'Tasks' || incoming().baseAmountPaise == 0)
+            && (!('fundingStatus' in incoming()) || incoming().fundingStatus in ['not_required', 'unpaid'])
+            && incoming().status in ['draft', 'awaiting_payment', 'open']
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(listingId)
         && isValidListing(incoming())
+        && hasValidCommissionBreakdown(incoming())
         && isPaidTaskPublicationAllowed(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -560,16 +617,36 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid
+            && !(existing().status in ['cancelled', 'completed', 'closed'])
             && incoming().moderationStatus == existing().moderationStatus
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'description', 'subTag', 'requiredSkills', 'deliverables',
-              'deadline', 'deliveryMethod', 'baseAmountPaise', 'customerFeePaise',
-              'providerFeePaise', 'customerTotalPaise', 'providerPayoutPaise',
-              'platformRevenuePaise', 'priceLabel', 'feeLabel', 'netLabel',
-              'availability', 'attachments', 'coverFileId', 'campusArea',
-              'fundingStatus', 'fundingGateway', 'fundingOrderId', 'fundingPaymentId',
-              'isPublic', 'isPaused', 'status', 'updatedAt'
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'fundingStatus', 'fundingGateway', 'fundingOrderId', 'fundingPaymentId'
             ])
+            && (
+              (
+                existing().status in ['draft', 'awaiting_payment']
+                && (!('fundingStatus' in existing()) || existing().fundingStatus in ['unpaid', 'not_required'])
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'description', 'subTag', 'requiredSkills', 'deliverables',
+                  'deadline', 'deliveryMethod', 'baseAmountPaise', 'customerFeePaise',
+                  'providerFeePaise', 'customerTotalPaise', 'providerPayoutPaise',
+                  'platformRevenuePaise', 'priceLabel', 'feeLabel', 'netLabel',
+                  'availability', 'attachments', 'coverFileId', 'campusArea',
+                  'isPublic', 'isPaused', 'status', 'updatedAt'
+                ])
+              ) || (
+                !incoming().diff(existing()).affectedKeys().hasAny([
+                  'baseAmountPaise', 'customerFeePaise', 'providerFeePaise',
+                  'customerTotalPaise', 'providerPayoutPaise', 'platformRevenuePaise'
+                ])
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'description', 'subTag', 'requiredSkills', 'deliverables',
+                  'deadline', 'deliveryMethod', 'priceLabel', 'feeLabel', 'netLabel',
+                  'availability', 'attachments', 'coverFileId', 'campusArea',
+                  'isPublic', 'isPaused', 'status', 'updatedAt'
+                ])
+              )
+            )
           )
         );
       allow delete: if isVerifiedUser()
@@ -638,11 +715,45 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(transactionId)
         && isValidTransaction(incoming())
+        && hasValidCommissionBreakdown(incoming())
         && request.auth.uid in incoming().participantIds
         && incoming().state in ['Performer Selected', 'Awaiting Payment', 'In Progress']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/listings/$(incoming().listingId));
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && (
+          isAdmin() ||
+          (
+            incoming().paymentGateway == 'none'
+            && incoming().paymentStatus in ['unpaid', 'not_required']
+            && !('razorpayOrderId' in incoming())
+            && !('razorpayPaymentId' in incoming())
+            && (
+              incoming().state != 'In Progress' ||
+              (incoming().category == 'Partner' && incoming().baseAmountPaise == 0 && incoming().customerTotalPaise == 0)
+            )
+          ) ||
+          (
+            incoming().category == 'Tasks'
+            && incoming().baseAmountPaise > 0
+            && incoming().state in ['Performer Selected', 'In Progress']
+            && incoming().paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid']
+            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.ownerId == request.auth.uid
+            && ('fundingStatus' in get(/databases/$(database)/documents/listings/$(incoming().listingId)).data)
+            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingStatus == incoming().paymentStatus
+            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingGateway == incoming().paymentGateway
+            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.baseAmountPaise == incoming().baseAmountPaise
+            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.customerTotalPaise == incoming().customerTotalPaise
+            && (
+              !('fundingOrderId' in get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) ||
+              incoming().razorpayOrderId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingOrderId
+            )
+            && (
+              !('fundingPaymentId' in get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) ||
+              incoming().razorpayPaymentId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingPaymentId
+            )
+          )
+        );
       allow update: if isVerifiedUser()
         && isValidId(transactionId)
         && isValidTransaction(incoming())
@@ -657,9 +768,33 @@ service cloud.firestore {
           (
             request.auth.uid in existing().participantIds
             && !(existing().state in ['Settled', 'Refunded', 'Cancelled'])
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'paymentGateway', 'razorpayOrderId', 'razorpayPaymentId', 'paymentStatus',
+              'baseAmountPaise', 'customerFeePaise', 'providerFeePaise',
+              'customerTotalPaise', 'providerPayoutPaise', 'platformRevenuePaise'
+            ])
+            && (
+              !(incoming().state in ['Payment Verified', 'Refund Processing', 'Refunded']) ||
+              incoming().state == existing().state
+            )
+            && (
+              !(existing().paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid'] && incoming().state == 'Cancelled')
+            )
+            && (
+              !(existing().state == 'Awaiting Payment' && incoming().state in ['In Progress', 'Work Submitted', 'Under Review', 'Revision Requested', 'Completed', 'Payout Processing', 'Settled']) ||
+              (existing().paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid', 'not_required'] || existing().customerTotalPaise == 0)
+            )
+            && (
+              !('cancellationFeePaise' in incoming()) ||
+              (('cancellationFeePaise' in existing()) && incoming().cancellationFeePaise == existing().cancellationFeePaise) ||
+              (
+                incoming().cancellationFeePaise == 0
+                && incoming().state == 'Cancelled'
+                && existing().paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'not_required']
+              )
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'state', 'paymentGateway', 'razorpayOrderId', 'razorpayPaymentId', 'paymentStatus',
-              'workAttachments', 'revisionNotes', 'revisionAttachments',
+              'state', 'workAttachments', 'revisionNotes', 'revisionAttachments',
               'handoverPhotos', 'returnPhotos', 'sessionMaterials',
               'cancellationReason', 'cancellationFeePaise', 'history', 'updatedAt'
             ])
@@ -772,14 +907,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // OUTS11 Ads Campaigns (requires moderation approval AND payment before public display)
+    // OUTS11 Ads Campaigns (requires moderation approval AND payment before public display; sandbox ads isolated)
     match /adCampaigns/{campaignId} {
       allow get: if isValidId(campaignId) && (
         (
           existing().moderationStatus == 'approved'
           && existing().status == 'active'
           && ('paymentStatus' in existing())
-          && existing().paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
+          && existing().paymentStatus == 'verified'
+          && !isSandboxAd(existing())
         ) ||
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
         isAdmin()
@@ -788,7 +924,7 @@ service cloud.firestore {
           resource.data.moderationStatus == 'approved'
           && resource.data.status == 'active'
           && ('paymentStatus' in resource.data)
-          && resource.data.paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
+          && resource.data.paymentStatus == 'verified'
         )
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
@@ -796,6 +932,8 @@ service cloud.firestore {
         && isValidId(campaignId)
         && isValidAdCampaign(incoming())
         && incoming().ownerId == request.auth.uid
+        && (!('paymentMode' in incoming()) || incoming().paymentMode == 'none')
+        && (!('paymentStatus' in incoming()) || incoming().paymentStatus == 'unpaid')
         && incoming().moderationStatus == 'pending'
         && incoming().status == 'pending_review'
         && incoming().createdAt == request.time
@@ -806,22 +944,18 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (!isSandboxAd(incoming()) || incoming().paymentStatus != 'verified')
         && (
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid
             && existing().moderationStatus == 'approved'
-            && ('paymentStatus' in incoming())
-            && incoming().paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
+            && ('paymentStatus' in existing())
+            && existing().paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
             && incoming().moderationStatus == existing().moderationStatus
             && incoming().status in ['active', 'paused']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMode', 'paymentStatus', 'updatedAt'])
-          ) ||
-          (
-            existing().ownerId == request.auth.uid
-            && incoming().moderationStatus == existing().moderationStatus
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'paymentStatus', 'updatedAt'])
+            && !incoming().diff(existing()).affectedKeys().hasAny(['paymentMode', 'paymentStatus'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
       allow delete: if isVerifiedUser()

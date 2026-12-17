@@ -108,6 +108,97 @@ export type RazorpayFlowOutcome =
   | { status: 'network_error'; message: string; orderId?: string }
   | { status: 'error'; message: string; orderId?: string };
 
+export async function reconcileRazorpayPayment(params: {
+  recordId: string;
+  purpose: 'listing' | 'transaction' | 'ad';
+  orderId?: string;
+  getIdToken: () => Promise<string>;
+}): Promise<
+  | { status: 'verified'; data: RazorpayFlowVerifiedData; message: string }
+  | { status: 'pending_verification'; orderId: string; message: string }
+  | { status: 'unpaid'; message: string }
+  | { status: 'error'; message: string }
+> {
+  try {
+    const idToken = await params.getIdToken();
+    const res = await fetch('/api/payments/razorpay/reconcile', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      cache: 'no-store',
+      body: JSON.stringify({
+        recordId: params.recordId,
+        purpose: params.purpose,
+        ...(params.orderId ? { orderId: params.orderId } : {}),
+      }),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      found?: boolean;
+      verified?: boolean;
+      pendingVerification?: boolean;
+      committedOnServer?: boolean;
+      orderId?: string;
+      paymentId?: string;
+      fundingStatus?: 'verified' | 'sandbox_paid';
+      mode?: 'razorpay_test' | 'razorpay_live';
+      isTestMode?: boolean;
+      message?: string;
+    };
+
+    if (json.verified && json.committedOnServer && json.orderId) {
+      const mode: 'razorpay_test' | 'razorpay_live' =
+        json.mode === 'razorpay_live' ? 'razorpay_live' : 'razorpay_test';
+      const isTest = mode === 'razorpay_test';
+      return {
+        status: 'verified',
+        message:
+          json.message ||
+          (isTest
+            ? 'Recovered Test Mode payment ✓ (Isolated Test Mode).'
+            : 'Recovered verified Razorpay payment ✓'),
+        data: {
+          verified: true,
+          alreadyVerified: true,
+          committedOnServer: true,
+          mode,
+          isTestMode: isTest,
+          isolatedTestRecord: isTest,
+          orderId: json.orderId,
+          paymentId: json.paymentId || '',
+          fundingStatus: json.fundingStatus || (isTest ? 'sandbox_paid' : 'verified'),
+          fundingGateway: mode,
+          orderState: 'PAID',
+        },
+      };
+    }
+
+    if (res.status === 202 || json.pendingVerification) {
+      return {
+        status: 'pending_verification',
+        orderId: json.orderId || params.orderId || '',
+        message:
+          json.message ||
+          'Verification pending — waiting for Razorpay capture confirmation.',
+      };
+    }
+
+    return {
+      status: 'unpaid',
+      message: json.message || 'No pending or captured Razorpay payment found.',
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      message: isLikelyNetworkError(err)
+        ? 'Network error while checking payment status.'
+        : 'Could not check payment status.',
+    };
+  }
+}
+
 export async function startRazorpayCheckoutFlow(params: {
   recordId: string;
   purpose: 'listing' | 'transaction' | 'ad';
@@ -177,9 +268,54 @@ export async function startRazorpayCheckoutFlow(params: {
       message?: string;
       keyId?: string;
       orderId?: string;
+      paymentId?: string;
+      reconciled?: boolean;
+      pendingVerification?: boolean;
+      fundingStatus?: 'verified' | 'sandbox_paid';
       amountPaise?: number;
       mode?: 'razorpay_test' | 'razorpay_live';
     };
+
+    if (orderRes.status === 409 && orderJson.reconciled && orderJson.orderId) {
+      const mode: 'razorpay_test' | 'razorpay_live' =
+        orderJson.mode === 'razorpay_live' ? 'razorpay_live' : 'razorpay_test';
+      const isTest = mode === 'razorpay_test';
+      const successMsg =
+        orderJson.message ||
+        (isTest
+          ? 'Recovered Test Mode payment ✓ (Isolated Test Mode).'
+          : 'Payment verified successfully ✓');
+      emit('succeeded', successMsg);
+      return {
+        status: 'verified',
+        message: successMsg,
+        data: {
+          verified: true,
+          alreadyVerified: true,
+          committedOnServer: true,
+          mode,
+          isTestMode: isTest,
+          isolatedTestRecord: isTest,
+          orderId: orderJson.orderId,
+          paymentId: orderJson.paymentId || '',
+          fundingStatus: orderJson.fundingStatus || (isTest ? 'sandbox_paid' : 'verified'),
+          fundingGateway: mode,
+          orderState: 'PAID',
+        },
+      };
+    }
+
+    if (orderRes.status === 202 || orderJson.pendingVerification) {
+      const pendingMsg =
+        orderJson.message ||
+        'Verification pending — awaiting Razorpay confirmation before allowing a new payment.';
+      emit('pending_verification', pendingMsg);
+      return {
+        status: 'pending_verification',
+        orderId: orderJson.orderId || '',
+        message: pendingMsg,
+      };
+    }
 
     if (!orderRes.ok || !orderJson.orderId || !orderJson.keyId) {
       const msg = orderJson.message || 'Could not start Razorpay payment order.';
@@ -239,8 +375,90 @@ export async function startRazorpayCheckoutFlow(params: {
           },
           modal: {
             confirm_close: true,
-            ondismiss: () => {
+            ondismiss: async () => {
               if (finished) return;
+
+              emit(
+                'pending_verification',
+                'Verification pending — checking Razorpay payment status before cancelling...'
+              );
+
+              try {
+                const freshToken = await params.getIdToken().catch(() => idToken);
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 5000);
+                const failRes = await fetch('/api/payments/razorpay/fail', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${freshToken}`,
+                  },
+                  keepalive: true,
+                  signal: ctrl.signal,
+                  body: JSON.stringify({
+                    orderId,
+                    status: lastFailureMessage ? 'failed' : 'cancelled',
+                    ...(lastFailureMessage ? { errorDescription: lastFailureMessage } : {}),
+                  }),
+                }).finally(() => clearTimeout(timer));
+
+                const failJson = (await failRes.json().catch(() => ({}))) as {
+                  reconciledPaid?: boolean;
+                  pendingVerification?: boolean;
+                  committedOnServer?: boolean;
+                  paymentId?: string;
+                  mode?: 'razorpay_test' | 'razorpay_live';
+                  isTestMode?: boolean;
+                  fundingStatus?: 'verified' | 'sandbox_paid';
+                  message?: string;
+                };
+
+                if (failJson.reconciledPaid && failJson.committedOnServer) {
+                  const finalMode: 'razorpay_test' | 'razorpay_live' =
+                    failJson.mode === 'razorpay_live' ? 'razorpay_live' : 'razorpay_test';
+                  const isTest = finalMode === 'razorpay_test';
+                  const recMsg =
+                    failJson.message ||
+                    (isTest
+                      ? 'Test payment recovered & verified ✓ (Isolated Test Mode).'
+                      : 'Payment recovered & verified ✓');
+                  emit('succeeded', recMsg);
+                  settle({
+                    status: 'verified',
+                    message: recMsg,
+                    data: {
+                      verified: true,
+                      alreadyVerified: true,
+                      committedOnServer: true,
+                      mode: finalMode,
+                      isTestMode: isTest,
+                      isolatedTestRecord: isTest,
+                      orderId,
+                      paymentId: failJson.paymentId || '',
+                      fundingStatus: failJson.fundingStatus || (isTest ? 'sandbox_paid' : 'verified'),
+                      fundingGateway: finalMode,
+                      orderState: 'PAID',
+                    },
+                  });
+                  return;
+                }
+
+                if (failRes.status === 202 || failJson.pendingVerification) {
+                  const pendingMsg =
+                    failJson.message ||
+                    'Verification pending — awaiting Razorpay confirmation before allowing a retry.';
+                  emit('pending_verification', pendingMsg);
+                  settle({
+                    status: 'pending_verification',
+                    orderId,
+                    message: pendingMsg,
+                  });
+                  return;
+                }
+              } catch {
+                // Fall back to regular failure/cancelled reporting if offline
+              }
+
               if (lastFailureMessage) {
                 emit('failed', lastFailureMessage);
                 settle({
@@ -250,18 +468,7 @@ export async function startRazorpayCheckoutFlow(params: {
                 });
                 return;
               }
-              void fetch('/api/payments/razorpay/fail', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${idToken}`,
-                },
-                keepalive: true,
-                body: JSON.stringify({
-                  orderId,
-                  status: 'cancelled',
-                }),
-              }).catch(() => {});
+
               const cancelMsg =
                 params.purpose === 'listing'
                   ? 'Payment cancelled — no amount was charged and your task remains saved as a draft.'

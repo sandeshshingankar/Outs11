@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertRazorpayModeAllowed,
+  ensureDurableLedgerAvailable,
   processRazorpayRefund,
   RazorpayPurpose,
 } from '@/lib/razorpay-server';
 import {
-  commitFirestoreDocWriteDetailed,
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
@@ -28,6 +28,19 @@ export async function POST(req: NextRequest) {
         message: auth.message,
       },
       { status: auth.status }
+    );
+  }
+
+  const durableCheck = await ensureDurableLedgerAvailable();
+  if (!durableCheck.ok) {
+    return NextResponse.json(
+      {
+        error: durableCheck.error || 'DURABLE_LEDGER_UNAVAILABLE',
+        reason: durableCheck.reason,
+        message: durableCheck.message,
+        remediation: durableCheck.remediation,
+      },
+      { status: 503 }
     );
   }
 
@@ -102,6 +115,7 @@ export async function POST(req: NextRequest) {
       amountPaise: requestedPartial || maxRecordPaise,
       reason,
       actorUid: user.uid,
+      actorName: user.name,
     });
 
     if (!outcome.ok) {
@@ -111,6 +125,7 @@ export async function POST(req: NextRequest) {
           orderState: outcome.orderState,
           refundId: outcome.refundId,
           refundStatus: outcome.refundStatus,
+          committedOnServer: outcome.committedOnServer,
           message: outcome.message,
         },
         { status: outcome.httpStatus || 502 }
@@ -124,25 +139,9 @@ export async function POST(req: NextRequest) {
           : 'refunded'
         : 'refund_processing';
 
-    let committedOnServer = true;
-    if (purpose === 'listing') {
-      const res = await commitFirestoreDocWriteDetailed({
-        docPath: `listings/${recordId}`,
-        mode: 'update',
-        idToken: user.rawToken,
-        fields: {
-          fundingStatus: firestoreStatus,
-          isPublic: false,
-        },
-        updateMaskFields: ['fundingStatus', 'isPublic', 'updatedAt'],
-        serverTimestampFields: ['updatedAt'],
-      }).catch(() => ({ ok: false }));
-      committedOnServer = res.ok;
-    }
-
     return NextResponse.json({
       ok: true,
-      committedOnServer,
+      committedOnServer: outcome.committedOnServer,
       refundId: outcome.refundId,
       orderState: outcome.orderState,
       status: firestoreStatus,

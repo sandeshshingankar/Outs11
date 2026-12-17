@@ -94,7 +94,7 @@ function OnboardingContent() {
       ? nextRaw
       : null;
 
-  const { firstName, goals: savedGoals, profile, saveGoals } = useFirebase();
+  const { authReady, user, isEmailVerified, firstName, goals: savedGoals, profile, saveGoals } = useFirebase();
   const [selected, setSelected] = useState<GoalKey[] | null>(null);
   const [lastPicked, setLastPicked] = useState<GoalKey | null>(null);
   const [confirm18Plus, setConfirm18Plus] = useState<boolean | null>(null);
@@ -151,6 +151,48 @@ function OnboardingContent() {
   };
 
   const activeDetail = effectiveLastPicked ? GOAL_DETAILS[effectiveLastPicked] : null;
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 text-sm font-bold text-light-on-surface-variant">
+        Loading your campus onboarding...
+      </div>
+    );
+  }
+
+  if (!user || !isEmailVerified) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-light-surface text-light-on-surface">
+        <div className="max-w-md w-full rounded-3xl bg-light-surface-container border border-light-outline p-6 shadow-md flex flex-col gap-4 text-center">
+          <div className="mx-auto">
+            <BrandLogo href="/" size="md" />
+          </div>
+          <h1 className="font-headline text-xl font-bold">
+            {user ? 'Verify your email to continue' : 'Log in to save your campus goals'}
+          </h1>
+          <p className="text-sm text-light-on-surface-variant">
+            {user
+              ? 'Please finish verifying your email before saving your 18+ confirmation and campus feed preferences.'
+              : 'Sign up or log in with a verified student account to personalize your OUTS11 feed.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <Link
+              href="/login?next=%2Fonboarding"
+              className="min-h-[44px] px-5 py-2.5 rounded-full border border-light-outline font-bold text-sm inline-flex items-center justify-center hover:border-brand-purple"
+            >
+              Log In
+            </Link>
+            <Link
+              href="/register?next=%2Fonboarding"
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm inline-flex items-center justify-center hover:bg-brand-purple-deep"
+            >
+              Sign Up
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col justify-between gap-8 p-6 lg:p-10 max-w-[1200px] mx-auto">

@@ -138,6 +138,14 @@ export function DashboardView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [nearCampusActive, setNearCampusActive] = useState(false);
   const [locationHint, setLocationHint] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Marketplace & user data
   const [publicListings, setPublicListings] = useState<OpportunityItem[]>([]);
@@ -336,7 +344,7 @@ export function DashboardView() {
         collection(db, 'adCampaigns'),
         where('moderationStatus', '==', 'approved'),
         where('status', '==', 'active'),
-        where('paymentStatus', 'in', ['verified', 'dev_mock_paid', 'sandbox_paid']),
+        where('paymentStatus', '==', 'verified'),
         limit(12)
       );
       const adsSnap = await getDocs(adsQ);
@@ -346,7 +354,13 @@ export function DashboardView() {
             id: d.id,
             ...(d.data() as Omit<AdCampaignRecord, 'id'>),
           }))
-          .filter((ad) => ad.paymentMode !== 'razorpay_test' && ad.paymentStatus !== 'sandbox_paid')
+          .filter(
+            (ad) =>
+              ad.paymentMode !== 'razorpay_test' &&
+              ad.paymentMode !== 'upi_gateway_sandbox' &&
+              ad.paymentMode !== 'dev_mock' &&
+              ad.paymentStatus === 'verified'
+          )
       );
     } catch {
       // Ignore empty/permission edge
@@ -524,7 +538,7 @@ export function DashboardView() {
   }, [publicListings]);
 
   const filteredOpportunities = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return allOpportunities.filter((item) => {
       if (item.status === 'cancelled' || item.status === 'closed') return false;
       const matchCat = currentFilter === 'All' || item.cat === currentFilter;
@@ -541,7 +555,7 @@ export function DashboardView() {
         item.description.toLowerCase().includes(q);
       return matchCat && matchCampus && matchQ;
     });
-  }, [allOpportunities, currentFilter, nearCampusActive, searchQuery]);
+  }, [allOpportunities, currentFilter, nearCampusActive, debouncedSearch]);
 
   const savedIds = useMemo(() => new Set(savedItems.map((s) => s.listingId)), [savedItems]);
 

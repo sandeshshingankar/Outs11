@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  commitFirestoreDocWriteDetailed,
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
@@ -85,7 +86,7 @@ export async function POST(
       return NextResponse.json(
         {
           error: 'ALREADY_COMPLETED',
-          message: `Completed or closed tasks cannot be cancelled directly.`,
+          message: 'Completed or closed tasks cannot be cancelled directly.',
         },
         { status: 409 }
       );
@@ -118,8 +119,22 @@ export async function POST(
     const wasFunded = PAID_FUNDING_STATUSES.has(currentFundingStatus) && customerTotalPaise > 0;
 
     if (!wasFunded) {
+      const commitUnfunded = await commitFirestoreDocWriteDetailed({
+        docPath: `listings/${id}`,
+        mode: 'update',
+        idToken: user.rawToken,
+        fields: {
+          status: 'cancelled',
+          isPublic: false,
+          isPaused: false,
+        },
+        updateMaskFields: ['status', 'isPublic', 'isPaused', 'updatedAt'],
+        serverTimestampFields: ['updatedAt'],
+      }).catch(() => ({ ok: false }));
+
       return NextResponse.json({
         allowed: true,
+        committedOnServer: commitUnfunded.ok,
         listingId: id,
         nextStatus: 'cancelled',
         isPublic: false,
@@ -149,6 +164,7 @@ export async function POST(
         amountPaise: customerTotalPaise,
         reason,
         actorUid: user.uid,
+        actorName: user.name,
       });
 
       if (rzpRefund.alreadyRefunded) {
@@ -167,23 +183,37 @@ export async function POST(
         return NextResponse.json(
           {
             error: rzpRefund.error || 'REFUND_FAILED',
+            committedOnServer: rzpRefund.committedOnServer,
             message: rzpRefund.message,
           },
           { status: rzpRefund.httpStatus || 502 }
         );
       }
 
+      const isRazorpayTest =
+        fundingGateway === 'razorpay_test' || currentFundingStatus === 'sandbox_paid';
+      const firestoreFundingStatus =
+        rzpRefund.orderState === 'REFUNDED'
+          ? isRazorpayTest
+            ? 'sandbox_refunded'
+            : 'refunded'
+          : 'refund_processing';
+
       return NextResponse.json({
         allowed: true,
+        committedOnServer: rzpRefund.committedOnServer,
         listingId: id,
         nextStatus: 'cancelled',
         isPublic: false,
         wasFunded: true,
-        nextFundingStatus: rzpRefund.refundStatus,
+        orderState: rzpRefund.orderState,
+        nextFundingStatus: firestoreFundingStatus,
         cancellationFeePaise: 0,
-        refundStatus: rzpRefund.refundStatus,
+        cancellationFeeRule: 'pre_selection_zero_fee',
+        refundStatus: firestoreFundingStatus,
         refundId: rzpRefund.refundId,
         refundAmountPaise: rzpRefund.refundAmountPaise,
+        totalRefundedPaise: rzpRefund.totalRefundedPaise,
         noAdminApprovalRequired: true,
         message: rzpRefund.message,
       });
@@ -219,6 +249,7 @@ export async function POST(
 
     return NextResponse.json({
       allowed: true,
+      committedOnServer: false,
       listingId: id,
       nextStatus: 'cancelled',
       isPublic: false,

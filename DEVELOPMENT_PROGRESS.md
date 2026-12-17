@@ -1,46 +1,40 @@
-# OUTS11 — Development Progress & UPI Gateway Setup
+# OUTS11 — Development Progress (Phases 1–16 Complete)
 
-## Completed Tasks (Verified)
+## Latest Milestone Summary
+All remaining development, Razorpay Test Mode lifecycle alignment, authentication hardening, chat off-platform payment protection, financial/commission simulator updates, Admin Console telemetry upgrades, verification suites, and documentation deliverables have been completed autonomously in place without altering the design, branding, Firebase project, or live payment safeguards (`OUTS11_ALLOW_LIVE_PAYMENTS=false`).
 
-1. **UPI Gateway REST Integration (`mynkdev-21/upi-gateway`)**:
-   - `GET /api/payments/config`: Reports active server gateway mode (`upi_gateway`, `upi_gateway_sandbox`, `dev_mock`, or `disabled`) and configuration guidance without exposing secrets.
-   - `POST /api/payments/upi-gateway/order`: Calls external `POST /api/v1/orders` with `X-Api-Key` / `X-Api-Secret`, computes 5% buyer + 5% performer commission fees server-side, enforces payer ownership (`401`/`403`), prevents duplicate orders/publication (`409 ALREADY_PAID`), and safely validates upstream URLs/amounts/currency (`INR`).
-   - `GET /api/payments/upi-gateway/status`: Polls external `GET /api/v1/orders/{id}`, handles wrapped and unwrapped response payloads, updates the server ledger, and signs time-bound `settlementProofToken`s via HMAC-SHA256.
-   - `GET /api/payments/upi-gateway/accounts`: Connects to external `GET /api/v1/accounts` when configured.
-   - `POST /api/payments/upi-gateway/webhook`: Verifies timestamped `X-Signature: t=<unix>,v1=<hex>` HMAC-SHA256 signatures within a 5-minute window, supports both `UPI_GATEWAY_WEBHOOK_SECRET` and optional `UPI_GATEWAY_SANDBOX_WEBHOOK_SECRET` with strict sandbox-vs-live isolation, deduplicates `event_id` deliveries, blocks amount/reference tampering, and handles late `order.paid` deliveries cleanly.
-   - `POST /api/payments/upi-gateway/simulate`: Simulates `order.paid`, `order.expired`, and `order.failed` events exclusively in non-production dev mode (`NODE_ENV !== 'production'`).
-   - `POST /api/payments/upi-gateway/refund`: Issues/records duplicate-safe refunds (`dev_mock_refunded`, `sandbox_refunded`, `refund_processing`, `refunded`).
-2. **Direct UPI Checkout & Automatic Task Publication**:
-   - Implemented `UpiPaymentPanel` with dynamic UPI QR (`qrcode`), PhonePe (`phonepe://`), Google Pay (`tez://`), Paytm (`paytmmp://`), BHIM/Any UPI (`upi://`), external checkout links, automatic polling, and expired/failed retry controls.
-   - Integrated `UpiPaymentPanel` across **Create Task (`Pay & Post Task`)**, **Listing Details (Unpaid Drafts)**, **Orders (`TransactionWorkspaceModal`)**, and **Sponsored Ads (`DashboardView`)**.
-   - Paid tasks automatically transition to `status: 'open'`, `isPublic: true` immediately upon verified payment without manual admin approval.
-3. **Task Cancellation & Refund Workflow**:
-   - Implemented `POST /api/listings/[id]/cancel` enforcing ownership (`403`), duplicate cancellation/refund protection (`409`), ₹0-fee immediate draft/unpaid cancellation, automatic full refund initiation for funded unassigned tasks, and Order workflow routing for `in_progress` assigned tasks.
-   - Fixed UI error handling (`getFriendlyFirestoreMessage`) so permission or sync failures display cleanly inline instead of uncaught throws.
-4. **Private Server Signing Secret & Security Rules**:
-   - Generated and persisted a private `0600` CSPRNG HMAC signing key in `.outs11-storage/.outs11-signing.key` via `getSigningSecret()`.
-   - Updated and deployed `firestore.rules` (including `sandbox_refunded` states and `cancelled`/`completed` status entries in `activities`).
+## Completed Work Across Phases
 
----
+1. **Codebase Stabilization & TypeScript Fixes**
+   - Removed duplicate `gatewayLoaded` state declaration in `components/ListingDetailModal.tsx`.
+   - Removed stray 0-byte `app/api/listings/%5Bid%5D/cancel/route.ts` route conflict.
+   - Verified `npx next typegen && npx tsc --noEmit` exits cleanly (`0` errors).
 
-## Verified Test Results
+2. **Razorpay Test Mode 9-State Lifecycle & Cancellation Fixes (`lib/razorpay-server.ts`, API routes)**
+   - Added canonical `'CANCELLED'` state to `RazorpayOrderState` alongside `'CREATED' | 'PENDING' | 'PAID' | 'FAILED' | 'REFUND_PENDING' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'REFUND_FAILED'`.
+   - Updated `/api/payments/razorpay/fail` so dismissed checkouts record `orderState: 'CANCELLED'` instead of `'CREATED'`, enabling clean fresh order creation on retry.
+   - Fixed `/api/listings/[id]/cancel` to map `razorpay_test` refunds to Firestore-valid `'sandbox_refunded'` (never emitting invalid enums), commit `listings/{id}` status updates on server when permitted, and return `orderState` + `cancellationFeeRule`.
+   - Fixed `/api/transactions/[id]/transition` so verified `razorpay_test` refunds (`REFUNDED` in ledger) complete cleanly in both development and production (`NODE_ENV=production`) builds.
+   - Updated `lib/transactions.ts` so free `Partner` meetups (`baseAmountPaise === 0`) can transition `'In Progress' -> 'Cancelled'` cleanly without allowing unpaid direct cancellation on paid tasks.
 
-| Verification Check | Outcome |
-| :--- | :--- |
-| Production Build (`npm run build`) | Passed (0 errors) |
-| ESLint & React Hooks Check (`npm run lint`) | Passed (0 errors) |
-| Firestore Security Rules Lint (`npx eslint firestore.rules`) & Deploy (`fax.DeployRules`) | Passed & deployed |
-| Upstream REST Mock E2E (`createUpstreamUpiOrder`, `fetchUpstreamUpiOrder`, `fetchUpstreamUpiAccounts`) | Passed (Sandbox `test_key_*` flow verified) |
-| HMAC Webhook & Cross-Environment Protection (`verifyUpiGatewayWebhookSignature`, `applyVerifiedWebhookEvent`) | Passed (sandbox payload rejected on live orders; tampered amount rejected; duplicates deduplicated) |
-| Settlement Proof Token & Refund Idempotency (`verifySettlementProofToken`, `recordTrackedOrderRefund`) | Passed (duplicate refunds blocked) |
-| Live Next.js HTTP Checks (`http://127.0.0.1:3000`) | Passed (`/api/payments/config` 200, `/dashboard` 200, unauthenticated order/status/accounts/simulate/cancel 401) |
+3. **Auth Hardening & Route Guards (`lib/auth-errors.ts`, `app/onboarding/page.tsx`)**
+   - Added user-friendly error categories `'session_expired'` (`auth/user-token-expired`, `auth/id-token-expired`, `auth/requires-recent-login`) and `'account_disabled'` (`auth/user-disabled`) without exposing raw Firebase codes.
+   - Guarded `/onboarding` against signed-out or unverified visitors so goal preferences are never silently discarded.
 
----
+4. **Commission Transparency & TEST-ONLY Cancellation Simulator (`lib/commission.ts`, `CreateListingModal.tsx`, `TransactionWorkspaceModal.tsx`)**
+   - Verified integer-paise 5% buyer + 5% provider commission (`₹1,000` task -> `₹1,050` customer total, `₹950` provider payout, `₹100` gross platform fee; Ads `₹100/day + 18% GST`; Free Partner `₹0`).
+   - Added gateway fee & tax disclosure notes in price breakdown panels.
+   - Added `simulateTestCancellationFee()` (2% of base capped at ₹30, with full ₹0-fee exemptions for pre-selection, mutual agreement, provider initiation, provider non-performance, safety concern, fraud, technical failure, and dispute resolution) and an interactive collapsible **TEST-ONLY Cancellation Fee Simulator** inside `TransactionWorkspaceModal` (clearly noting real cancellation fees remain ₹0).
 
-## Container Limitation & Blockers
+5. **Chat Safety, Reporting, Appeals & Anti-Spam Rate Limiting (`lib/safety.ts`, `MessagesModal.tsx`, `CreateListingModal.tsx`, `ListingDetailModal.tsx`)**
+   - Added `detectOffPlatformPaymentSignal()` (detecting WhatsApp payment cues, UPI handles/URIs, external payment links, and bypass phrases) showing advisory warning banners without auto-banning students.
+   - Added per-message **Report message** and **Report off-platform payment** actions (`targetType: 'message'`) plus **Switch to Moderation Appeal** & `/contact#support` shortcut.
+   - Added sliding-window cooldowns (`checkActionRateLimit`) on chat sending, new listing creation, and job applications, plus `200ms` debounced marketplace search filtering in `DashboardView.tsx`.
 
-1. **PHP 8.2+ / Laravel 12 / MySQL Not Available in Container**:
-   - Verified runtime binaries (`which php composer mysql mariadb sqlite3 docker`): only Node.js (`v22.24.0`), `npm`, `git`, `curl`, and `unzip` are installed.
-   - Therefore, the separate `mynkdev-21/upi-gateway` PHP/Laravel/MySQL service cannot run locally or be deployed from inside this Next.js container.
-2. **Real Merchant Credentials & Official Provider Approval**:
-   - Production live UPI payments stay safely disabled (`mode: "disabled"` in `NODE_ENV=production`) until you host the gateway externally, link an approved merchant VPA / Paytm PG / PhonePe PG account (not a personal savings UPI account), and add real server environment variables.
+6. **Admin Console Upgrades (`app/api/admin/payments/route.ts`, `app/admin/page.tsx`)**
+   - Added protected admin-only `/api/admin/payments` endpoint surfacing sanitized Razorpay ledger telemetry (counts by 9 states, Test vs Real separation, webhook dedup log, backend Firestore probe status — zero secrets).
+   - Added dedicated **Payments & Refunds** tab, **Real vs Test Financial Summary** (`Gross Commission − Estimated Gateway Charges − Refund Adjustments = Estimated Net Revenue`), **Daily & Monthly Breakdown**, **Pending ID Queue** filter, self-verification guard, repeat-cancellation advisory indicator, test-isolation guard in `handleModerateListing`, and **Reports & Appeals** moderation actions (`Reviewed`, `Action Taken`, `Dismiss`).
+
+7. **Verification & Documentation (Phases 14–16)**
+   - Ran `npx next typegen && npx tsc --noEmit`, `bun audit`, `npx eslint firestore.rules`, `npm run lint` (`lint_applet`), `npm run build` (`compile_applet`), and 14 isolated unit + HTTP route assertions.
+   - Produced all required documentation deliverables (`SECURITY_AUDIT.md`, `PAYMENT_INTEGRATION.md`, `TEST_RESULTS.md`, `LEGAL_READY_CHECKLIST.md`, `DEPLOYMENT_GUIDE.md`, `FOUNDER_REPORT.md`, and `walkthrough.md`).

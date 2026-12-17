@@ -4,6 +4,7 @@ import {
   RAZORPAY_SETUP_INSTRUCTIONS,
   UPI_GATEWAY_SETUP_INSTRUCTIONS,
 } from '@/lib/payment-config';
+import { DURABLE_LEDGER_REMEDIATION } from '@/lib/razorpay-server';
 import { probeBackendFirestoreAccess } from '@/lib/server-auth';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,9 @@ export async function GET() {
   ]);
 
   const setupInstructions = config.razorpayConfigured
-    ? RAZORPAY_SETUP_INSTRUCTIONS
+    ? backendDbAccess.available
+      ? RAZORPAY_SETUP_INSTRUCTIONS
+      : [...RAZORPAY_SETUP_INSTRUCTIONS, ...DURABLE_LEDGER_REMEDIATION]
     : config.mode === 'disabled' && (process.env.RAZORPAY_KEY_ID || '').trim()
       ? RAZORPAY_SETUP_INSTRUCTIONS
       : UPI_GATEWAY_SETUP_INSTRUCTIONS;
@@ -25,8 +28,8 @@ export async function GET() {
       ...config,
       setupInstructions,
       databasePersistence: {
-        serverLedgerActive: true,
-        userAuthenticatedSyncAvailable: true,
+        durableLedgerAvailable: backendDbAccess.available,
+        serverLedgerActive: backendDbAccess.available,
         webhookFirestoreSyncAvailable: backendDbAccess.available,
         webhookFirestoreBlocker: backendDbAccess.available ? null : backendDbAccess.reason,
         webhookFirestoreStatusCode: backendDbAccess.statusCode ?? null,

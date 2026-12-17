@@ -952,6 +952,65 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ServerRazorpayOrder": {
+      "title": "ServerRazorpayOrder",
+      "description": "Server-only durable Razorpay order, payment verification, and refund ledger.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "purpose": { "type": "string", "enum": ["transaction", "listing", "ad"] },
+        "recordId": { "type": "string" },
+        "payerUid": { "type": "string" },
+        "expectedAmountPaise": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "environment": { "type": "string", "enum": ["razorpay_test", "razorpay_live"] },
+        "orderState": {
+          "type": "string",
+          "enum": [
+            "CREATED",
+            "PENDING",
+            "PAID",
+            "FAILED",
+            "CANCELLED",
+            "REFUND_PENDING",
+            "PARTIALLY_REFUNDED",
+            "REFUNDED",
+            "REFUND_FAILED"
+          ]
+        },
+        "paymentId": { "type": "string" },
+        "refundId": { "type": "string" },
+        "refundedAmountPaise": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "purpose",
+        "recordId",
+        "payerUid",
+        "expectedAmountPaise",
+        "currency",
+        "environment",
+        "orderState",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServerRazorpayWebhookEvent": {
+      "title": "ServerRazorpayWebhookEvent",
+      "description": "Server-only durable Razorpay webhook deduplication record keyed by x-razorpay-event-id.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "event": { "type": "string" },
+        "orderId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "outcome": { "type": "string" },
+        "receivedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "event", "outcome", "receivedAt"]
     }
   },
   "firestore": {
@@ -1014,6 +1073,14 @@
     "/activities/{activityId}": {
       "schema": { "$ref": "#/entities/CampusActivity" },
       "description": "Legacy owner-scoped activity log."
+    },
+    "/serverRazorpayOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ServerRazorpayOrder" },
+      "description": "Server-only durable Razorpay order and refund ledger (client access denied)."
+    },
+    "/serverRazorpayWebhookEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ServerRazorpayWebhookEvent" },
+      "description": "Server-only durable Razorpay webhook deduplication ledger (client access denied)."
     }
   }
 }
