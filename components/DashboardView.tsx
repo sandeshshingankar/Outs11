@@ -326,6 +326,8 @@ export function DashboardView() {
         collection(db, 'listings'),
         where('isPublic', '==', true),
         where('moderationStatus', '==', 'approved'),
+        where('fundingGateway', 'in', ['none', 'upi_gateway', 'razorpay_live']),
+        where('fundingStatus', 'in', ['not_required', 'unpaid', 'verified']),
         limit(40)
       );
       const snap = await getDocs(q);
@@ -345,6 +347,7 @@ export function DashboardView() {
         where('moderationStatus', '==', 'approved'),
         where('status', '==', 'active'),
         where('paymentStatus', '==', 'verified'),
+        where('paymentMode', 'in', ['upi_gateway', 'razorpay_live']),
         limit(12)
       );
       const adsSnap = await getDocs(adsQ);

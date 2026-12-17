@@ -515,6 +515,12 @@ export async function startRazorpayCheckoutFlow(params: {
                 error?: string;
               };
 
+              if (verifyRes.status >= 500 || verifyRes.status === 408 || verifyRes.status === 429) {
+                const pendingMsg = 'Verification pending. Do not pay again. Reopen this item to check payment status.';
+                emit('pending_verification', pendingMsg);
+                settle({ status: 'pending_verification', orderId, message: pendingMsg });
+                return;
+              }
               if (verifyRes.status === 202 || verifyJson.pendingVerification) {
                 const pendingMsg =
                   verifyJson.message ||
@@ -570,15 +576,10 @@ export async function startRazorpayCheckoutFlow(params: {
                   orderState: 'PAID',
                 },
               });
-            } catch (err) {
-              const netMsg =
-                'Network error: could not reach server to verify payment. Check your connection and retry.';
-              emit('network_error', netMsg);
-              settle({
-                status: isLikelyNetworkError(err) ? 'network_error' : 'error',
-                orderId,
-                message: netMsg,
-              });
+            } catch {
+              const pendingMsg = 'Verification pending. Do not pay again. Reopen this item to check payment status.';
+              emit('pending_verification', pendingMsg);
+              settle({ status: 'pending_verification', orderId, message: pendingMsg });
             }
           },
         });

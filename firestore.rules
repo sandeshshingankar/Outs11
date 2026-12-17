@@ -577,7 +577,9 @@ service cloud.firestore {
         (isSignedIn() && existing().ownerId == request.auth.uid) ||
         isAdmin()
       );
-      allow list: if (resource.data.isPublic == true && resource.data.moderationStatus == 'approved')
+      allow list: if (resource.data.isPublic == true && resource.data.moderationStatus == 'approved'
+        && resource.data.fundingGateway in ['none','upi_gateway','razorpay_live']
+        && resource.data.fundingStatus in ['not_required','unpaid','verified'])
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
       allow create: if isVerifiedUser()
@@ -925,6 +927,7 @@ service cloud.firestore {
           && resource.data.status == 'active'
           && ('paymentStatus' in resource.data)
           && resource.data.paymentStatus == 'verified'
+          && resource.data.paymentMode in ['upi_gateway','razorpay_live']
         )
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
