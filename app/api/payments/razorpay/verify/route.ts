@@ -1,3 +1,4 @@
+import { readObject, throttle } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertRazorpayModeAllowed,
@@ -45,6 +46,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const limited = throttle(user.uid, 'verify', 40);
+  if (limited) return limited;
+  const input = await readObject(req);
+  if (input instanceof Response) return input;
+
   const auth = assertRazorpayModeAllowed();
   if (!auth.ok) {
     return NextResponse.json(
@@ -74,7 +80,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json()) as {
+    const body = input as {
       razorpay_order_id?: string;
       razorpay_payment_id?: string;
       razorpay_signature?: string;

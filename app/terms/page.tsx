@@ -52,7 +52,7 @@ export default function TermsPage() {
               Terms &amp; Conditions
             </h1>
             <p className="text-sm sm:text-base font-medium text-brand-lavender max-w-2xl">
-              Clear rules for using OUTS11 across campus tasks, peer learning, gear rentals,
+              Clear rules for using OUTS11 across campus tasks, peer learning, 
               partner meetups, and campus ads.
             </p>
           </section>
@@ -137,7 +137,7 @@ export default function TermsPage() {
                   <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     College ID verification is submitted and reviewed separately before transacting
-                    across paid campus tasks, bookings, or rentals.
+                    across paid campus tasks and tutoring sessions.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
@@ -185,7 +185,7 @@ export default function TermsPage() {
                   <ShieldCheck className="w-5 h-5" aria-hidden="true" />
                 </span>
                 <h2 className="font-headline text-xl font-bold">
-                  4. Listings, Rentals &amp; Campus Conduct
+                  4. Listings &amp; Campus Conduct
                 </h2>
               </div>
               <ul className="flex flex-col gap-2 text-sm text-light-on-surface-variant">
@@ -193,7 +193,7 @@ export default function TermsPage() {
                   <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     Post accurate titles, descriptions, deadlines, and rupee pricing across Tasks,
-                    Learn, Partner, Rent Pilot, and Ads.
+                    Learn, Partner, and Ads.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">

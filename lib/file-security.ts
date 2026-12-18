@@ -6,7 +6,7 @@ export type MediaKind = 'image' | 'video' | 'document' | 'archive';
 export type MediaModule =
   | 'tasks'
   | 'learn'
-  | 'rent'
+ 
   | 'partner'
   | 'ads'
   | 'chat'

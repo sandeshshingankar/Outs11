@@ -131,7 +131,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+          "enum": ["Tasks", "Learn", "Partner"]
         },
         "priceLabel": {
           "type": "string",
@@ -147,7 +147,7 @@
     },
     "MarketplaceListing": {
       "title": "MarketplaceListing",
-      "description": "Student-created marketplace listing across Tasks, Learn, Rent, or Partner with server-computed commission fields and media references.",
+      "description": "Student-created marketplace listing across Tasks, Learn, or Partner with server-computed commission fields and media references.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -163,7 +163,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+          "enum": ["Tasks", "Learn", "Partner"]
         },
         "subTag": {
           "type": "string",
@@ -173,7 +173,7 @@
         "listingMode": {
           "type": "string",
           "enum": ["offer", "request"],
-          "description": "Whether the student is offering or requesting a task, tutoring, rental, or partner."
+          "description": "Whether the student is offering or requesting a task, tutoring, or partner."
         },
         "title": {
           "type": "string",
@@ -251,7 +251,7 @@
         },
         "imageKey": {
           "type": "string",
-          "enum": ["video_editing", "tutoring", "rent_gear", "coding", "partner", "design", "cafe"]
+          "enum": ["video_editing", "tutoring", "coding", "partner", "design", "cafe"]
         },
         "attachments": {
           "type": "array",
@@ -371,7 +371,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+          "enum": ["Tasks", "Learn", "Partner"]
         },
         "proposal": {
           "type": "string",
@@ -444,7 +444,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Tasks", "Learn", "Rent", "Partner"]
+          "enum": ["Tasks", "Learn", "Partner"]
         },
         "customerId": {
           "type": "string",
@@ -750,7 +750,7 @@
         "baseAmountPaise": { "type": "number" },
         "gstPaise": { "type": "number" },
         "totalPaise": { "type": "number" },
-        "aspectRatio": { "type": "string", "enum": ["1:1", "16:9", "9:16"] },
+        "aspectRatio": { "type": "string", "enum": ["4:1", "1:1", "16:9", "9:16"] },
         "logoAttachment": { "type": "array" },
         "mediaAttachments": { "type": "array" },
         "paymentMode": {
@@ -834,7 +834,7 @@
         "ownerName": { "type": "string", "minLength": 0, "maxLength": 80 },
         "module": {
           "type": "string",
-          "enum": ["tasks", "learn", "rent", "partner", "ads", "chat", "disputes", "feedback", "verification"]
+          "enum": ["tasks", "learn", "partner", "ads", "chat", "disputes", "feedback", "verification"]
         },
         "contextId": { "type": "string", "minLength": 0, "maxLength": 128 },
         "originalName": { "type": "string", "minLength": 1, "maxLength": 180 },
@@ -930,7 +930,7 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "category": { "type": "string", "enum": ["Tasks", "Learn", "Rent", "Partner"] },
+        "category": { "type": "string", "enum": ["Tasks", "Learn", "Partner"] },
         "priceLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
         "netLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
         "actionType": { "type": "string", "minLength": 1, "maxLength": 40 },
@@ -1024,7 +1024,7 @@
     },
     "/listings/{listingId}": {
       "schema": { "$ref": "#/entities/MarketplaceListing" },
-      "description": "Marketplace listings across Tasks, Learn, Rent, and Partner."
+      "description": "Marketplace listings across Tasks, Learn, and Partner."
     },
     "/applications/{applicationId}": {
       "schema": { "$ref": "#/entities/TaskApplication" },

@@ -8,14 +8,12 @@ import {
   ArrowRight,
   Bookmark,
   Briefcase,
-  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
   CreditCard,
-  ExternalLink,
   GraduationCap,
   Home,
   ListChecks,
@@ -40,11 +38,11 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  onSnapshot,
   limit,
   query,
   serverTimestamp,
   setDoc,
-  updateDoc,
   where,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -53,6 +51,10 @@ import { useFirebase } from '@/components/FirebaseProvider';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CampusImage } from '@/components/CampusImage';
 import { CreateActionMode, CreateListingModal } from '@/components/CreateListingModal';
+import {Guide} from './Guide';
+import {TrashBin,RemovePost} from './TrashBin';
+import { HeaderAds } from './HeaderAds';
+
 import { AdCampaignRecord, AdsCampaignModal } from '@/components/AdsCampaignModal';
 import { ListingDetailModal } from '@/components/ListingDetailModal';
 import { TransactionWorkspaceModal } from '@/components/TransactionWorkspaceModal';
@@ -74,7 +76,6 @@ import {
 } from '@/lib/marketplace-data';
 import { TransactionState } from '@/lib/transactions';
 import { startRazorpayCheckoutFlow } from '@/lib/razorpay-client';
-import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 
 type FilterTab = 'All' | ModuleCategory;
 type WorkspaceTab = 'discover' | 'my_listings' | 'applications' | 'transactions';
@@ -109,8 +110,8 @@ const CREATE_OPTIONS: {
 }[] = [
   { mode: 'post_task', label: 'Post Task', tag: 'Tasks' },
   { mode: 'offer_tutoring', label: 'Teach or Learn', tag: 'Learn' },
-  { mode: 'list_rent', label: 'List Item', tag: 'Rent' },
   { mode: 'find_partner', label: 'Find Partner', tag: 'Partner' },
+  { mode: 'offer_skills', label: 'Offer My Skills', tag: 'Partner' },
   { isAds: true, label: 'Create Ad', tag: 'Ads' },
 ];
 
@@ -123,29 +124,31 @@ export function DashboardView() {
   const initialFilter: FilterTab =
     initialModuleParam === 'Tasks' ||
     initialModuleParam === 'Learn' ||
-    initialModuleParam === 'Rent' ||
     initialModuleParam === 'Partner' ||
     initialModuleParam === 'All'
       ? initialModuleParam
       : 'All';
-  const initialCreateRent = searchParams.get('create') === 'Rent';
   const initialAds = searchParams.get('ads') === '1';
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<string>('Home');
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('discover');
   const [currentFilter, setCurrentFilter] = useState<FilterTab>(initialFilter);
-  const [searchQuery, setSearchQuery] = useState('');
   const [nearCampusActive, setNearCampusActive] = useState(false);
   const [locationHint, setLocationHint] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchQuery);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+  const [searches,setSearches]=useState<Record<string,string>>({});
+  const section=workspaceTab==='discover'?currentFilter:workspaceTab;
+  const home=section==='All';
+  const searchQuery=searches[section]||'';
+  const setSearchQuery=(value:string)=>setSearches(prev=>({...prev,[section]:value}));
+  const debouncedSearch=searchQuery;
+  const [draftText,setDraftText]=useState('');
+  const [officialAds,setOfficialAds]=useState<AdCampaignRecord[]>([]);
+  useEffect(()=>{
+    if(!authReady||!home)return;
+    return onSnapshot(query(collection(db,'officialAds'),where('status','==','active')),snap=>setOfficialAds(snap.docs.map(d=>({...d.data(),id:d.id,official:true} as AdCampaignRecord))),()=>setOfficialAds([]))
+  },[authReady,home]);
 
   // Marketplace & user data
   const [publicListings, setPublicListings] = useState<OpportunityItem[]>([]);
@@ -154,7 +157,7 @@ export function DashboardView() {
   const [myApplications, setMyApplications] = useState<ApplicationRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [approvedAds, setApprovedAds] = useState<AdCampaignRecord[]>([]);
-  const [myAds, setMyAds] = useState<AdCampaignRecord[]>([]);
+  const [ownerAds, setMyAds] = useState<AdCampaignRecord[]>([]);
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [loadError, setLoadError] = useState('');
 
@@ -163,9 +166,9 @@ export function DashboardView() {
   const [mobileCreateOpen, setMobileCreateOpen] = useState(false);
   const createMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [createOpen, setCreateOpen] = useState(initialCreateRent);
+  const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<CreateActionMode>(
-    initialCreateRent ? 'list_rent' : 'post_task'
+    'post_task'
   );
   const [editingItem, setEditingItem] = useState<OpportunityItem | null>(null);
 
@@ -185,7 +188,6 @@ export function DashboardView() {
   const [quickFeedbackDismissed, setQuickFeedbackDismissed] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [payingAdId, setPayingAdId] = useState<string | null>(null);
-  const [activePayAd, setActivePayAd] = useState<AdCampaignRecord | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -264,7 +266,7 @@ export function DashboardView() {
   }, []);
 
   const mapListingDoc = useCallback((id: string, data: Record<string, unknown>): OpportunityItem => {
-    const cat = (data.category as ModuleCategory) || 'Tasks';
+    const cat = data.category as ModuleCategory;
     const status = (data.status as OpportunityItem['status']) || 'open';
     return {
       id,
@@ -316,6 +318,23 @@ export function DashboardView() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!authReady) return;
+    const adsQ = query(
+        collection(db, 'adCampaigns'),
+        where('moderationStatus', '==', 'approved'),
+        where('status', '==', 'active'),
+        where('paymentStatus', '==', 'verified'),
+        where('paymentMode', '==', 'razorpay_live')
+      );
+      return onSnapshot(adsQ, snap => {
+      setApprovedAds(snap.docs.map(d => ({ ...d.data(), id: d.id } as AdCampaignRecord)));
+    }, () => {
+      setApprovedAds([]);
+      setLoadError('Sponsored ads could not load. Refresh to retry.');
+    });
+  }, [authReady]);
+
   const refreshMarketplaceData = useCallback(async () => {
     if (!authReady) return;
     setLoadError('');
@@ -326,7 +345,8 @@ export function DashboardView() {
         collection(db, 'listings'),
         where('isPublic', '==', true),
         where('moderationStatus', '==', 'approved'),
-        where('fundingGateway', 'in', ['none', 'upi_gateway', 'razorpay_live']),
+        where('category', 'in', ['Tasks', 'Learn', 'Partner']),
+        where('fundingGateway', 'in', ['none', 'razorpay_live']),
         where('fundingStatus', 'in', ['not_required', 'unpaid', 'verified']),
         limit(40)
       );
@@ -334,39 +354,10 @@ export function DashboardView() {
       setPublicListings(
         snap.docs
           .map((d) => mapListingDoc(d.id, d.data()))
-          .filter((item) => item.fundingGateway !== 'razorpay_test' && item.fundingStatus !== 'sandbox_paid')
+          .filter((item) => ['Tasks','Learn','Partner'].includes(item.cat) && item.fundingGateway !== 'razorpay_test' && item.fundingStatus !== 'sandbox_paid')
       );
     } catch {
       // Sample listings remain visible
-    }
-
-    // 2. Public approved + paid + active Sponsored Ads (strictly exclude isolated test-mode campaigns)
-    try {
-      const adsQ = query(
-        collection(db, 'adCampaigns'),
-        where('moderationStatus', '==', 'approved'),
-        where('status', '==', 'active'),
-        where('paymentStatus', '==', 'verified'),
-        where('paymentMode', 'in', ['upi_gateway', 'razorpay_live']),
-        limit(12)
-      );
-      const adsSnap = await getDocs(adsQ);
-      setApprovedAds(
-        adsSnap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<AdCampaignRecord, 'id'>),
-          }))
-          .filter(
-            (ad) =>
-              ad.paymentMode !== 'razorpay_test' &&
-              ad.paymentMode !== 'upi_gateway_sandbox' &&
-              ad.paymentMode !== 'dev_mock' &&
-              ad.paymentStatus === 'verified'
-          )
-      );
-    } catch {
-      // Ignore empty/permission edge
     }
 
     if (!user) return;
@@ -374,9 +365,10 @@ export function DashboardView() {
     let hadError = false;
 
     try {
-      const myQ = query(collection(db, 'listings'), where('ownerId', '==', uid), limit(30));
+      const myQ = query(collection(db, 'listings'), where('ownerId', '==', uid));
       const mySnap = await getDocs(myQ);
-      setMyListings(mySnap.docs.map((d) => mapListingDoc(d.id, d.data())));
+      setMyListings(mySnap.docs.filter(d => !d.data().trashKey && ['Tasks','Learn','Partner'].includes(d.data().category)).map((d) => mapListingDoc(d.id, d.data())));
+
     } catch {
       hadError = true;
     }
@@ -421,40 +413,6 @@ export function DashboardView() {
     }
 
     try {
-      const txQ = query(
-        collection(db, 'transactions'),
-        where('participantIds', 'array-contains', uid),
-        limit(30)
-      );
-      const txSnap = await getDocs(txQ);
-      setTransactions(
-        txSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<TransactionRecord, 'id'>),
-        }))
-      );
-    } catch {
-      hadError = true;
-    }
-
-    try {
-      const myAdsQ = query(
-        collection(db, 'adCampaigns'),
-        where('ownerId', '==', uid),
-        limit(15)
-      );
-      const myAdsSnap = await getDocs(myAdsQ);
-      setMyAds(
-        myAdsSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<AdCampaignRecord, 'id'>),
-        }))
-      );
-    } catch {
-      hadError = true;
-    }
-
-    try {
       const actQ = query(
         collection(db, 'activities'),
         where('userId', '==', uid),
@@ -468,7 +426,7 @@ export function DashboardView() {
             id: d.id,
             listingId: String(data.listingId || ''),
             title: String(data.title || 'Activity'),
-            category: (data.category as ModuleCategory) || 'Tasks',
+            category: data.category as ModuleCategory,
             priceLabel: String(data.priceLabel || '₹0'),
             actionType: String(data.actionType || ''),
             status: (data.status as ActivityEntry['status']) || 'active',
@@ -491,6 +449,20 @@ export function DashboardView() {
     }, 0);
     return () => clearTimeout(t);
   }, [refreshMarketplaceData]);
+
+  // The payer may be away from My Posts when a moderator approves a campaign.
+  useEffect(() => {
+    if (!user?.emailVerified) return;
+    const uid = sanitizeId(user.uid);
+    const stopAds = onSnapshot(query(collection(db, 'adCampaigns'), where('ownerId', '==', uid)), snap => {
+      setMyAds(snap.docs.filter(d=>!d.data().trashKey).map(d => ({ ...d.data(), id: d.id } as AdCampaignRecord)));
+
+    }, () => setLoadError('Could not load campaign payments. Please reload this page.'));
+    const stopOrders = onSnapshot(query(collection(db, 'transactions'), where('participantIds', 'array-contains', uid)), snap => {
+      setTransactions(snap.docs.filter(d => ['Tasks','Learn','Partner'].includes(d.data().category)).map(d => ({ ...d.data(), id: d.id } as TransactionRecord)));
+    }, () => setLoadError('Could not load order payments. Please reload this page.'));
+    return () => { stopAds(); stopOrders(); };
+  }, [user, user?.emailVerified]);
 
   // Guest fallback for saved bookmarks when not signed in
   useEffect(() => {
@@ -627,8 +599,13 @@ export function DashboardView() {
     showToast(alreadySaved ? 'Removed' : 'Saved ✓');
   };
 
+  const myAds = ownerAds.filter(ad => !!user?.emailVerified && ad.ownerId === user.uid);
+  const previews = myAds.filter(ad => ad.moderationStatus === 'approved' && ad.paymentMode === 'razorpay_test' && ad.paymentStatus === 'sandbox_paid' && ad.status === 'paused');
+  const payableAd = (ad: AdCampaignRecord) =>
+    ad.ownerId === user?.uid && ad.moderationStatus === 'approved' &&
+    ad.status === 'approved_unpaid' && (ad.paymentStatus ?? 'unpaid') === 'unpaid';
   const handlePayAd = async (ad: AdCampaignRecord) => {
-    if (!user || payingAdId) return;
+    if (!user || payingAdId || !payableAd(ad)) return;
 
     setPayingAdId(ad.id);
     try {
@@ -661,7 +638,7 @@ export function DashboardView() {
         activeGateway.devMockEnabled ||
         !activeGateway.razorpayConfigured
       ) {
-        setActivePayAd(ad);
+        showToast('Razorpay Test is unavailable. Your ad remains unpaid.');
         return;
       }
 
@@ -682,7 +659,7 @@ export function DashboardView() {
 
       showToast(
         outcome.data.isTestMode
-          ? 'Test payment successful ✓ Ad saved in isolated Test Mode.'
+          ? 'Test payment received. See your private preview in the dashboard header.'
           : 'Ad paid and published ✓'
       );
       void refreshMarketplaceData();
@@ -690,26 +667,6 @@ export function DashboardView() {
       showToast('Something went wrong. Please try again.');
     } finally {
       setPayingAdId(null);
-    }
-  };
-
-  const handleUpiAdPaid = async (ad: AdCampaignRecord, result: UpiPaymentSuccessResult) => {
-    try {
-      await updateDoc(doc(db, 'adCampaigns', ad.id), {
-        paymentMode: result.fundingGateway,
-        paymentStatus: result.fundingStatus,
-        status: 'active',
-        updatedAt: serverTimestamp(),
-      });
-      setActivePayAd(null);
-      showToast(
-        result.isSimulation
-          ? `Ad activated (${result.fundingGateway === 'upi_gateway_sandbox' ? 'UPI Sandbox' : 'Dev Test'}) ✓`
-          : 'Ad paid and published ✓'
-      );
-      void refreshMarketplaceData();
-    } catch {
-      showToast('Payment verified, but updating ad status failed. Please refresh.');
     }
   };
 
@@ -736,7 +693,7 @@ export function DashboardView() {
         limit(30)
       );
       const snap = await getDocs(q);
-      const existing = snap.docs.find((d) => d.data().transactionId === tx.id);
+      const existing = snap.docs.find((d) => d.id === 'apply_'+tx.applicationId) || snap.docs.find(d=>d.data().transactionId===tx.id);
       if (existing) {
         setActiveConversationId(existing.id);
       } else {
@@ -762,13 +719,31 @@ export function DashboardView() {
 
   const handleNavClick = (label: string, targetId: string, filter?: FilterTab, tab?: WorkspaceTab) => {
     setActiveNav(label);
-    if (filter) setCurrentFilter(filter);
-    if (tab) setWorkspaceTab(tab);
-    const el = document.getElementById(targetId);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setCurrentFilter(filter||'All');setWorkspaceTab(tab||'discover');
+    window.scrollTo({top:0});
   };
 
+
+  const matches=(...v:unknown[])=>v.join(' ').toLowerCase().includes(searchQuery.trim().toLowerCase());
+  const shownPosts=myListings.filter(x=>matches(x.title,x.cat,x.description,x.status));
+  const shownAds=myAds.filter(x=>matches(x.title,x.businessName,x.status));
+  const shownApps=myApplications.filter(x=>matches(x.listingTitle,x.category,x.status,x.proposal));
+  const shownTx=transactions.filter(x=>matches(x.title,x.category,x.state));
+  const guideAction=(label:string,draft:string)=>{
+    if(label==='Messages')setMessagesOpen(true);
+    else if(label==='Profile')setProfileModalOpen(true);
+    else if(label==='Trash')document.getElementById('user-trash')?.click();
+    else if(label==='Contact support')location.assign('/contact#support');
+    else if(label==='Create ad')setAdsOpen(true);
+    else if(['Draft task','Offer skills','Draft tutoring offer'].includes(label)){
+      setDraftText(draft.includes(':')?draft.slice(draft.indexOf(':')+1).trim():'');
+      openCreateWithAction({mode:label==='Draft task'?'post_task':label==='Offer skills'?'offer_skills':'offer_tutoring'});
+    }else if(['Tasks','Learn','Partner'].includes(label))handleNavClick(label,'top',label as FilterTab);
+    else handleNavClick(label,'top',undefined,label==='Orders'?'transactions':label==='Applications'?'applications':'my_listings');
+  };
+  const heading=workspaceTab==='discover'?currentFilter:workspaceTab==='my_listings'?'My Posts & Ads':workspaceTab==='transactions'?'Orders':'Applications';
   const initials = (firstName || 'ST').slice(0, 2).toUpperCase();
+
 
   const renderCardCover = (item: OpportunityItem) => {
     const visual = resolveListingVisual(item);
@@ -789,7 +764,8 @@ export function DashboardView() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
+    <div className="outs-ui min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
+
       {/* Collapsible Desktop Sidebar */}
       <aside
         className={`hidden lg:flex shrink-0 bg-light-surface-container border-r border-light-outline-variant p-4 flex-col justify-between h-screen sticky top-0 transition-all duration-200 ${
@@ -819,7 +795,7 @@ export function DashboardView() {
             className="min-h-[44px] w-full py-2.5 px-4 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
           >
             <PlusCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {!sidebarCollapsed && <span>+ Create</span>}
+            {!sidebarCollapsed && <span>Create</span>}
           </button>
 
           <nav className="flex flex-col gap-1" aria-label="Navigation">
@@ -827,7 +803,6 @@ export function DashboardView() {
               { label: 'Home', icon: Home, target: 'top', filter: undefined, tab: 'discover' as WorkspaceTab },
               { label: 'Tasks', icon: ListChecks, target: 'recommended', filter: 'Tasks' as FilterTab, tab: 'discover' as WorkspaceTab },
               { label: 'Learn', icon: GraduationCap, target: 'recommended', filter: 'Learn' as FilterTab, tab: 'discover' as WorkspaceTab },
-              { label: 'Rent', icon: Camera, target: 'recommended', filter: 'Rent' as FilterTab, tab: 'discover' as WorkspaceTab },
               { label: 'Partner', icon: Users, target: 'recommended', filter: 'Partner' as FilterTab, tab: 'discover' as WorkspaceTab },
               { label: 'My Posts', icon: Briefcase, target: 'workspace-hub', filter: undefined, tab: 'my_listings' as WorkspaceTab },
               { label: 'Orders', icon: ReceiptText, target: 'workspace-hub', filter: undefined, tab: 'transactions' as WorkspaceTab },
@@ -925,7 +900,7 @@ export function DashboardView() {
                 className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple font-bold text-xs hover:bg-brand-purple-deep transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>+ Create</span>
+                <span>Create</span>
                 <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
 
@@ -1030,10 +1005,10 @@ export function DashboardView() {
         </header>
 
         {/* Main Workspace Body */}
+{home && <HeaderAds ads={[...approvedAds,...officialAds,...previews]} />}
         <main id="top" className="flex-1 p-4 lg:p-8 pb-28 max-w-[1160px] flex flex-col gap-6">
-          {/* 1. Simple Greeting + Search Bar */}
-          <section className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+<section className="flex flex-col gap-4">
+{home?(            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl lg:text-3xl font-extrabold text-light-on-surface">
                   Hey, {firstName}!
@@ -1055,19 +1030,10 @@ export function DashboardView() {
                 Update Goals
               </Link>
             </div>
-
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="flex-1 flex items-center gap-3 px-4 rounded-2xl bg-light-surface-container border border-light-outline focus-within:border-brand-purple min-h-[48px]">
-                <Search className="w-4 h-4 text-light-on-surface-variant shrink-0" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search tasks, tutors, rentals, or partners..."
-                  className="bg-transparent border-0 p-0 focus:ring-0 focus:outline-none text-sm font-medium w-full"
-                />
-              </div>
-              <button
+):<div className="flex items-center gap-4"><button className="outs-action" onClick={()=>handleNavClick('Home','top')}>← Home</button><h1 className="font-bold text-xl">{heading}</h1></div>}
+<div className="flex gap-2 items-center flex-wrap">
+{!home&&<label className="flex items-center gap-2"><Search size={17}/><input type="search" className="outs-search" aria-label={'Search '+heading} placeholder={'Search '+heading} value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}/></label>}
+{!home&&workspaceTab==='discover'&&<>              <button
                 type="button"
                 onClick={handleToggleNearbyCampus}
                 className={`min-h-[48px] px-4 rounded-2xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
@@ -1079,9 +1045,28 @@ export function DashboardView() {
                 <MapPin className="w-4 h-4" aria-hidden="true" />
                 <span>{locationHint || 'Near campus'}</span>
               </button>
-            </div>
-          </section>
 
+<button className="outs-action" onClick={()=>openCreateWithAction({mode:section==='Tasks'?'post_task':section==='Learn'?'offer_tutoring':'find_partner'})}>{section==='Tasks'?'Post task':section==='Learn'?'Offer tutoring':'Find a partner'}</button>
+{section==='Partner'&&<button className="outs-action" onClick={()=>openCreateWithAction({mode:'offer_skills'})}>Offer skills</button>}</>}
+<div className="flex flex-wrap gap-2 ml-auto"><TrashBin refresh={refreshMarketplaceData} notify={showToast}/><Guide go={guideAction}/></div>
+</div></section>
+
+{home&&<>          {user && myAds.filter(payableAd).map(ad => (
+            <section key={ad.id} className="rounded-2xl bg-brand-lavender p-4 flex gap-3 flex-wrap items-center justify-between" aria-live="polite">
+              <div><strong>Ad approved · Payment required</strong><p>{ad.title} · Pay {formatInrFromPaise(ad.totalPaise)} to publish. After live payment verification, your ad appears in the dashboard header with an Ad · Sponsored label. Test payments unlock a private preview only.</p></div>
+              <button type="button" disabled={!!payingAdId} onClick={() => void handlePayAd(ad)}
+                className="rounded-full bg-brand-purple px-5 py-3 text-white font-bold disabled:opacity-60">
+                {payingAdId === ad.id ? 'Checking payment…' : 'Pay ' + formatInrFromPaise(ad.totalPaise) + (gatewayMode.mode === 'razorpay_test' ? ' · Test Mode' : '')}
+              </button>
+            </section>
+          ))}
+          {user && transactions.filter(tx => tx.customerId === user.uid && tx.state === 'Awaiting Payment' && tx.customerTotalPaise > 0).map(tx => (
+            <section key={tx.id} className="rounded-2xl bg-brand-lavender p-4 flex gap-3 flex-wrap items-center justify-between">
+              <strong>{tx.category} · {tx.title}</strong>
+              <button type="button" className="rounded-full bg-brand-purple px-5 py-3 text-white font-bold" onClick={() => setActiveTx(tx)}>Review and pay {formatInrFromPaise(tx.customerTotalPaise)}</button>
+            </section>
+          ))}
+</>}
           {loadError && (
             <div className="p-3.5 rounded-2xl bg-error-soft text-on-error-soft text-xs font-bold flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2">
@@ -1099,144 +1084,9 @@ export function DashboardView() {
             </div>
           )}
 
-          {/* 2. Five Module Shortcuts + Direct Create CTAs */}
-          <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="rounded-3xl bg-brand-purple text-on-brand-purple p-4 flex flex-col justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceTab('discover');
-                  setCurrentFilter('Tasks');
-                }}
-                className="text-left flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <span className="font-headline text-base font-bold">Tasks</span>
-                <ListChecks className="w-5 h-5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateWithAction({ mode: 'post_task' })}
-                className="min-h-[40px] px-3 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight text-xs font-bold w-fit cursor-pointer"
-              >
-                Post Task
-              </button>
-            </div>
-
-            <div className="rounded-3xl bg-brand-orange text-on-brand-orange p-4 flex flex-col justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceTab('discover');
-                  setCurrentFilter('Learn');
-                }}
-                className="text-left flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <span className="font-headline text-base font-bold">Learn</span>
-                <GraduationCap className="w-5 h-5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateWithAction({ mode: 'offer_tutoring' })}
-                className="min-h-[40px] px-3 py-1.5 rounded-full bg-brand-midnight text-on-brand-midnight text-xs font-bold w-fit cursor-pointer"
-              >
-                Teach or Learn
-              </button>
-            </div>
-
-            <div className="rounded-3xl bg-brand-lavender text-on-brand-lavender border border-light-outline p-4 flex flex-col justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceTab('discover');
-                  setCurrentFilter('Rent');
-                }}
-                className="text-left flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <span className="font-headline text-base font-bold">Rent</span>
-                <Camera className="w-5 h-5 text-brand-purple" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateWithAction({ mode: 'list_rent' })}
-                className="min-h-[40px] px-3 py-1.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit cursor-pointer"
-              >
-                List Item
-              </button>
-            </div>
-
-            <div className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline p-4 flex flex-col justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceTab('discover');
-                  setCurrentFilter('Partner');
-                }}
-                className="text-left flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <span className="font-headline text-base font-bold">Partner</span>
-                <Users className="w-5 h-5 text-brand-purple" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateWithAction({ mode: 'find_partner' })}
-                className="min-h-[40px] px-3 py-1.5 rounded-full bg-brand-lavender text-on-brand-lavender text-xs font-bold w-fit cursor-pointer"
-              >
-                Find Partner
-              </button>
-            </div>
-
-            <div className="col-span-2 sm:col-span-1 rounded-3xl bg-brand-midnight text-on-brand-midnight p-4 flex flex-col justify-between gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-headline text-base font-bold">Ads</span>
-                <Megaphone className="w-5 h-5 text-brand-orange" aria-hidden="true" />
-              </div>
-              <button
-                type="button"
-                onClick={() => setAdsOpen(true)}
-                className="min-h-[40px] px-3 py-1.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold w-fit cursor-pointer"
-              >
-                Create Ad
-              </button>
-            </div>
-          </section>
-
-          {/* 3. Workspace Tabs */}
-          <section id="workspace-hub" className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  { id: 'discover', label: 'Explore' },
-                  { id: 'my_listings', label: `My Posts (${myListings.length + myAds.length})` },
-                  { id: 'applications', label: `Applications (${myApplications.length})` },
-                  { id: 'transactions', label: `Orders (${transactions.length})` },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setWorkspaceTab(t.id)}
-                  className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                    workspaceTab === t.id
-                      ? 'bg-brand-purple text-on-brand-purple'
-                      : 'bg-light-surface-container border border-light-outline text-light-on-surface hover:border-brand-purple'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {workspaceTab === 'discover' && currentFilter !== 'All' && (
-              <button
-                type="button"
-                onClick={() => setCurrentFilter('All')}
-                className="min-h-[36px] px-3.5 rounded-full bg-brand-lavender text-on-brand-lavender text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Showing: {currentFilter}</span>
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </section>
+{home&&<section id="workspace-hub" className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+{['Tasks','Learn','Partner','Create ad','My Posts','Applications','Orders','Messages'].map(label=><button key={label} className="outs-action outs-tile" onClick={()=>guideAction(label,'')}>{label} <span aria-hidden>↗</span></button>)}
+</section>}
 
           {/* MY POSTS & ADS */}
           {workspaceTab === 'my_listings' && (
@@ -1252,13 +1102,13 @@ export function DashboardView() {
                 </button>
               </div>
 
-              {myListings.length === 0 && myAds.length === 0 ? (
+              {shownPosts.length === 0 && shownAds.length === 0 ? (
                 <div className="rounded-3xl bg-light-surface-container border border-light-outline p-6 text-center text-sm text-light-on-surface-variant">
                   No posts yet.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {myListings.map((item) => {
+                  {shownPosts.map((item) => {
                     const refundBadge =
                       item.fundingStatus === 'refund_processing'
                         ? 'Refund processing'
@@ -1305,6 +1155,7 @@ export function DashboardView() {
                             </p>
                           )}
                         </div>
+ {(['draft','cancelled','awaiting_payment'].includes(item.status||''))&&<RemovePost kind="listings" id={item.id} refresh={refreshMarketplaceData} notify={showToast}/>}
                         <span className="text-xs font-bold text-brand-purple">
                           {item.status === 'awaiting_payment'
                             ? 'Pay & Publish →'
@@ -1316,12 +1167,9 @@ export function DashboardView() {
                     );
                   })}
 
-                  {myAds.map((ad) => {
-                    const isPaid =
-                      ad.paymentStatus === 'verified' ||
-                      ad.paymentStatus === 'dev_mock_paid' ||
-                      ad.paymentStatus === 'sandbox_paid';
-                    const canPay = ad.moderationStatus === 'approved' && !isPaid;
+                  {shownAds.map((ad) => {
+                    const isLive = ad.moderationStatus === 'approved' && ad.status === 'active' && ad.paymentMode === 'razorpay_live' && ad.paymentStatus === 'verified';
+                    const canPay = payableAd(ad);
 
                     return (
                       <div
@@ -1333,14 +1181,14 @@ export function DashboardView() {
                             <span className="text-brand-orange uppercase">
                               Ad ·{' '}
                               {ad.moderationStatus === 'pending'
-                                ? 'In review'
+                                ? 'In review · Pay after approval'
                                 : ad.moderationStatus === 'rejected'
                                   ? 'Rejected'
-                                  : isPaid
-                                    ? ad.paymentMode === 'razorpay_test'
-                                      ? 'Test Mode (Isolated)'
-                                      : 'Live'
-                                    : 'Approved'}
+                                  : isLive ? 'Live · Sponsored'
+                                : canPay ? 'Payment required · Not published'
+                                : ad.paymentStatus === 'refunded' ? 'Refunded · Not published'
+                                : previews.some(p => p.id === ad.id) ? 'Test paid · Private dashboard header preview'
+                                : 'Not published'}
                             </span>
                             <span className="font-mono">{formatInrFromPaise(ad.totalPaise)}</span>
                           </div>
@@ -1349,7 +1197,8 @@ export function DashboardView() {
                             {ad.days} day{ad.days === 1 ? '' : 's'}
                           </p>
                         </div>
-                        {canPay && (
+                        {ad.status==='rejected'&&<RemovePost kind="adCampaigns" id={ad.id} refresh={refreshMarketplaceData} notify={showToast}/>}
+{canPay && (
                           <button
                             type="button"
                             disabled={payingAdId === ad.id}
@@ -1364,16 +1213,7 @@ export function DashboardView() {
                                   ? `Pay ${formatInrFromPaise(ad.totalPaise)}${
                                       gatewayMode.mode === 'razorpay_test' ? ' (Test Mode)' : ''
                                     }`
-                                  : `Pay via UPI ${formatInrFromPaise(ad.totalPaise)}${
-                                      !gatewayMode.upiGatewayConfigured &&
-                                      !gatewayMode.razorpayConfigured &&
-                                      gatewayMode.devMockEnabled
-                                        ? ' (Dev Test)'
-                                        : gatewayMode.mode === 'upi_gateway_sandbox'
-                                          ? ' (Sandbox)'
-                                          : ''
-                                    }`}
-                            </span>
+                                  : 'Check payment availability'}</span>
                           </button>
                         )}
                       </div>
@@ -1388,13 +1228,13 @@ export function DashboardView() {
           {workspaceTab === 'applications' && (
             <section className="flex flex-col gap-4">
               <h2 className="font-headline text-xl font-bold">Applications</h2>
-              {myApplications.length === 0 ? (
+              {shownApps.length === 0 ? (
                 <div className="rounded-3xl bg-light-surface-container border border-light-outline p-6 text-center text-sm text-light-on-surface-variant">
                   No applications yet.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {myApplications.map((app) => (
+                  {shownApps.map((app) => (
                     <div
                       key={app.id}
                       className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2"
@@ -1420,13 +1260,13 @@ export function DashboardView() {
           {workspaceTab === 'transactions' && (
             <section className="flex flex-col gap-4">
               <h2 className="font-headline text-xl font-bold">Orders</h2>
-              {transactions.length === 0 ? (
+              {shownTx.length === 0 ? (
                 <div className="rounded-3xl bg-light-surface-container border border-light-outline p-6 text-center text-sm text-light-on-surface-variant">
                   No active orders yet.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {transactions.map((tx) => (
+                  {shownTx.map((tx) => (
                     <div
                       key={tx.id}
                       onClick={() => setActiveTx(tx)}
@@ -1454,13 +1294,14 @@ export function DashboardView() {
             </section>
           )}
 
+
           {/* 4. RECOMMENDED CARDS (Clean Visual Feed) */}
           {workspaceTab === 'discover' && (
             <>
               <section id="recommended" className="flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-headline text-xl font-bold text-light-on-surface">
-                    Recommended
+{home?'Recommended':'Results'}
                   </h2>
                   <span className="font-bold text-xs text-brand-purple tabular-nums">
                     {filteredOpportunities.length}
@@ -1475,7 +1316,7 @@ export function DashboardView() {
                     <button
                       type="button"
                       onClick={() => {
-                        setCurrentFilter('All');
+
                         setSearchQuery('');
                         setNearCampusActive(false);
                         setLocationHint('');
@@ -1542,87 +1383,10 @@ export function DashboardView() {
                 )}
               </section>
 
-              {/* 5. Approved & Paid Live Sponsored Ads */}
-              {approvedAds.length > 0 && (
-                <section className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-headline text-lg font-bold">Sponsored</h2>
-                    <button
-                      type="button"
-                      onClick={() => setAdsOpen(true)}
-                      className="text-xs font-bold text-brand-orange hover:underline cursor-pointer"
-                    >
-                      Advertise →
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {approvedAds.map((ad) => {
-                      const creative = ad.mediaAttachments?.[0];
-                      const cardContent = (
-                        <>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-bold truncate">{ad.title}</span>
-                            <span className="px-2 py-0.5 rounded bg-brand-orange/20 border border-brand-orange font-bold text-[10px] shrink-0">
-                              Sponsored
-                            </span>
-                          </div>
-                          {creative?.url &&
-                            (creative.kind === 'video' ? (
-                              <video
-                                src={creative.url}
-                                controls
-                                muted
-                                playsInline
-                                className="w-full max-h-48 rounded-2xl object-cover bg-brand-midnight"
-                              />
-                            ) : (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={creative.url}
-                                alt={ad.title}
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                className="w-full h-44 rounded-2xl object-cover bg-light-surface"
-                              />
-                            ))}
-                          <p className="text-xs text-light-on-surface-variant">{ad.offerText}</p>
-                          {ad.destinationUrl && (
-                            <span className="text-xs font-bold text-brand-purple inline-flex items-center gap-1">
-                              <span>Learn more</span>
-                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                            </span>
-                          )}
-                        </>
-                      );
-
-                      return ad.destinationUrl ? (
-                        <a
-                          key={ad.id}
-                          href={ad.destinationUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2.5 hover:border-brand-orange transition-colors"
-                        >
-                          {cardContent}
-                        </a>
-                      ) : (
-                        <div
-                          key={ad.id}
-                          className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2.5"
-                        >
-                          {cardContent}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
             </>
           )}
 
-          {/* 6. My Activities Summary */}
-          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+{home&&          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-3xl bg-light-surface-container border border-light-outline p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold">Saved</h2>
@@ -1745,6 +1509,7 @@ export function DashboardView() {
               </button>
             </div>
           </section>
+}
         </main>
       </div>
 
@@ -1834,11 +1599,11 @@ export function DashboardView() {
 
       {/* Modals */}
       <CreateListingModal
-        open={createOpen}
+open={createOpen} draftText={draftText}
         initialMode={createMode}
         editItem={editingItem}
         onClose={() => {
-          setCreateOpen(false);
+setCreateOpen(false);setDraftText('');
           setEditingItem(null);
         }}
         onPublished={(item, isDraft) => {
@@ -1853,7 +1618,8 @@ export function DashboardView() {
         onClose={() => setAdsOpen(false)}
         onSubmitted={() => {
           void refreshMarketplaceData();
-          showToast('Ad submitted for review ✓');
+          setWorkspaceTab('my_listings');
+          showToast('Submitted for review. Pay here once approved.');
           triggerQuickFeedback('Ad submitted!', 'ads_submit');
         }}
       />
@@ -1872,6 +1638,17 @@ export function DashboardView() {
           setActiveTx(tx);
           triggerQuickFeedback('Order started!', 'transaction_start');
         }}
+        onDiscuss={async app=>{
+          if(!user||!detailItem)return;
+          try{
+            const ref=doc(db,'conversations','apply_'+app.id);
+            const found=await getDocs(query(collection(db,'conversations'),where('participantIds','array-contains',user.uid),limit(60)));
+            if(!found.docs.some(s=>s.id===ref.id)){
+              await setDoc(ref,{applicationId:app.id,participantIds:[app.listingOwnerId,app.applicantId],participantNames:[(detailItem.ownerName||'Owner').slice(0,60),app.applicantName],listingId:app.listingId,title:app.listingTitle,lastMessageText:'Conversation opened',blockedBy:[],createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+            }
+            setDetailItem(null);setActiveConversationId(ref.id);setMessagesOpen(true);
+          }catch{showToast('Could not open the discussion. Please try again.')}
+        }}
         onOpenOrderForListing={(listingId) => {
           setDetailItem(null);
           const found = transactions.find((t) => t.listingId === listingId);
@@ -1883,44 +1660,6 @@ export function DashboardView() {
         }}
         onToast={showToast}
       />
-
-      {activePayAd && (
-        <div
-          className="fixed inset-0 z-50 bg-brand-midnight/65 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Pay for Sponsored Ad via UPI"
-          onClick={() => setActivePayAd(null)}
-        >
-          <div
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-light-surface-container border border-light-outline shadow-2xl p-6 flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-headline text-lg font-bold">Activate Sponsored Ad</h2>
-                <p className="text-xs text-light-on-surface-variant">{activePayAd.title}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActivePayAd(null)}
-                aria-label="Close"
-                className="min-w-[40px] min-h-[40px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-            <UpiPaymentPanel
-              purpose="ad"
-              recordId={activePayAd.id}
-              title={`Sponsored Ad: ${activePayAd.title}`}
-              amountPaise={activePayAd.totalPaise}
-              setupInstructions={gatewayMode.setupInstructions}
-              onPaid={(res) => void handleUpiAdPaid(activePayAd, res)}
-            />
-          </div>
-        </div>
-      )}
 
       <TransactionWorkspaceModal
         transaction={activeTx}
@@ -1937,10 +1676,10 @@ export function DashboardView() {
         onToast={showToast}
       />
 
-      <MessagesModal
+      <MessagesModal key={(user?.uid||"guest")+String(messagesOpen)+(activeConversationId||"")}
         open={messagesOpen}
         initialConversationId={activeConversationId}
-        onClose={() => setMessagesOpen(false)}
+        onClose={() => {setMessagesOpen(false);setActiveConversationId(null)}}
         onToast={showToast}
       />
 

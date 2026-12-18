@@ -1,3 +1,4 @@
+import { readObject, throttle } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertRazorpayModeAllowed,
@@ -20,6 +21,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
   }
 
+  const limited = throttle(user.uid, 'fail', 30);
+  if (limited) return limited;
+  const input = await readObject(req);
+  if (input instanceof Response) return input;
+
   const auth = assertRazorpayModeAllowed();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
@@ -37,7 +43,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json()) as {
+    const body = input as {
       orderId?: string;
       status?: 'failed' | 'cancelled';
       errorCode?: string;

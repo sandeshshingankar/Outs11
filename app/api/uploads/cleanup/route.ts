@@ -1,3 +1,4 @@
+import { readObject, throttle } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { computeStorageUsageSummary } from '@/lib/file-security';
 import { verifyBearerFirebaseUser } from '@/lib/server-auth';
@@ -13,7 +14,11 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json().catch(() => ({}))) as { maxAgeHours?: number };
+    const limited = throttle(user.uid, 'cleanup', 4);
+    if (limited) return limited;
+    const input = await readObject(req);
+    if (input instanceof Response) return input;
+    const body = input as { maxAgeHours?: number };
     const maxAgeHours =
       typeof body.maxAgeHours === 'number' && body.maxAgeHours >= 0
         ? body.maxAgeHours

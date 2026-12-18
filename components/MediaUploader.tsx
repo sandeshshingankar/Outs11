@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useFirebase } from '@/components/FirebaseProvider';
+import { checkHeaderFile } from './HeaderAds';
 import { CropAspectRatio, ImageCropModal } from '@/components/ImageCropModal';
 import {
   CLIENT_LIMITS,
@@ -164,6 +165,11 @@ export function MediaUploader({
       return;
     }
 
+    if (module === 'ads') {
+      const issue = await checkHeaderFile(processedFile, kind === 'video');
+      if (issue) { setGlobalError(issue); return; }
+    }
+
     if (kind === 'image' && enableCrop && !skipCropPrompt && defaultCropRatio !== 'free') {
       // Immediate upload enabled; optional crop picker stays available below
     }
@@ -277,6 +283,10 @@ export function MediaUploader({
 
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    if (module === 'ads' && fileList.length !== 1) {
+      setGlobalError('Choose a single header image or video.');
+      return;
+    }
     const files = Array.from(fileList);
     for (const file of files) {
       await uploadSingleFile(file);

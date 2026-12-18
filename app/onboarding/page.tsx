@@ -59,16 +59,6 @@ const ONBOARDING_CARDS: {
     cta: 'Teach & Earn',
   },
   {
-    key: 'rent',
-    pill: 'Rent Pilot',
-    pillHighlight: true,
-    title: 'Rent or list an item.',
-    desc: 'Borrow DSLR cameras or lab kits for a day, or list your own gear.',
-    cta: 'Earn From My Stuff',
-    image: STITCH_IMAGES.rentGear,
-    imageAlt: 'Camera and tripod available for campus rental',
-  },
-  {
     key: 'partner',
     pill: 'Partner',
     title: 'I want to find my people.',
@@ -230,7 +220,7 @@ function OnboardingContent() {
           </h1>
           <p className="text-sm font-medium text-light-on-surface-variant">
             Select one or more goals to tailor your campus marketplace. You can verify your
-            college ID anytime inside your profile before applying or publishing paid rentals.
+            college ID anytime inside your profile before applying or publishing paid work.
           </p>
         </div>
 

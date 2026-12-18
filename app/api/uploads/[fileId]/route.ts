@@ -1,3 +1,4 @@
+import { readObject, throttle } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ADMIN_EMAIL,
@@ -97,15 +98,34 @@ export async function GET(
     return NextResponse.json({ error: 'FILE_MISSING_IN_STORAGE' }, { status: 404 });
   }
 
-  const download = req.nextUrl.searchParams.get('download') === '1';
+  const download = req.nextUrl.searchParams.get('download') === '1' ||
+    !['image/jpeg','image/png','image/webp','video/mp4','video/webm','video/quicktime'].includes(meta.mimeType);
 
-  return new NextResponse(new Uint8Array(bytes), {
-    status: 200,
+  const video = !download && meta.mimeType.startsWith('video/');
+  const range = video && !req.headers.has('if-range') ? req.headers.get('range') : null;
+  const match = range?.match(/^bytes=(\d*)-(\d*)$/i);
+  let start = 0, end = bytes.length - 1;
+  if (match && (match[1] || match[2])) {
+    if (match[1]) {
+      start = Number(match[1]);
+      if (match[2]) end = Math.min(end, Number(match[2]));
+    } else start = Math.max(0, bytes.length - Number(match[2]));
+    if (start > end || start >= bytes.length) {
+      return new NextResponse(null, {status:416, headers:{'Content-Range':'bytes */'+bytes.length}});
+    }
+  }
+  const partial = !!match && !!(match[1] || match[2]);
+  return new NextResponse(new Uint8Array(bytes.subarray(start, end + 1)), {
+    status: partial ? 206 : 200,
     headers: {
       'Content-Type': meta.mimeType,
-      'Content-Length': String(bytes.length),
+      'Content-Length': String(end - start + 1),
+      ...(video ? {'Accept-Ranges':'bytes'} : {}),
+      ...(partial ? {'Content-Range':'bytes '+start+'-'+end+'/'+bytes.length} : {}),
       'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(meta.originalName)}"`,
       'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Referrer-Policy': 'no-referrer',
       'Cache-Control':
         meta.visibility === 'public'
           ? 'public, max-age=3600'
@@ -134,7 +154,11 @@ export async function PATCH(
   }
 
   try {
-    const body = (await req.json()) as {
+    const limited = throttle(user.uid, '[fileId]', 25);
+    if (limited) return limited;
+    const input = await readObject(req);
+    if (input instanceof Response) return input;
+    const body = input as {
       status?: 'staging' | 'attached';
       contextId?: string;
       addAuthorizedUserIds?: string[];

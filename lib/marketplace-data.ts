@@ -1,12 +1,11 @@
 import { UploadedAttachment } from '@/lib/media-client';
 import { TransactionState } from '@/lib/transactions';
 
-export type ModuleCategory = 'Tasks' | 'Learn' | 'Rent' | 'Partner';
+export type ModuleCategory = 'Tasks' | 'Learn' | 'Partner';
 
 export type ImageKey =
   | 'video_editing'
   | 'tutoring'
-  | 'rent_gear'
   | 'coding'
   | 'partner'
   | 'design'
@@ -19,11 +18,9 @@ export const STITCH_IMAGES = {
   learnTutoring: '/images/campus_peer_tutoring.jpg',
   videoEditing: '/images/campus_video_reel.jpg',
   partnerMeetup: '/images/campus_hackathon_team.jpg',
-  rentGear: '/images/campus_gear_study_kit.jpg',
   adsCafe: '/images/campus_cafe_promotion.jpg',
   tasksCoding: '/images/campus_coding_task.jpg',
   pythonStudy: '/images/python_study_desk.jpg',
-  podcastAudioKit: '/images/podcast_mic_audio_kit.jpg',
   reactWorkspace: '/images/unsplash_coding_workspace.jpg',
   reactDarkCode: '/images/unsplash_react_dark_code.jpg',
   figmaWireframe: '/images/unsplash_figma_wireframe.jpg',
@@ -41,11 +38,6 @@ export const IMAGE_BY_KEY: Record<ImageKey, { src: string; alt: string; attribut
   tutoring: {
     src: STITCH_IMAGES.learnTutoring,
     alt: 'Indian college students collaborating in peer tutoring session',
-    attribution: 'OUTS11 Local Campus Visual',
-  },
-  rent_gear: {
-    src: STITCH_IMAGES.rentGear,
-    alt: 'Mirrorless camera, 50mm lens, and tripod rental gear',
     attribution: 'OUTS11 Local Campus Visual',
   },
   coding: {
@@ -79,10 +71,6 @@ const SAMPLE_LISTING_VISUALS: Record<string, { src: string; alt: string }> = {
     src: STITCH_IMAGES.pythonStudy,
     alt: 'Python and DSA 1:1 study desk with algorithm notes and code',
   },
-  opp3: {
-    src: STITCH_IMAGES.rentGear,
-    alt: 'Sony mirrorless camera with 50mm lens and tripod gear kit',
-  },
   opp4: {
     src: STITCH_IMAGES.reactWorkspace,
     alt: 'React component code open in VS Code on a student laptop',
@@ -103,8 +91,6 @@ const TOPIC_IMAGE_POOLS: Record<
   | 'video'
   | 'tutoring_code'
   | 'tutoring_general'
-  | 'rent_camera'
-  | 'rent_audio_lab'
   | 'partner',
   { src: string; alt: string }[]
 > = {
@@ -130,14 +116,6 @@ const TOPIC_IMAGE_POOLS: Record<
   tutoring_general: [
     { src: STITCH_IMAGES.learnTutoring, alt: 'Peer tutoring session on university campus' },
     { src: STITCH_IMAGES.pythonStudy, alt: 'Student studying notes and textbook in library' },
-  ],
-  rent_camera: [
-    { src: STITCH_IMAGES.rentGear, alt: 'Mirrorless camera, lens, and tripod available to rent' },
-    { src: STITCH_IMAGES.studentCreator, alt: 'Student creator holding mirrorless camera on campus' },
-  ],
-  rent_audio_lab: [
-    { src: STITCH_IMAGES.podcastAudioKit, alt: 'Studio condenser microphone, headphones, ring light, and calculator' },
-    { src: STITCH_IMAGES.rentGear, alt: 'Campus equipment kit ready for student rental' },
   ],
   partner: [
     { src: STITCH_IMAGES.partnerMeetup, alt: 'Hackathon teammates collaborating around laptops' },
@@ -183,12 +161,7 @@ export function resolveListingVisual(item: OpportunityItem): {
   const haystack = `${item.title} ${item.description} ${item.subTag || ''}`.toLowerCase();
   let poolKey: keyof typeof TOPIC_IMAGE_POOLS = 'coding';
 
-  if (item.cat === 'Rent') {
-    const isAudioOrCalc = /mic|podcast|audio|headphone|speaker|ring|light|calc|calculator|lab|ipad|tablet/.test(
-      haystack
-    );
-    poolKey = isAudioOrCalc ? 'rent_audio_lab' : 'rent_camera';
-  } else if (item.cat === 'Partner') {
+  if (item.cat === 'Partner') {
     poolKey = 'partner';
   } else if (item.cat === 'Learn') {
     if (/figma|ui|ux|design|poster|canva|illustrator/.test(haystack)) {
@@ -224,15 +197,6 @@ export function inferListingMetadata(
   description: string
 ): { subTag: string; imageKey: ImageKey; requiredSkills: string[] } {
   const haystack = `${title} ${description}`.toLowerCase();
-
-  if (category === 'Rent') {
-    const isCamera = /camera|dslr|sony|canon|lens|tripod|gimbal|mic/.test(haystack);
-    return {
-      subTag: isCamera ? 'Camera Gear' : 'Campus Gear',
-      imageKey: 'rent_gear',
-      requiredSkills: [],
-    };
-  }
 
   if (category === 'Learn') {
     const isDesign = /figma|design|ui|ux|illustrator|canva|video/.test(haystack);
@@ -459,34 +423,6 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
     status: 'open',
   },
   {
-    id: 'opp3',
-    cat: 'Rent',
-    listingMode: 'offer',
-    badgeLabel: 'Sample • Rent',
-    subTag: 'Camera Gear',
-    title: 'Sony Mirrorless + 50mm Lens',
-    description: 'Includes 2 batteries, 64GB SD card, and compact tripod. Main Gate pickup.',
-    deadline: 'Fri–Sun',
-    deliveryMethod: 'On-Campus',
-    baseAmountPaise: 25000,
-    customerFeePaise: 1250,
-    providerFeePaise: 1250,
-    customerTotalPaise: 26250,
-    providerPayoutPaise: 23750,
-    platformRevenuePaise: 2500,
-    price: '₹250/day',
-    fee: '5% renter + 5% lender',
-    net: '₹237.50/day',
-    avail: 'Fri–Sun • Main Gate',
-    subtitle: 'Fri–Sun • Main Gate',
-    cta: 'Rent Item',
-    imageKey: 'rent_gear',
-    campusArea: 'Main Gate',
-    isSample: true,
-    ownerName: 'Rohan K.',
-    status: 'open',
-  },
-  {
     id: 'opp4',
     cat: 'Tasks',
     badgeLabel: 'Sample • Tasks',
@@ -570,7 +506,8 @@ export const SAMPLE_OPPORTUNITIES: OpportunityItem[] = [
   },
 ];
 
-export type GoalKey = 'earn' | 'hire' | 'learn' | 'teach' | 'rent' | 'partner';
+export const VALID_GOAL_KEYS: readonly GoalKey[] = ['earn','hire','learn','teach','partner'];
+export type GoalKey = 'earn' | 'hire' | 'learn' | 'teach' | 'partner';
 
 export const GOAL_DETAILS: Record<
   GoalKey,
@@ -610,13 +547,6 @@ export const GOAL_DETAILS: Record<
     cta: 'Start Teaching',
     targetFilter: 'Learn',
   },
-  rent: {
-    eyebrow: 'Sample • Rent',
-    title: 'Sony Mirrorless + 50mm (₹250/day)',
-    desc: 'Rent campus gear for a day or list your own with real photos.',
-    cta: 'Explore Rentals',
-    targetFilter: 'Rent',
-  },
   partner: {
     eyebrow: 'Sample • Partner',
     title: 'Hackathon Frontend Teammate',
@@ -633,11 +563,11 @@ export const TOUR_STEPS = [
   },
   {
     title: 'OUTS11 Learn',
-    body: 'Teach or book 1:1 peer sessions with shared study files.',
+    body: 'Teach or book free or paid 1:1 peer sessions with shared study files.',
   },
   {
-    title: 'OUTS11 Rent & Partner',
-    body: 'Rent gear with real photos or team up for hackathons.',
+    title: 'OUTS11 Partner',
+    body: 'Team up for free hackathons and campus projects or paid student collaborations.',
   },
   {
     title: 'OUTS11 Ads',
@@ -660,8 +590,8 @@ export const POLICY_SUMMARIES: Record<
   fees: {
     title: 'Fee & Refund Policy',
     points: [
-      'Paid Tasks, Learn, Rent, and paid Partner gigs include a 5% customer fee and 5% provider fee.',
-      'Free campus Partner meetups have ₹0 fees. OUTS11 Ads start at ₹100/day plus 18% GST.',
+      'Paid Tasks, Learn, and paid Partner gigs include a 5% customer fee and 5% provider fee.',
+      'Free campus Partner meetups and free Learn sessions have ₹0 fees. OUTS11 Ads start at ₹100/day plus 18% GST.',
       'Cancelling a funded task before selecting a performer gives a full refund with ₹0 cancellation fee.',
     ],
   },

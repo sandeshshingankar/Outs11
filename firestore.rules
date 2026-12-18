@@ -12,13 +12,6 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
 
     function isSignedIn() {
       return request.auth != null;
@@ -92,7 +85,7 @@ service cloud.firestore {
         && isValidId(data.listingId)
         && data.listingId == listingId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.category in ['Tasks', 'Learn', 'Partner']
         && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 30
         && data.createdAt is timestamp;
     }
@@ -118,16 +111,16 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
-        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.category in ['Tasks', 'Learn', 'Partner']
         && data.subTag is string && data.subTag.size() >= 1 && data.subTag.size() <= 50
-        && (!('listingMode' in data) || data.listingMode in ['offer', 'request'])
+        && (data.get('listingMode', 'request') == 'request' || isServiceOffer(data))
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
         && data.description is string && data.description.size() <= 1500
         && (!('requiredSkills' in data) || isValidStringList(data.requiredSkills, 10))
         && (!('deliverables' in data) || (data.deliverables is string && data.deliverables.size() <= 500))
         && (!('deadline' in data) || (data.deadline is string && data.deadline.size() <= 60))
         && (!('deliveryMethod' in data) || data.deliveryMethod in ['Online', 'On-Campus', 'Hybrid'])
-        && data.baseAmountPaise is number && data.baseAmountPaise >= 0 && data.baseAmountPaise <= 10000000
+        && data.baseAmountPaise is int && (data.baseAmountPaise >= 1000 || ((data.category in ['Learn','Partner'] || (isAdmin() && data.ownerId == request.auth.uid)) && data.baseAmountPaise == 0)) && data.baseAmountPaise <= 10000000
         && data.customerFeePaise is number && data.customerFeePaise >= 0
         && data.providerFeePaise is number && data.providerFeePaise >= 0
         && data.customerTotalPaise is number && data.customerTotalPaise >= 0
@@ -138,7 +131,7 @@ service cloud.firestore {
         && data.netLabel is string && data.netLabel.size() >= 1 && data.netLabel.size() <= 40
         && data.availability is string && data.availability.size() >= 1 && data.availability.size() <= 100
         && data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40
-        && data.imageKey in ['video_editing', 'tutoring', 'rent_gear', 'coding', 'partner', 'design', 'cafe']
+        && data.imageKey in ['video_editing', 'tutoring', 'coding', 'partner', 'design', 'cafe']
         && isValidAttachmentList(data.attachments, 8)
         && (!('coverFileId' in data) || (data.coverFileId is string && data.coverFileId.size() <= 128))
         && (!('campusArea' in data) || (data.campusArea is string && data.campusArea.size() <= 100))
@@ -161,13 +154,6 @@ service cloud.firestore {
       );
     }
 
-    function isSandboxTransaction(data) {
-      return (
-        data.paymentGateway in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock'] ||
-        data.paymentStatus in ['sandbox_paid', 'sandbox_refunded', 'dev_mock_paid', 'dev_mock_refunded']
-      );
-    }
-
     function isSandboxAd(data) {
       return (
         ('paymentMode' in data && data.paymentMode in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock']) ||
@@ -183,13 +169,16 @@ service cloud.firestore {
         && data.platformRevenuePaise == data.customerFeePaise + data.providerFeePaise;
     }
 
+    function isServiceOffer(data) {
+      return data.category in ['Learn','Partner'] && data.get('listingMode', 'request') == 'offer';
+    }
     function isPaidTaskPublicationAllowed(data) {
       return (
         !(data.status in ['draft', 'awaiting_payment']) || data.isPublic == false
       ) && (
         !isSandboxFunding(data) || data.isPublic == false
       ) && (
-        data.category != 'Tasks' ||
+        isServiceOffer(data) ||
         data.baseAmountPaise == 0 ||
         (
           !(data.isPublic == true || data.status == 'open') ||
@@ -214,7 +203,7 @@ service cloud.firestore {
         && isValidId(data.listingOwnerId)
         && isValidId(data.applicantId)
         && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 60
-        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.category in ['Tasks', 'Learn', 'Partner']
         && data.proposal is string && data.proposal.size() >= 5 && data.proposal.size() <= 1000
         && data.estimatedDays is number && data.estimatedDays >= 1 && data.estimatedDays <= 180
         && data.proposedAmountPaise is number && data.proposedAmountPaise >= 0 && data.proposedAmountPaise <= 10000000
@@ -249,7 +238,7 @@ service cloud.firestore {
         && isValidId(data.listingId)
         && (!('applicationId' in data) || (data.applicationId is string && data.applicationId.size() <= 128))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.category in ['Tasks', 'Learn', 'Partner']
         && isValidId(data.customerId)
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60
         && isValidId(data.providerId)
@@ -292,7 +281,7 @@ service cloud.firestore {
           'blockedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'participantIds', 'participantNames', 'listingId', 'transactionId',
+          'participantIds', 'participantNames', 'listingId', 'transactionId', 'applicationId',
           'title', 'lastMessageText', 'blockedBy', 'createdAt', 'updatedAt'
         ])
         && data.participantIds is list && data.participantIds.size() == 2
@@ -305,16 +294,6 @@ service cloud.firestore {
         && isValidStringList(data.blockedBy, 2)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
-    }
-
-    function isValidChatMessage(data) {
-      return data.keys().hasAll(['senderId', 'senderName', 'text', 'attachments', 'createdAt'])
-        && data.keys().hasOnly(['senderId', 'senderName', 'text', 'attachments', 'createdAt'])
-        && isValidId(data.senderId)
-        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
-        && data.text is string && data.text.size() <= 1500
-        && isValidAttachmentList(data.attachments, 5)
-        && data.createdAt is timestamp;
     }
 
     function isValidDispute(data) {
@@ -385,13 +364,13 @@ service cloud.firestore {
         && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 80
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
         && data.offerText is string && data.offerText.size() >= 4 && data.offerText.size() <= 260
-        && data.destinationUrl is string && data.destinationUrl.size() <= 300
+        && data.destinationUrl is string && data.destinationUrl.size() <= 300 && (data.destinationUrl == '' || data.destinationUrl.matches('https://[^ ]+'))
         && data.dailyBudgetInr is number && data.dailyBudgetInr == 100
-        && data.days is number && data.days >= 1 && data.days <= 60
+        && data.days is int && data.days >= 1 && data.days <= 60
         && data.baseAmountPaise is number && data.baseAmountPaise == data.days * 10000
         && data.gstPaise is number && data.gstPaise == math.round((data.baseAmountPaise * 1800) / 10000.0)
         && data.totalPaise is number && data.totalPaise == data.baseAmountPaise + data.gstPaise
-        && data.aspectRatio in ['1:1', '16:9', '9:16']
+        && data.aspectRatio in ['4:1', '1:1', '16:9', '9:16']
         && isValidAttachmentList(data.logoAttachment, 1)
         && isValidAttachmentList(data.mediaAttachments, 3)
         && (!('paymentMode' in data) || data.paymentMode in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live'])
@@ -432,7 +411,7 @@ service cloud.firestore {
         && isValidId(data.fileId)
         && isValidId(data.ownerId)
         && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80))
-        && data.module in ['tasks', 'learn', 'rent', 'partner', 'ads', 'chat', 'disputes', 'feedback', 'verification']
+        && data.module in ['tasks', 'learn',  'partner', 'ads', 'chat', 'disputes', 'feedback', 'verification']
         && (!('contextId' in data) || (data.contextId is string && data.contextId.size() <= 128))
         && data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 180
         && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
@@ -486,7 +465,7 @@ service cloud.firestore {
         && data.userId == request.auth.uid
         && isValidId(data.listingId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.category in ['Tasks', 'Learn', 'Rent', 'Partner']
+        && data.category in ['Tasks', 'Learn', 'Partner']
         && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 30
         && data.netLabel is string && data.netLabel.size() >= 1 && data.netLabel.size() <= 30
         && data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 40
@@ -512,33 +491,33 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
-        && isValidUserProfile(incoming())
-        && incoming().uid == request.auth.uid
-        && incoming().role == 'student'
-        && incoming().studentVerificationStatus == 'unverified'
-        && incoming().isSuspended == false
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidUserProfile(request.resource.data)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role == 'student'
+        && request.resource.data.studentVerificationStatus == 'unverified'
+        && request.resource.data.isSuspended == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(userId)
-        && isValidUserProfile(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isValidUserProfile(request.resource.data)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
         && (
           isAdmin() ||
           (
             isOwner(userId)
-            && incoming().role == existing().role
-            && incoming().isSuspended == existing().isSuspended
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.isSuspended == resource.data.isSuspended
             && (
-              incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'verified18Plus', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'fullName', 'bio', 'skills', 'goals', 'verified18Plus', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['blockedUsers', 'updatedAt']) ||
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['goals', 'updatedAt']) ||
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['goals', 'verified18Plus', 'updatedAt']) ||
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstName', 'fullName', 'bio', 'skills', 'goals', 'verified18Plus', 'updatedAt']) ||
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['blockedUsers', 'updatedAt']) ||
               (
-                incoming().studentVerificationStatus == 'pending'
-                && incoming().diff(existing()).affectedKeys().hasOnly(['collegeName', 'collegeEmail', 'collegeIdFileId', 'studentVerificationStatus', 'verified18Plus', 'updatedAt'])
+                request.resource.data.studentVerificationStatus == 'pending'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['collegeName', 'collegeEmail', 'collegeIdFileId', 'studentVerificationStatus', 'verified18Plus', 'updatedAt'])
               )
             )
           )
@@ -552,8 +531,8 @@ service cloud.firestore {
         allow create: if isVerifiedUser()
           && isValidId(userId) && isValidId(listingId)
           && isOwner(userId)
-          && isValidSavedItem(incoming(), userId, listingId)
-          && incoming().createdAt == request.time;
+          && isValidSavedItem(request.resource.data, userId, listingId)
+          && request.resource.data.createdAt == request.time;
         allow update: if false;
         allow delete: if isVerifiedUser()
           && isValidId(userId) && isValidId(listingId)
@@ -573,97 +552,72 @@ service cloud.firestore {
     // Marketplace Listings
     match /listings/{listingId} {
       allow get: if isValidId(listingId) && (
-        (existing().isPublic == true && existing().moderationStatus == 'approved' && !isSandboxFunding(existing())) ||
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        (resource.data.isPublic == true && resource.data.moderationStatus == 'approved' && resource.data.category in ['Tasks','Learn','Partner'] && !isSandboxFunding(resource.data)) ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
         isAdmin()
       );
       allow list: if (resource.data.isPublic == true && resource.data.moderationStatus == 'approved'
-        && resource.data.fundingGateway in ['none','upi_gateway','razorpay_live']
+        && resource.data.category in ['Tasks','Learn','Partner'] && resource.data.fundingGateway in ['none','razorpay_live']
         && resource.data.fundingStatus in ['not_required','unpaid','verified'])
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
-      allow create: if isVerifiedUser()
+      allow create: if (request.resource.data.category in ['Learn','Partner','Tasks']) ? (
+        isVerifiedUser()
         && isValidId(listingId)
-        && isValidListing(incoming())
-        && hasValidCommissionBreakdown(incoming())
-        && isPaidTaskPublicationAllowed(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().moderationStatus == 'approved'
-        && (!('fundingGateway' in incoming()) || incoming().fundingGateway == 'none')
-        && (!('fundingOrderId' in incoming()) || incoming().fundingOrderId == '')
-        && (!('fundingPaymentId' in incoming()) || incoming().fundingPaymentId == '')
+        && request.resource.data.category in ['Tasks','Learn','Partner']
+        && isValidListing(request.resource.data)
+        && hasValidCommissionBreakdown(request.resource.data)
+        && isPaidTaskPublicationAllowed(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.moderationStatus == 'approved'
+        && (!('fundingGateway' in request.resource.data) || request.resource.data.fundingGateway == 'none')
+        && (!('fundingOrderId' in request.resource.data) || request.resource.data.fundingOrderId == '')
+        && (!('fundingPaymentId' in request.resource.data) || request.resource.data.fundingPaymentId == '')
         && (
           (
-            incoming().category == 'Tasks'
-            && incoming().baseAmountPaise > 0
-            && (!('fundingStatus' in incoming()) || incoming().fundingStatus == 'unpaid')
-            && incoming().isPublic == false
-            && incoming().status in ['draft', 'awaiting_payment']
+            !isServiceOffer(request.resource.data)
+            && request.resource.data.baseAmountPaise > 0
+            && (!('fundingStatus' in request.resource.data) || request.resource.data.fundingStatus == 'unpaid')
+            && request.resource.data.isPublic == false
+            && request.resource.data.status in ['draft', 'awaiting_payment']
           ) || (
-            (incoming().category != 'Tasks' || incoming().baseAmountPaise == 0)
-            && (!('fundingStatus' in incoming()) || incoming().fundingStatus in ['not_required', 'unpaid'])
-            && incoming().status in ['draft', 'awaiting_payment', 'open']
+            (isServiceOffer(request.resource.data) || request.resource.data.baseAmountPaise == 0)
+            && (!('fundingStatus' in request.resource.data) || request.resource.data.fundingStatus in ['not_required', 'unpaid'])
+            && request.resource.data.status in ['draft', 'awaiting_payment', 'open']
           )
         )
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
-        && isValidId(listingId)
-        && isValidListing(incoming())
-        && hasValidCommissionBreakdown(incoming())
-        && isPaidTaskPublicationAllowed(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().ownerId == request.auth.uid
-            && !(existing().status in ['cancelled', 'completed', 'closed'])
-            && incoming().moderationStatus == existing().moderationStatus
-            && !incoming().diff(existing()).affectedKeys().hasAny([
-              'fundingStatus', 'fundingGateway', 'fundingOrderId', 'fundingPaymentId'
-            ])
-            && (
-              (
-                existing().status in ['draft', 'awaiting_payment']
-                && (!('fundingStatus' in existing()) || existing().fundingStatus in ['unpaid', 'not_required'])
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'title', 'description', 'subTag', 'requiredSkills', 'deliverables',
-                  'deadline', 'deliveryMethod', 'baseAmountPaise', 'customerFeePaise',
-                  'providerFeePaise', 'customerTotalPaise', 'providerPayoutPaise',
-                  'platformRevenuePaise', 'priceLabel', 'feeLabel', 'netLabel',
-                  'availability', 'attachments', 'coverFileId', 'campusArea',
-                  'isPublic', 'isPaused', 'status', 'updatedAt'
-                ])
-              ) || (
-                !incoming().diff(existing()).affectedKeys().hasAny([
-                  'baseAmountPaise', 'customerFeePaise', 'providerFeePaise',
-                  'customerTotalPaise', 'providerPayoutPaise', 'platformRevenuePaise'
-                ])
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'title', 'description', 'subTag', 'requiredSkills', 'deliverables',
-                  'deadline', 'deliveryMethod', 'priceLabel', 'feeLabel', 'netLabel',
-                  'availability', 'attachments', 'coverFileId', 'campusArea',
-                  'isPublic', 'isPaused', 'status', 'updatedAt'
-                ])
-              )
-            )
-          )
-        );
-      allow delete: if isVerifiedUser()
-        && isValidId(listingId)
-        && (
-          (existing().ownerId == request.auth.uid && existing().status in ['draft', 'awaiting_payment', 'cancelled']) ||
-          isAdmin()
-        );
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time) : false;
+      function changeListing(old, next) {
+        let diff = next.diff(old).affectedKeys();
+        let draft = old.status in ['draft','awaiting_payment'] && old.get('fundingStatus','not_required') in ['unpaid','not_required'];
+        let editable = ['title','description','subTag','requiredSkills','deliverables','deadline','deliveryMethod','priceLabel','feeLabel','netLabel','availability','attachments','coverFileId','campusArea','isPublic','isPaused','status','updatedAt'];
+        let prices = ['baseAmountPaise','customerFeePaise','providerFeePaise','customerTotalPaise','providerPayoutPaise','platformRevenuePaise'];
+        return next.updatedAt == request.time && next.category == old.category && next.ownerId == old.ownerId
+          && next.createdAt == old.createdAt && next.get('listingMode','request') == old.get('listingMode','request')
+          && !diff.hasAny(['fundingStatus','fundingGateway','fundingOrderId','fundingPaymentId'])
+          && !(old.status == 'in_progress' && next.status == 'open')
+          && ((old.ownerId == request.auth.uid && !(old.status in ['cancelled','completed','closed'])
+            && diff.hasOnly(draft ? editable.concat(prices) : editable)) ||
+            (isAdmin() && diff.hasOnly(['moderationStatus','status','isPublic','isPaused','updatedAt'])))
+          && isPaidTaskPublicationAllowed(next) && hasValidCommissionBreakdown(next) && isValidListing(next);
+      }
+      allow update: if !('trashKey' in resource.data) && isVerifiedUser() && isValidId(listingId) &&
+        (request.resource.data.status == 'in_progress' ?
+          (resource.data.ownerId == request.auth.uid && resource.data.status == 'open'
+           && request.resource.data.isPublic == false && request.resource.data.updatedAt == request.time
+           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','isPublic','updatedAt'])
+           && !exists(/databases/$(database)/documents/transactions/$(listingId))
+           && getAfter(/databases/$(database)/documents/transactions/$(listingId)).data.listingId == listingId)
+          : changeListing(resource.data,request.resource.data));
+      allow delete: if false;
     }
 
     // Applications (applicant, listing owner, admin)
     match /applications/{applicationId} {
       allow get: if isValidId(applicationId) && isSignedIn() && (
-        existing().applicantId == request.auth.uid ||
-        existing().listingOwnerId == request.auth.uid ||
+        resource.data.applicantId == request.auth.uid ||
+        resource.data.listingOwnerId == request.auth.uid ||
         isAdmin()
       );
       allow list: if isSignedIn() && (
@@ -673,160 +627,192 @@ service cloud.firestore {
       );
       allow create: if isVerifiedUser()
         && isValidId(applicationId)
-        && isValidApplication(incoming())
-        && incoming().applicantId == request.auth.uid
-        && incoming().applicantId != incoming().listingOwnerId
-        && incoming().status == 'pending'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/listings/$(incoming().listingId));
+        && isValidApplication(request.resource.data)
+        && request.resource.data.applicantId == request.auth.uid
+        && request.resource.data.applicantId != request.resource.data.listingOwnerId
+        && request.resource.data.listingOwnerId == get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.ownerId
+        && request.resource.data.proposedAmountPaise == get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.baseAmountPaise
+        && get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.status == 'open'
+        && get(/databases/$(database)/documents/listings/$(request.resource.data.listingId)).data.isPublic == true
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/listings/$(request.resource.data.listingId));
       allow update: if isVerifiedUser()
-        && isValidId(applicationId)
-        && isValidApplication(incoming())
-        && incoming().listingId == existing().listingId
-        && incoming().listingOwnerId == existing().listingOwnerId
-        && incoming().applicantId == existing().applicantId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().applicantId == request.auth.uid
-            && existing().status == 'pending'
-            && incoming().status == 'withdrawn'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          ) ||
-          (
-            existing().listingOwnerId == request.auth.uid
-            && existing().status == 'pending'
-            && incoming().status in ['accepted', 'rejected']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          )
-        );
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+        && request.resource.data.updatedAt == request.time && resource.data.status == 'pending'
+        && ((resource.data.applicantId == request.auth.uid && request.resource.data.status == 'withdrawn') ||
+          (resource.data.listingOwnerId == request.auth.uid && (
+            request.resource.data.status == 'rejected' ||
+            (request.resource.data.status == 'accepted'
+              && !exists(/databases/$(database)/documents/transactions/$(request.resource.data.listingId))
+              && getAfter(/databases/$(database)/documents/transactions/$(request.resource.data.listingId)).data.applicationId == applicationId)
+          )));
       allow delete: if isAdmin();
     }
 
     // 16-State Transactions (participants and admins)
+    function validFunding(t,l) {
+      let free = l.baseAmountPaise == 0;
+      return t.category == l.category && t.baseAmountPaise == l.baseAmountPaise
+        && ((t.paymentGateway == 'none' && !('razorpayOrderId' in t) && !('razorpayPaymentId' in t)
+          && (free ? (t.paymentStatus == 'not_required' && t.state == 'In Progress') :
+            (isServiceOffer(l) && t.paymentStatus == 'unpaid' && t.state == 'Awaiting Payment')))
+          || (!free && !isServiceOffer(l) && t.state == 'In Progress'
+            && l.fundingStatus == 'verified' && t.paymentStatus == l.fundingStatus
+            && t.paymentGateway == l.fundingGateway && l.fundingGateway == 'razorpay_live'
+            && t.razorpayOrderId == l.fundingOrderId && t.razorpayPaymentId == l.fundingPaymentId));
+    }
+    function validSelection(t, id, l) {
+      let a = get(/databases/$(database)/documents/applications/$(t.applicationId)).data;
+      return id == t.listingId && l.ownerId == request.auth.uid && l.status == 'open'
+        && l.moderationStatus == 'approved' && l.isPublic && !isSandboxFunding(l)
+        && a.listingId == id && a.listingOwnerId == l.ownerId && a.status == 'pending'
+        && a.proposedAmountPaise == l.baseAmountPaise && a.applicantId != l.ownerId
+        && getAfter(/databases/$(database)/documents/applications/$(t.applicationId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/listings/$(id)).data.status == 'in_progress'
+        && !getAfter(/databases/$(database)/documents/listings/$(id)).data.isPublic
+        && t.customerId == (isServiceOffer(l) ? a.applicantId : l.ownerId)
+        && t.providerId == (isServiceOffer(l) ? l.ownerId : a.applicantId);
+    }
+
     match /transactions/{transactionId} {
       allow get: if isValidId(transactionId) && isSignedIn() && (
-        request.auth.uid in existing().participantIds || isAdmin()
+        request.auth.uid in resource.data.participantIds || isAdmin()
       );
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.participantIds || isAdmin()
       );
-      allow create: if isVerifiedUser()
+      function startTransaction(t) {
+        let l = get(/databases/$(database)/documents/listings/$(transactionId)).data;
+        return t.createdAt == request.time && t.updatedAt == request.time
+          && validSelection(t, transactionId, l) && validFunding(t,l)
+          && hasValidCommissionBreakdown(t) && isValidTransaction(t);
+      }
+      allow create: if isVerifiedUser() && isValidId(transactionId) &&
+        (request.resource.data.participantIds == [request.resource.data.customerId,request.resource.data.providerId]
+          ? startTransaction(request.resource.data) : false);
+      allow update: if (request.resource.data.paymentStatus == resource.data.paymentStatus && request.resource.data.createdAt == resource.data.createdAt) ? (
+        isVerifiedUser()
         && isValidId(transactionId)
-        && isValidTransaction(incoming())
-        && hasValidCommissionBreakdown(incoming())
-        && request.auth.uid in incoming().participantIds
-        && incoming().state in ['Performer Selected', 'Awaiting Payment', 'In Progress']
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && request.resource.data.paymentStatus == resource.data.paymentStatus
+        && request.resource.data.createdAt == resource.data.createdAt
+        && isValidTransaction(request.resource.data)
+        && request.resource.data.listingId == resource.data.listingId
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.providerId == resource.data.providerId
+        && request.resource.data.participantIds == resource.data.participantIds
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentGateway','paymentStatus','razorpayOrderId','razorpayPaymentId','customerTotalPaise','providerPayoutPaise','platformRevenuePaise','baseAmountPaise','customerFeePaise','providerFeePaise'])
+        && (resource.data.paymentStatus != 'unpaid' || request.resource.data.state in ['Awaiting Payment','Cancelled','Disputed'])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
         && (
           isAdmin() ||
           (
-            incoming().paymentGateway == 'none'
-            && incoming().paymentStatus in ['unpaid', 'not_required']
-            && !('razorpayOrderId' in incoming())
-            && !('razorpayPaymentId' in incoming())
-            && (
-              incoming().state != 'In Progress' ||
-              (incoming().category == 'Partner' && incoming().baseAmountPaise == 0 && incoming().customerTotalPaise == 0)
-            )
-          ) ||
-          (
-            incoming().category == 'Tasks'
-            && incoming().baseAmountPaise > 0
-            && incoming().state in ['Performer Selected', 'In Progress']
-            && incoming().paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid']
-            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.ownerId == request.auth.uid
-            && ('fundingStatus' in get(/databases/$(database)/documents/listings/$(incoming().listingId)).data)
-            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingStatus == incoming().paymentStatus
-            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingGateway == incoming().paymentGateway
-            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.baseAmountPaise == incoming().baseAmountPaise
-            && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.customerTotalPaise == incoming().customerTotalPaise
-            && (
-              !('fundingOrderId' in get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) ||
-              incoming().razorpayOrderId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingOrderId
-            )
-            && (
-              !('fundingPaymentId' in get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) ||
-              incoming().razorpayPaymentId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.fundingPaymentId
-            )
-          )
-        );
-      allow update: if isVerifiedUser()
-        && isValidId(transactionId)
-        && isValidTransaction(incoming())
-        && incoming().listingId == existing().listingId
-        && incoming().customerId == existing().customerId
-        && incoming().providerId == existing().providerId
-        && incoming().participantIds == existing().participantIds
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            request.auth.uid in existing().participantIds
-            && !(existing().state in ['Settled', 'Refunded', 'Cancelled'])
-            && !incoming().diff(existing()).affectedKeys().hasAny([
+            request.auth.uid in resource.data.participantIds
+            && !(resource.data.state in ['Settled', 'Refunded', 'Cancelled'])
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
               'paymentGateway', 'razorpayOrderId', 'razorpayPaymentId', 'paymentStatus',
               'baseAmountPaise', 'customerFeePaise', 'providerFeePaise',
               'customerTotalPaise', 'providerPayoutPaise', 'platformRevenuePaise'
             ])
             && (
-              !(incoming().state in ['Payment Verified', 'Refund Processing', 'Refunded']) ||
-              incoming().state == existing().state
+              !(request.resource.data.state in ['Payment Verified', 'Refund Processing', 'Refunded']) ||
+              request.resource.data.state == resource.data.state
             )
             && (
-              !(existing().paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid'] && incoming().state == 'Cancelled')
+              !(resource.data.paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid'] && request.resource.data.state == 'Cancelled')
             )
             && (
-              !(existing().state == 'Awaiting Payment' && incoming().state in ['In Progress', 'Work Submitted', 'Under Review', 'Revision Requested', 'Completed', 'Payout Processing', 'Settled']) ||
-              (existing().paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid', 'not_required'] || existing().customerTotalPaise == 0)
+              !(resource.data.state == 'Awaiting Payment' && request.resource.data.state in ['In Progress', 'Work Submitted', 'Under Review', 'Revision Requested', 'Completed', 'Payout Processing', 'Settled']) ||
+              (resource.data.paymentStatus in ['verified', 'sandbox_paid', 'dev_mock_paid', 'not_required'] || resource.data.customerTotalPaise == 0)
             )
             && (
-              !('cancellationFeePaise' in incoming()) ||
-              (('cancellationFeePaise' in existing()) && incoming().cancellationFeePaise == existing().cancellationFeePaise) ||
+              !('cancellationFeePaise' in request.resource.data) ||
+              (('cancellationFeePaise' in resource.data) && request.resource.data.cancellationFeePaise == resource.data.cancellationFeePaise) ||
               (
-                incoming().cancellationFeePaise == 0
-                && incoming().state == 'Cancelled'
-                && existing().paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'not_required']
+                request.resource.data.cancellationFeePaise == 0
+                && request.resource.data.state == 'Cancelled'
+                && resource.data.paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'not_required']
               )
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly([
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'state', 'workAttachments', 'revisionNotes', 'revisionAttachments',
               'handoverPhotos', 'returnPhotos', 'sessionMaterials',
               'cancellationReason', 'cancellationFeePaise', 'history', 'updatedAt'
             ])
           )
-        );
+        )) : false;
       allow delete: if false;
     }
 
     // 1:1 Conversations & Messages (Master Gate)
     match /conversations/{conversationId} {
+      function validLink(d) {
+        let app = 'applicationId' in d;
+        let ref = app ? getAfter(/databases/$(database)/documents/applications/$(d.applicationId)).data
+                      : get(/databases/$(database)/documents/transactions/$(d.transactionId)).data;
+        return d.listingId == ref.listingId && d.participantIds[0] != d.participantIds[1]
+          && (app ? (conversationId == 'apply_' + d.applicationId && ref.status in ['pending','accepted']
+              && d.participantIds == [ref.listingOwnerId,ref.applicantId])
+             : d.participantIds == ref.participantIds);
+      }
+      function member() {
+        let room = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+        return isVerifiedUser() && request.auth.uid in room.participantIds && room.blockedBy.size()==0;
+      }
+      function fresh(h) {
+        return request.time < h.sentAt + duration.value(7,'d')
+          && (h.seenAt == null || request.time < h.seenAt + duration.value(24,'h'));
+      }
+      function header(id) {
+        return get(/databases/$(database)/documents/conversations/$(conversationId)/receipts/$(id)).data;
+      }
+      match /receipts/{id} {
+        allow read: if member();
+        allow create: if member() && request.resource.data.keys().hasOnly(['sender','sentAt','seenAt'])
+          && request.resource.data.sender == request.auth.uid && request.resource.data.sentAt == request.time
+          && request.resource.data.seenAt == null
+          && existsAfter(/databases/$(database)/documents/conversations/$(conversationId)/contents/$(id));
+        allow update: if member() && fresh(resource.data) && resource.data.seenAt==null
+          && resource.data.sender != request.auth.uid && request.resource.data.seenAt==request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenAt']);
+        allow delete: if member() && !fresh(resource.data)
+          && !existsAfter(/databases/$(database)/documents/conversations/$(conversationId)/contents/$(id));
+      }
+      match /contents/{id} {
+        allow get: if member() && fresh(header(id));
+        allow create: if member() && !exists(/databases/$(database)/documents/conversations/$(conversationId)/receipts/$(id))
+          && getAfter(/databases/$(database)/documents/conversations/$(conversationId)/receipts/$(id)).data.sender == request.auth.uid
+          && request.resource.data.keys().hasOnly(['text','name','bytes'])
+          && request.resource.data.text is string && request.resource.data.text.size() <= 1500
+          && request.resource.data.name is string && request.resource.data.name.size() <= 130
+          && ((request.resource.data.bytes == null && request.resource.data.text.size()>0)
+            || (request.resource.data.bytes is bytes && request.resource.data.bytes.size() <= 716800));
+        allow delete: if member() && !fresh(header(id));
+      }
       allow get: if isValidId(conversationId) && isSignedIn() && (
-        request.auth.uid in existing().participantIds || isAdmin()
+        request.auth.uid in resource.data.participantIds || isAdmin()
       );
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.participantIds || isAdmin()
       );
       allow create: if isVerifiedUser()
         && isValidId(conversationId)
-        && isValidConversation(incoming())
-        && request.auth.uid in incoming().participantIds
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidConversation(request.resource.data)
+        && request.resource.data.lastMessageText == 'Conversation opened' && validLink(request.resource.data)
+        && request.auth.uid in request.resource.data.participantIds
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(conversationId)
-        && isValidConversation(incoming())
-        && request.auth.uid in existing().participantIds
-        && incoming().participantIds == existing().participantIds
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'blockedBy', 'updatedAt']);
+        && isValidConversation(request.resource.data)
+        && request.auth.uid in resource.data.participantIds
+        && request.resource.data.participantIds == resource.data.participantIds
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['blockedBy', 'updatedAt'])
+        && request.resource.data.blockedBy.removeAll([request.auth.uid]) == resource.data.blockedBy.removeAll([request.auth.uid]);
       allow delete: if false;
 
       match /messages/{messageId} {
@@ -838,12 +824,7 @@ service cloud.firestore {
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds ||
           isAdmin()
         );
-        allow create: if isVerifiedUser()
-          && isValidId(conversationId) && isValidId(messageId)
-          && isValidChatMessage(incoming())
-          && incoming().senderId == request.auth.uid
-          && incoming().createdAt == request.time
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow create: if false;
         allow update, delete: if false;
       }
     }
@@ -851,35 +832,35 @@ service cloud.firestore {
     // Private Disputes
     match /disputes/{disputeId} {
       allow get: if isValidId(disputeId) && isSignedIn() && (
-        request.auth.uid in existing().participantIds || isAdmin()
+        request.auth.uid in resource.data.participantIds || isAdmin()
       );
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.participantIds || isAdmin()
       );
       allow create: if isVerifiedUser()
         && isValidId(disputeId)
-        && isValidDispute(incoming())
-        && incoming().raisedById == request.auth.uid
-        && request.auth.uid in incoming().participantIds
-        && incoming().status == 'open'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/transactions/$(incoming().transactionId));
+        && isValidDispute(request.resource.data)
+        && request.resource.data.raisedById == request.auth.uid
+        && request.auth.uid in request.resource.data.participantIds
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/transactions/$(request.resource.data.transactionId));
       allow update: if isVerifiedUser()
         && isValidId(disputeId)
-        && isValidDispute(incoming())
-        && incoming().transactionId == existing().transactionId
-        && incoming().raisedById == existing().raisedById
-        && incoming().participantIds == existing().participantIds
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isValidDispute(request.resource.data)
+        && request.resource.data.transactionId == resource.data.transactionId
+        && request.resource.data.raisedById == resource.data.raisedById
+        && request.resource.data.participantIds == resource.data.participantIds
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
         && (
           isAdmin() ||
           (
-            request.auth.uid in existing().participantIds
-            && existing().status in ['open', 'under_review']
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['evidenceAttachments', 'description', 'updatedAt'])
+            request.auth.uid in resource.data.participantIds
+            && resource.data.status in ['open', 'under_review']
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['evidenceAttachments', 'description', 'updatedAt'])
           )
         );
       allow delete: if false;
@@ -888,38 +869,57 @@ service cloud.firestore {
     // Safety & Copyright Reports
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && isSignedIn() && (
-        existing().reporterId == request.auth.uid || isAdmin()
+        resource.data.reporterId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.reporterId == request.auth.uid || isAdmin()
       );
       allow create: if isVerifiedUser()
         && isValidId(reportId)
-        && isValidReport(incoming())
-        && incoming().reporterId == request.auth.uid
-        && incoming().status == 'open'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidReport(request.resource.data)
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if isAdmin()
         && isValidId(reportId)
-        && isValidReport(incoming())
-        && incoming().reporterId == existing().reporterId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && isValidReport(request.resource.data)
+        && request.resource.data.reporterId == resource.data.reporterId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
 
     // OUTS11 Ads Campaigns (requires moderation approval AND payment before public display; sandbox ads isolated)
+    // Internal notices have no payment privileges and never become paid campaigns.
+    match /officialAds/{id} {
+      allow read: if resource.data.status == 'active' || isAdmin();
+      allow create: if isAdmin() && isValidId(id)
+        && request.resource.data.keys().hasOnly(['ownerId','businessName','title','offerText','destinationUrl','mediaAttachments','status','createdAt','updatedAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.businessName == 'OUTS11'
+        && request.resource.data.title is string && request.resource.data.title.size() <= 100
+        && request.resource.data.offerText is string && request.resource.data.offerText.size() <= 260
+        && (request.resource.data.destinationUrl == '' || request.resource.data.destinationUrl.matches('https://[^ ]+'))
+        && isValidAttachmentList(request.resource.data.mediaAttachments,1)
+        && request.resource.data.mediaAttachments.size() == 1
+        && request.resource.data.mediaAttachments[0].kind in ['image','video']
+        && request.resource.data.mediaAttachments[0].fileId.matches('^[a-zA-Z0-9_-]+$')
+        && request.resource.data.mediaAttachments[0].url == '/api/uploads/' + request.resource.data.mediaAttachments[0].fileId
+        && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+      allow update, delete: if false;
+    }
     match /adCampaigns/{campaignId} {
       allow get: if isValidId(campaignId) && (
         (
-          existing().moderationStatus == 'approved'
-          && existing().status == 'active'
-          && ('paymentStatus' in existing())
-          && existing().paymentStatus == 'verified'
-          && !isSandboxAd(existing())
+          resource.data.moderationStatus == 'approved'
+          && resource.data.status == 'active'
+          && ('paymentStatus' in resource.data)
+          && resource.data.paymentStatus == 'verified'
+          && resource.data.paymentMode == 'razorpay_live' && !isSandboxAd(resource.data)
         ) ||
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
         isAdmin()
       );
       allow list: if (
@@ -927,101 +927,108 @@ service cloud.firestore {
           && resource.data.status == 'active'
           && ('paymentStatus' in resource.data)
           && resource.data.paymentStatus == 'verified'
-          && resource.data.paymentMode in ['upi_gateway','razorpay_live']
+          && resource.data.paymentMode == 'razorpay_live'
         )
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
       allow create: if isVerifiedUser()
         && isValidId(campaignId)
-        && isValidAdCampaign(incoming())
-        && incoming().ownerId == request.auth.uid
-        && (!('paymentMode' in incoming()) || incoming().paymentMode == 'none')
-        && (!('paymentStatus' in incoming()) || incoming().paymentStatus == 'unpaid')
-        && incoming().moderationStatus == 'pending'
-        && incoming().status == 'pending_review'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
+        && request.resource.data.aspectRatio == '4:1'
+        && request.resource.data.mediaAttachments.size() == 1
+        && request.resource.data.mediaAttachments[0].kind in ['image','video']
+        && request.resource.data.mediaAttachments[0].fileId.matches('^[a-zA-Z0-9_-]+$')
+        && request.resource.data.mediaAttachments[0].url == '/api/uploads/' + request.resource.data.mediaAttachments[0].fileId
+        && isValidAdCampaign(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && (!('paymentMode' in request.resource.data) || request.resource.data.paymentMode == 'none')
+        && (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus == 'unpaid')
+        && request.resource.data.moderationStatus == 'pending'
+        && request.resource.data.status == 'pending_review'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if !('trashKey' in resource.data) && isVerifiedUser()
         && isValidId(campaignId)
-        && isValidAdCampaign(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (!isSandboxAd(incoming()) || incoming().paymentStatus != 'verified')
+        && isValidAdCampaign(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentMode','paymentStatus','days','baseAmountPaise','gstPaise','totalPaise','dailyBudgetInr'])
+        && (request.resource.data.status != 'active' || (
+          request.resource.data.moderationStatus == 'approved' && request.resource.data.paymentStatus == 'verified' &&
+          request.resource.data.paymentMode in ['razorpay_live','upi_gateway']))
+        && (!isSandboxAd(request.resource.data) || request.resource.data.paymentStatus != 'verified')
         && (
           isAdmin() ||
           (
-            existing().ownerId == request.auth.uid
-            && existing().moderationStatus == 'approved'
-            && ('paymentStatus' in existing())
-            && existing().paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
-            && incoming().moderationStatus == existing().moderationStatus
-            && incoming().status in ['active', 'paused']
-            && !incoming().diff(existing()).affectedKeys().hasAny(['paymentMode', 'paymentStatus'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            resource.data.ownerId == request.auth.uid
+            && resource.data.moderationStatus == 'approved'
+            && ('paymentStatus' in resource.data)
+            && resource.data.paymentStatus in ['verified', 'dev_mock_paid', 'sandbox_paid']
+            && request.resource.data.moderationStatus == resource.data.moderationStatus
+            && request.resource.data.status in ['active', 'paused']
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentMode', 'paymentStatus'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
-      allow delete: if isVerifiedUser()
-        && isValidId(campaignId)
-        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if false;
     }
 
     // User Feedback
     match /feedback/{feedbackId} {
       allow get: if isValidId(feedbackId) && isSignedIn() && (
-        existing().userId == request.auth.uid || isAdmin()
+        resource.data.userId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid || isAdmin()
       );
       allow create: if isVerifiedUser()
         && isValidId(feedbackId)
-        && isValidFeedback(incoming())
-        && incoming().userId == request.auth.uid
-        && incoming().status == 'new'
-        && incoming().createdAt == request.time;
+        && isValidFeedback(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time;
       allow update: if isAdmin()
         && isValidId(feedbackId)
-        && isValidFeedback(incoming())
-        && incoming().userId == existing().userId
-        && incoming().createdAt == existing().createdAt;
+        && isValidFeedback(request.resource.data)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if false;
     }
 
     // Persistent Media Asset Metadata
     match /mediaAssets/{fileId} {
       allow get: if isValidId(fileId) && (
-        (existing().visibility == 'public' && existing().moderationStatus == 'clean' && existing().status != 'deleted') ||
-        (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().authorizedUserIds)) ||
+        (resource.data.visibility == 'public' && resource.data.moderationStatus == 'clean' && resource.data.status != 'deleted') ||
+        (isSignedIn() && (resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.authorizedUserIds)) ||
         isAdmin()
       );
       allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isAdmin();
       allow create: if isVerifiedUser()
         && isValidId(fileId)
-        && isValidMediaAsset(incoming())
-        && incoming().fileId == fileId
-        && incoming().ownerId == request.auth.uid
-        && incoming().moderationStatus == 'clean'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidMediaAsset(request.resource.data)
+        && request.resource.data.fileId == fileId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.moderationStatus == 'clean'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(fileId)
-        && isValidMediaAsset(incoming())
-        && incoming().fileId == existing().fileId
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isValidMediaAsset(request.resource.data)
+        && request.resource.data.fileId == resource.data.fileId
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
         && (
           isAdmin() ||
           (
-            existing().ownerId == request.auth.uid
-            && incoming().moderationStatus == existing().moderationStatus
-            && incoming().diff(existing()).affectedKeys().hasOnly(['authorizedUserIds', 'status', 'contextId', 'updatedAt'])
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.moderationStatus == resource.data.moderationStatus
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authorizedUserIds', 'status', 'contextId', 'updatedAt'])
           )
         );
       allow delete: if isVerifiedUser()
         && isValidId(fileId)
-        && (existing().ownerId == request.auth.uid || isAdmin());
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
 
       match /chunks/{chunkId} {
         allow get: if isValidId(fileId) && isValidId(chunkId) && (
@@ -1042,8 +1049,8 @@ service cloud.firestore {
         allow create: if isVerifiedUser()
           && isValidId(fileId)
           && isValidId(chunkId)
-          && isValidMediaChunk(incoming())
-          && incoming().ownerId == request.auth.uid
+          && isValidMediaChunk(request.resource.data)
+          && request.resource.data.ownerId == request.auth.uid
           && get(/databases/$(database)/documents/mediaAssets/$(fileId)).data.ownerId == request.auth.uid;
         allow update: if false;
         allow delete: if isVerifiedUser()
@@ -1062,35 +1069,35 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isAdmin()
         && isValidId(logId)
-        && isValidAuditLog(incoming())
-        && incoming().actorId == request.auth.uid
-        && incoming().createdAt == request.time;
+        && isValidAuditLog(request.resource.data)
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
     }
 
     // Legacy Student Activities (retained for backwards compatibility)
     match /activities/{activityId} {
-      allow get: if isValidId(activityId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(activityId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isVerifiedUser()
         && isValidId(activityId)
-        && isValidActivity(incoming())
-        && incoming().status in ['active', 'completed', 'cancelled']
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidActivity(request.resource.data)
+        && request.resource.data.status in ['active', 'completed', 'cancelled']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(activityId)
-        && isValidActivity(incoming())
-        && existing().userId == request.auth.uid
-        && existing().status == 'active'
-        && incoming().userId == existing().userId
-        && incoming().listingId == existing().listingId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+        && isValidActivity(request.resource.data)
+        && resource.data.userId == request.auth.uid
+        && resource.data.status == 'active'
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.listingId == resource.data.listingId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
       allow delete: if isVerifiedUser()
         && isValidId(activityId)
-        && existing().userId == request.auth.uid;
+        && resource.data.userId == request.auth.uid;
     }
 
     // OUTS11 support. Insert inside match /databases/{database}/documents.

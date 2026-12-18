@@ -37,7 +37,8 @@ export function getSigningSecret(): string {
     (rawEnv.startsWith("'") && rawEnv.endsWith("'") && rawEnv.length >= 2)
       ? rawEnv.slice(1, -1).trim()
       : rawEnv;
-  if (fromEnv) return fromEnv;
+  if (fromEnv.length >= 32) return fromEnv;
+  if (process.env.NODE_ENV === 'production') throw new Error('Signing secret unavailable');
 
   if (globalThis.__outs11SigningSecret) {
     return globalThis.__outs11SigningSecret;
@@ -85,10 +86,15 @@ export async function verifyBearerFirebaseUser(
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
       issuer: `https://securetoken.google.com/${projectId}`,
       audience: projectId,
+      algorithms: ['RS256'],
+      requiredClaims: ['exp', 'iat', 'auth_time', 'sub'],
     });
 
     const uid = typeof payload.sub === 'string' ? payload.sub : '';
-    if (!uid) return null;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (typeof payload.iat !== 'number' || payload.iat > now + 60 ||
+        typeof payload.auth_time !== 'number' || payload.auth_time > now + 60) return null;
 
     const email = typeof payload.email === 'string' ? payload.email : '';
     const emailVerified = payload.email_verified === true;
@@ -96,7 +102,7 @@ export async function verifyBearerFirebaseUser(
     const isAdmin = emailVerified && email.toLowerCase() === ADMIN_EMAIL;
 
     return {
-      uid: uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128),
+      uid,
       email,
       emailVerified,
       name,
@@ -509,6 +515,7 @@ export async function queryFirestoreCollectionAsServer(params: {
 }
 
 export interface FirestoreServerTransactionContext {
+  remove: (docPath: string, updateTime: string) => void;
   get: (docPath: string) => Promise<ServerDocSnapshot>;
   create: (
     docPath: string,
@@ -649,6 +656,10 @@ export async function runFirestoreServerTransaction<T>(
       };
 
       const txCtx: FirestoreServerTransactionContext = {
+        remove(path, updateTime) {
+          if (!/^(listings|adCampaigns|officialAds)\/[a-zA-Z0-9_-]{1,128}$/.test(path) || !updateTime) throw Error('Invalid trash path');
+          stagedWrites.push({delete: dbPrefix+'/'+path, currentDocument:{updateTime}});
+        },
         async get(docPath: string): Promise<ServerDocSnapshot> {
           const safePath = docPath.replace(/^\/+|\/+$/g, '');
           const parts = safePath.split('/');

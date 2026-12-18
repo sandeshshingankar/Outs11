@@ -1,3 +1,5 @@
+import { boundedBody } from '@/lib/request-guard';
+import { allowBurst } from '@/lib/burst';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
@@ -26,7 +28,7 @@ import {
 const VALID_MODULES = new Set<MediaModule>([
   'tasks',
   'learn',
-  'rent',
+  
   'partner',
   'ads',
   'chat',
@@ -50,12 +52,21 @@ export async function POST(req: NextRequest) {
       { status: 401 }
     );
   }
+  if (!allowBurst(user.uid, 'uploads', 12)) {
+    return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many requests. Wait one minute and check status before retrying.' },
+      { status: 429, headers: { 'Retry-After': '60' } });
+  }
 
   try {
-    const formData = await req.formData();
+    const data = await boundedBody(req, Math.max(...Object.values(UPLOAD_LIMITS_BYTES)) + 65536);
+    if (data instanceof Response) return data;
+    const formData = await new Response(data, {headers: {'content-type': req.headers.get('content-type') || ''}}).formData();
     const file = formData.get('file');
     const modRaw = String(formData.get('module') || 'tasks').toLowerCase() as MediaModule;
-    const mod: MediaModule = VALID_MODULES.has(modRaw) ? modRaw : 'tasks';
+    if (!VALID_MODULES.has(modRaw)) {
+      return NextResponse.json({ error: 'INVALID_MODULE' }, { status: 400 });
+    }
+    const mod = modRaw;
     const rightsConfirmed = String(formData.get('rightsConfirmed') || '') === 'true';
     const requestedVis = String(formData.get('visibility') || 'public');
     const contextId = String(formData.get('contextId') || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
@@ -225,7 +236,7 @@ export async function POST(req: NextRequest) {
     }
 
     const storageFileName = `${fileId}${ext}`;
-    const extraAuthorized = authorizedRaw
+    const extraAuthorized = mod === 'verification' ? [] : authorizedRaw
       .split(',')
       .map((s) => s.trim().replace(/[^a-zA-Z0-9_\-]/g, ''))
       .filter(Boolean);

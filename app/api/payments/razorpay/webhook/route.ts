@@ -1,3 +1,4 @@
+import { boundedBody } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { cleanEnvSecret } from '@/lib/payment-config';
 import {
@@ -22,7 +23,17 @@ export async function POST(req: NextRequest) {
 
   const signature = (req.headers.get('x-razorpay-signature') || '').trim();
   const eventId = (req.headers.get('x-razorpay-event-id') || '').trim();
-  const rawBody = await req.text();
+  if (!/^[a-f0-9]{64}$/i.test(signature)) {
+    return NextResponse.json({ error: 'INVALID_WEBHOOK_SIGNATURE' }, { status: 400 });
+  }
+  const payloadBytes = await boundedBody(req, 1024 * 1024);
+  if (payloadBytes instanceof Response) return payloadBytes;
+  let rawBody: string;
+  try {
+    rawBody = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(await payloadBytes.arrayBuffer());
+  } catch {
+    return NextResponse.json({ error: 'INVALID_ENCODING' }, { status: 400 });
+  }
 
   if (!verifyRazorpayWebhookSignature({ signature, rawBody, webhookSecret })) {
     return NextResponse.json(

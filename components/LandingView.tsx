@@ -9,7 +9,6 @@ import {
   Wrench,
   BookOpen,
   Presentation,
-  Camera,
   Users,
   X,
   CheckCircle2,
@@ -81,17 +80,6 @@ const INTENT_ITEMS: {
     icon: Presentation,
   },
   {
-    key: 'rent',
-    title: 'Rent or list gear.',
-    desc: "Need it for a day? Don't buy it.",
-    cta: 'Rent or list an item →',
-    cardClass: 'bg-brand-midnight text-on-brand-midnight',
-    iconBoxClass: 'bg-brand-orange text-on-brand-orange',
-    descClass: 'text-brand-lavender',
-    ctaClass: 'text-brand-orange',
-    icon: Camera,
-  },
-  {
     key: 'partner',
     title: 'Find my people.',
     desc: 'Hackathons, clubs & campus meetups.',
@@ -128,18 +116,6 @@ const DISCOVER_EXAMPLES = [
     avail: 'Slots this week • Library or Online',
     image: STITCH_IMAGES.tasksCoding,
     alt: 'Student practicing Python coding on laptop',
-  },
-  {
-    id: 'ex3',
-    category: 'Electronics',
-    module: 'Rent',
-    title: 'DSLR + Tripod',
-    price: '₹250/d',
-    fee: '₹0 hidden fees',
-    net: '₹250/day',
-    avail: 'Available Fri–Sun • Main Gate',
-    image: STITCH_IMAGES.rentGear,
-    alt: 'DSLR camera, lens, and tripod rental kit',
   },
   {
     id: 'ex4',
@@ -236,7 +212,7 @@ export function LandingView() {
           <div className="max-w-[1280px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
             <div className="lg:col-span-6 flex flex-col gap-5 md:gap-6">
               <span className="inline-flex items-center gap-2 px-3.5 md:px-4 py-1.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold uppercase tracking-wider w-fit border-2 border-light-outline">
-                <span>Earn. Learn. Rent. Connect. Repeat.</span>
+                <span>Earn. Learn. Connect. Repeat.</span>
               </span>
 
               <h1 className="font-display text-[32px] sm:text-[44px] leading-[1.14] tracking-[-0.02em] font-extrabold text-light-on-surface text-balance">
@@ -248,7 +224,7 @@ export function LandingView() {
 
               <p className="text-[15px] md:text-base leading-relaxed font-medium text-light-on-surface-variant max-w-xl text-pretty">
                 Your college has more to offer than just a degree. Discover campus gigs,
-                learn from fellow students, rent gear for a day, and meet your crew.
+                learn from fellow students, and meet your crew.
               </p>
 
               <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 md:gap-4 pt-1">
@@ -319,10 +295,10 @@ export function LandingView() {
                 </div>
                 <div className="bg-brand-orange text-on-brand-orange rounded-2xl p-4 border-2 border-light-outline flex items-center justify-between gap-2">
                   <div>
-                    <span className="text-xs font-bold uppercase">Example • Rent</span>
-                    <p className="text-base font-bold">Rent a Camera</p>
+                    <span className="text-xs font-bold uppercase">Example • Partner</span>
+                    <p className="text-base font-bold">Find a teammate</p>
                   </div>
-                  <span className="font-mono text-sm font-bold tabular-nums">₹250/d</span>
+                  <span className="font-mono text-sm font-bold tabular-nums">Free</span>
                 </div>
                 <div className="relative rounded-3xl overflow-hidden border-2 border-light-outline bg-light-surface-container">
                   <CampusImage
@@ -457,14 +433,14 @@ export function LandingView() {
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
               <div>
                 <span className="text-xs font-bold text-brand-orange uppercase tracking-wider">
-                  Five Modules. One Campus.
+                  Four Modules. One Campus.
                 </span>
                 <h2 className="font-headline text-2xl md:text-[32px] font-bold mt-1">
                   One campus. Endless opportunities.
                 </h2>
               </div>
               <span className="text-sm font-medium text-dark-on-surface-variant">
-                Tasks, Learn, Partner, Rent &amp; Ads unified in one account.
+                Tasks, Learn, Partner, &amp; Ads unified in one account.
               </span>
             </div>
 
@@ -504,7 +480,7 @@ export function LandingView() {
               </div>
 
               {/* Partner */}
-              <div className="lg:col-span-4 rounded-3xl bg-light-surface-container text-light-on-surface p-6 flex flex-col justify-between gap-4">
+              <div className="lg:col-span-6 rounded-3xl bg-light-surface-container text-light-on-surface p-6 flex flex-col justify-between gap-4">
                 <div>
                   <span className="font-bold text-xs uppercase text-brand-purple-deep">
                     OUTS11 Partner
@@ -520,39 +496,8 @@ export function LandingView() {
                 />
               </div>
 
-              {/* Rent (with BOTH Rent an Item & List Your Item) */}
-              <div className="lg:col-span-4 rounded-3xl bg-brand-lavender text-on-brand-lavender p-6 flex flex-col justify-between gap-4">
-                <div>
-                  <span className="font-bold text-xs uppercase text-brand-purple-deep">
-                    OUTS11 Rent • Pilot
-                  </span>
-                  <h3 className="font-headline text-xl md:text-[22px] font-bold mt-2 leading-snug">
-                    Need it for a day? Don&apos;t buy it.
-                  </h3>
-                </div>
-                <CampusImage
-                  src={STITCH_IMAGES.podcastAudioKit}
-                  alt="Studio podcast mic, headphones, ring light, and calculator gear for rent"
-                  className="w-full h-36 rounded-xl"
-                />
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <Link
-                    href="/dashboard?module=Rent"
-                    className="px-3.5 py-2 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs hover:bg-brand-purple-deep transition-colors whitespace-nowrap"
-                  >
-                    Rent an Item
-                  </Link>
-                  <Link
-                    href="/dashboard?create=Rent"
-                    className="px-3.5 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface font-bold text-xs hover:border-brand-purple transition-colors whitespace-nowrap"
-                  >
-                    List Your Item
-                  </Link>
-                </div>
-              </div>
-
               {/* Ads */}
-              <div className="lg:col-span-4 rounded-3xl bg-dark-surface-container border border-dark-outline text-dark-on-surface p-6 flex flex-col justify-between gap-4">
+              <div className="lg:col-span-6 rounded-3xl bg-dark-surface-container border border-dark-outline text-dark-on-surface p-6 flex flex-col justify-between gap-4">
                 <div>
                   <span className="font-bold text-xs uppercase text-brand-orange">
                     OUTS11 Ads • Sponsored
@@ -639,7 +584,7 @@ export function LandingView() {
               </span>
               <h3 className="text-lg font-bold mt-1">Pick what you need</h3>
               <p className="text-sm font-medium text-light-on-surface-variant mt-1">
-                Browse tasks, tutors, gear, or partners across your campus.
+                Browse tasks, tutors, or partners across your campus.
               </p>
             </div>
             <div className="p-5 rounded-2xl bg-light-surface-container border-2 border-light-outline">

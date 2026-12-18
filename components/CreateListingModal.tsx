@@ -20,13 +20,11 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import {
-  getFriendlyFirestoreMessage,
   handleFirestoreError,
   OperationType,
 } from '@/lib/firestore-errors';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { MediaUploader } from '@/components/MediaUploader';
-import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 import {
   calculateCommissionQuote,
   formatInrFromPaise,
@@ -50,11 +48,12 @@ export type CreateActionMode =
   | 'post_task'
   | 'offer_tutoring'
   | 'request_learn'
-  | 'list_rent'
-  | 'request_rent'
+  | 'offer_skills'
   | 'find_partner';
 
 interface CreateListingModalProps {
+  adminFree?: boolean;
+  draftText?: string;
   open: boolean;
   initialMode?: CreateActionMode;
   editItem?: OpportunityItem | null;
@@ -66,19 +65,19 @@ const CTA_BY_MODE: Record<CreateActionMode, string> = {
   post_task: 'Apply',
   offer_tutoring: 'Book Session',
   request_learn: 'Offer to Tutor',
-  list_rent: 'Rent Item',
-  request_rent: 'Offer Item',
   find_partner: 'Join Team',
+  offer_skills: 'Request Service',
 };
 
 export function CreateListingModal({
   open,
   initialMode = 'post_task',
+  adminFree=false, draftText='',
   editItem,
   onClose,
   onPublished,
 }: CreateListingModalProps) {
-  const { user, firstName, signInGoogle } = useFirebase();
+  const { user, firstName, signInGoogle, isAdmin } = useFirebase();
 
   const [mode, setMode] = useState<CreateActionMode>(initialMode);
   const [view, setView] = useState<'form' | 'checkout'>('form');
@@ -137,7 +136,7 @@ export function CreateListingModal({
         onPublished(
           {
             ...pendingListing,
-            badgeLabel: rec.data.isTestMode ? 'Test Mode • Tasks' : 'Campus • Tasks',
+            badgeLabel: rec.data.isTestMode ? 'Test Mode • ' + pendingListing.cat : 'Campus • ' + pendingListing.cat,
             status: 'open',
             isPublic: !rec.data.isTestMode,
             fundingStatus: rec.data.fundingStatus,
@@ -183,12 +182,8 @@ export function CreateListingModal({
             ? editItem.listingMode === 'request'
               ? 'request_learn'
               : 'offer_tutoring'
-            : editItem.cat === 'Rent'
-              ? editItem.listingMode === 'request'
-                ? 'request_rent'
-                : 'list_rent'
               : editItem.cat === 'Partner'
-                ? 'find_partner'
+                ? editItem.listingMode === 'offer' ? 'offer_skills' : 'find_partner'
                 : 'post_task';
         setMode(derivedMode);
         setTitle(editItem.title);
@@ -203,18 +198,16 @@ export function CreateListingModal({
         setCoverFileId(editItem.coverFileId || '');
       } else {
         setMode(initialMode);
-        setTitle('');
-        setDescription('');
+        setTitle(draftText.slice(0,70));
+        setDescription(draftText);
         setBudgetInr(
           initialMode === 'post_task'
             ? '1000'
             : initialMode === 'offer_tutoring' || initialMode === 'request_learn'
               ? '250'
-              : initialMode === 'list_rent' || initialMode === 'request_rent'
-                ? '300'
                 : '0'
         );
-        setIsFreeCollab(initialMode === 'find_partner');
+        setIsFreeCollab(initialMode === 'find_partner' || initialMode === 'offer_skills');
         setIsFreeLearn(false);
         setDeadline('In 3 days');
         setAvailability('');
@@ -259,23 +252,21 @@ export function CreateListingModal({
     return () => {
       active = false;
     };
-  }, [open, initialMode, editItem]);
+  }, [open, initialMode, editItem, draftText]);
 
   if (!open) return null;
 
   const activeCategory: ModuleCategory =
     mode === 'offer_tutoring' || mode === 'request_learn'
       ? 'Learn'
-      : mode === 'list_rent' || mode === 'request_rent'
-        ? 'Rent'
-        : mode === 'find_partner'
+        : mode === 'find_partner' || mode === 'offer_skills'
           ? 'Partner'
           : 'Tasks';
 
   const listingMode: 'offer' | 'request' =
-    mode === 'offer_tutoring' || mode === 'list_rent' ? 'offer' : 'request';
+    mode === 'offer_tutoring' || mode === 'offer_skills' ? 'offer' : 'request';
 
-  const isFree =
+  const isFree = (adminFree && isAdmin && !editItem) ||
     (activeCategory === 'Partner' && isFreeCollab) ||
     (activeCategory === 'Learn' && isFreeLearn);
 
@@ -289,10 +280,10 @@ export function CreateListingModal({
   });
 
   const priceUnit =
-    activeCategory === 'Learn' ? '/hr' : activeCategory === 'Rent' ? '/day' : '';
+    activeCategory === 'Learn' ? '/hr' : mode === 'offer_skills' ? ' per job' : '';
 
   const requiresPrePublicationPayment =
-    activeCategory === 'Tasks' &&
+    listingMode === 'request' &&
     quote.baseAmountPaise > 0 &&
     editItem?.fundingStatus !== 'verified' &&
     editItem?.fundingStatus !== 'sandbox_paid' &&
@@ -309,9 +300,6 @@ export function CreateListingModal({
       setMode('offer_tutoring');
       setBudgetInr('250');
       setIsFreeLearn(false);
-    } else if (cat === 'Rent') {
-      setMode('list_rent');
-      setBudgetInr('300');
     } else {
       setMode('find_partner');
       setIsFreeCollab(true);
@@ -325,6 +313,10 @@ export function CreateListingModal({
       setErrorMsg('Please enter a title.');
       return false;
     }
+    if (mode === 'offer_skills' && description.trim().length < 10) {
+      setErrorMsg('Describe the work you can deliver and what your price includes.');
+      return false;
+    }
     if (!isFree && effectiveBasePaise < 1000) {
       setErrorMsg('Minimum paid amount is ₹10.');
       return false;
@@ -333,13 +325,6 @@ export function CreateListingModal({
     if (!compliance.allowed) {
       setErrorMsg(compliance.reason || 'This listing is not allowed on OUTS11.');
       return false;
-    }
-    if (mode === 'list_rent') {
-      const realPhotos = attachments.filter((a) => a.kind === 'image');
-      if (realPhotos.length < 1) {
-        setErrorMsg('Please upload at least 1 real photo of your item.');
-        return false;
-      }
     }
     return true;
   };
@@ -377,7 +362,8 @@ export function CreateListingModal({
       const resJson = (await res.json()) as { quote?: typeof quote };
       if (resJson.quote) finalQuote = resJson.quote;
     } catch {
-      // Deterministic fallback matches server integer paise math
+      setErrorMsg('Price verification unavailable. Please try again.');
+      return null;
     }
 
     const priceLabel = finalQuote.isFree
@@ -412,7 +398,7 @@ export function CreateListingModal({
       editItem?.fundingStatus === 'dev_mock_paid';
     const fundingStatus = alreadyFunded
       ? editItem!.fundingStatus!
-      : activeCategory === 'Tasks' && finalQuote.baseAmountPaise > 0
+      : listingMode === 'request' && finalQuote.baseAmountPaise > 0
         ? 'unpaid'
         : 'not_required';
     const fundingGateway = alreadyFunded ? editItem!.fundingGateway || 'dev_mock' : 'none';
@@ -556,7 +542,7 @@ export function CreateListingModal({
       onPublished(
         {
           ...targetListing,
-          badgeLabel: outcome.data.isTestMode ? 'Test Mode • Tasks' : 'Campus • Tasks',
+          badgeLabel: outcome.data.isTestMode ? 'Test Mode • ' + targetListing.cat : 'Campus • ' + targetListing.cat,
           status: 'open',
           isPublic: !outcome.data.isTestMode,
           fundingStatus: outcome.data.fundingStatus,
@@ -671,59 +657,6 @@ export function CreateListingModal({
     }
   };
 
-  const handleUpiListingPaid = async (result: UpiPaymentSuccessResult) => {
-    if (!pendingListing || !user) return;
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const paymentRef = (result.utr || result.txnId || result.orderId).slice(0, 128);
-      await updateDoc(doc(db, 'listings', pendingListing.id), {
-        status: 'open',
-        isPublic: true,
-        fundingStatus: result.fundingStatus,
-        fundingGateway: result.fundingGateway,
-        fundingOrderId: result.orderId.slice(0, 128),
-        fundingPaymentId: paymentRef,
-        updatedAt: serverTimestamp(),
-      });
-
-      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
-      await addDoc(collection(db, 'activities'), {
-        userId: uid,
-        listingId: pendingListing.id,
-        title: pendingListing.title.slice(0, 120),
-        category: pendingListing.cat,
-        priceLabel: (pendingListing.price || '₹0').slice(0, 30),
-        netLabel: (pendingListing.net || pendingListing.price || '₹0').slice(0, 30),
-        actionType: 'task_published',
-        status: 'active',
-        note: `Funded via ${result.fundingGateway} (${result.orderId})`.slice(0, 300),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-
-      onPublished(
-        {
-          ...pendingListing,
-          badgeLabel: 'Campus • Tasks',
-          status: 'open',
-          isPublic: true,
-          fundingStatus: result.fundingStatus,
-          fundingGateway: result.fundingGateway,
-          fundingOrderId: result.orderId,
-          fundingPaymentId: paymentRef,
-        },
-        false
-      );
-      onClose();
-    } catch (err) {
-      console.error('[OUTS11 CreateListing Publish]', err);
-      setErrorMsg(getFriendlyFirestoreMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleRazorpayRetryCheckout = async () => {
     if (!pendingListing || !user || submitting || !gatewayInfo.razorpayConfigured) return;
     setSubmitting(true);
@@ -739,21 +672,17 @@ export function CreateListingModal({
       ? 'Task Title'
       : activeCategory === 'Learn'
         ? 'What do you want to teach or learn?'
-        : activeCategory === 'Rent'
-          ? 'Item name'
-          : 'Title';
+          : mode === 'offer_skills' ? 'What skill or service do you offer?' : 'Title';
 
   const titlePlaceholder =
     activeCategory === 'Tasks'
       ? 'e.g., Design fest poster & reel'
       : activeCategory === 'Learn'
         ? 'e.g., Python & DSA 1:1 prep'
-        : activeCategory === 'Rent'
-          ? 'e.g., Sony Mirrorless Camera + 50mm'
-          : 'e.g., Hackathon Frontend Teammate';
+          : mode === 'offer_skills' ? 'e.g., I design posters for college events' : 'e.g., Hackathon Frontend Teammate';
 
   const attachmentLabel =
-    mode === 'list_rent' ? 'Add photos or files' : 'Add photos or files (Optional)';
+    'Add photos or files (Optional)';
 
   return (
     <div
@@ -773,14 +702,12 @@ export function CreateListingModal({
             </span>
             <h3 className="font-headline text-[22px] font-bold">
               {view === 'checkout'
-                ? 'Confirm Task Payment'
+                ? 'Confirm Payment'
                 : activeCategory === 'Tasks'
                   ? 'Post a Task'
                   : activeCategory === 'Learn'
                     ? 'Learn or Teach'
-                    : activeCategory === 'Rent'
-                      ? 'Rent on Campus'
-                      : 'Find a Partner'}
+                      : mode === 'offer_skills' ? 'Offer My Skills' : 'Find a Partner'}
             </h3>
           </div>
           <button
@@ -796,7 +723,7 @@ export function CreateListingModal({
         {/* Simple Module Selector */}
         {!editItem && view === 'form' && (
           <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-light-surface border border-light-outline-variant">
-            {(['Tasks', 'Learn', 'Rent', 'Partner'] as ModuleCategory[]).map((cat) => {
+            {(['Tasks', 'Learn', 'Partner'] as ModuleCategory[]).map((cat) => {
               const active = activeCategory === cat;
               return (
                 <button
@@ -873,33 +800,17 @@ export function CreateListingModal({
               </div>
             )}
 
-            {activeCategory === 'Rent' && !editItem && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMode('list_rent')}
-                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
-                    mode === 'list_rent'
-                      ? 'bg-brand-purple text-on-brand-purple border-brand-purple'
-                      : 'bg-light-surface border-light-outline text-light-on-surface'
-                  }`}
-                >
-                  List item for rent
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('request_rent')}
-                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
-                    mode === 'request_rent'
-                      ? 'bg-brand-purple text-on-brand-purple border-brand-purple'
-                      : 'bg-light-surface border-light-outline text-light-on-surface'
-                  }`}
-                >
-                  Request an item
-                </button>
+             {activeCategory === 'Partner' && !editItem && (
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Partner listing type">
+                {(['find_partner','offer_skills'] as const).map(option => (
+                  <button key={option} type="button" aria-pressed={mode === option}
+                    onClick={() => setMode(option)}
+                    className={`rounded-xl min-h-[44px] px-3 border text-sm font-bold ${mode === option ? 'bg-brand-purple text-white' : 'border-light-outline'}`}>
+                    {option === 'offer_skills' ? 'Offer My Skills' : 'Find Partner'}
+                  </button>
+                ))}
               </div>
             )}
-
             <label className="flex flex-col gap-1 text-xs font-bold">
               <span>{titleLabel}</span>
               <input
@@ -914,13 +825,13 @@ export function CreateListingModal({
             </label>
 
             <label className="flex flex-col gap-1 text-xs font-bold">
-              <span>Description</span>
+              <span>{mode === 'offer_skills' ? 'Skills, deliverables and turnaround time' : 'Description'}</span>
               <textarea
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={1500}
-                placeholder="Include details, format, or campus location..."
+                placeholder={mode === 'offer_skills' ? 'Example: I use Canva and Illustrator. I will deliver one poster and two revisions within 48 hours.' : 'Include details, format, or campus location...'}
                 className="rounded-xl border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm font-medium focus:border-brand-purple focus:outline-none"
               />
             </label>
@@ -960,7 +871,6 @@ export function CreateListingModal({
 
             {(activeCategory === 'Tasks' ||
               activeCategory === 'Learn' ||
-              activeCategory === 'Rent' ||
               (activeCategory === 'Partner' && !isFreeCollab)) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1 text-xs font-bold">
@@ -968,11 +878,9 @@ export function CreateListingModal({
                     <span>
                       {activeCategory === 'Tasks'
                         ? 'Budget (₹)'
-                        : activeCategory === 'Rent'
-                          ? 'Rental price (₹/day)'
                           : activeCategory === 'Learn'
                             ? 'Price (₹/hr)'
-                            : 'Budget (₹)'}
+                            : mode === 'offer_skills' ? 'Your rate (₹ per job)' : 'Budget (₹)'}
                     </span>
                     {activeCategory === 'Learn' && (
                       <button
@@ -1029,40 +937,37 @@ export function CreateListingModal({
             )}
 
             <MediaUploader
-              module={activeCategory.toLowerCase() as 'tasks' | 'learn' | 'rent' | 'partner'}
+              module={activeCategory.toLowerCase() as 'tasks' | 'learn' | 'partner'}
               attachments={attachments}
               onChange={setAttachments}
               coverFileId={coverFileId}
               onCoverChange={setCoverFileId}
               allowedKinds={
-                activeCategory === 'Rent'
-                  ? mode === 'list_rent'
-                    ? ['image', 'video']
-                    : ['image']
-                  : activeCategory === 'Tasks'
+                  activeCategory === 'Tasks'
                     ? ['image', 'video', 'document', 'archive']
                     : ['image', 'video', 'document']
               }
               maxFiles={5}
               maxImages={5}
-              enableCoverSelect={mode === 'list_rent'}
-              enableReorder={mode === 'list_rent'}
               enableCrop
               compact
               label={attachmentLabel}
-              helperText={
-                mode === 'list_rent'
-                  ? 'Upload at least 1 real photo of your item.'
-                  : undefined
-              }
             />
 
+            {adminFree && isAdmin && <p className="font-bold">Official free post · ₹0 · No paid work or payout</p>}
+            {!isFree && quote.baseAmountPaise > 0 && (
+              <p className="text-sm font-semibold" role="status">
+                {listingMode === 'offer'
+                  ? mode === 'offer_skills' ? 'You pay nothing to post. After you accept a request, the customer pays in Orders. Post each service separately if prices differ.' : 'The learner pays in Orders after you accept their request. You pay nothing to post.'
+                  : 'You pay the quoted total at checkout. Test payments stay private and cannot be assigned to another student.'}
+              </p>
+            )}
             {!isFree && quote.baseAmountPaise > 0 && (
               <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between text-xs">
                 <span className="font-bold text-light-on-surface">
                   {activeCategory === 'Tasks'
                     ? `Total to pay: ${formatInrFromPaise(quote.customerTotalPaise)}`
-                    : mode === 'offer_tutoring' || mode === 'list_rent'
+                    : mode === 'offer_tutoring' || mode === 'offer_skills'
                       ? `You earn: ${formatInrFromPaise(quote.providerPayoutPaise)}${priceUnit}`
                       : `Total: ${formatInrFromPaise(quote.customerTotalPaise)}${priceUnit}`}
                 </span>
@@ -1155,10 +1060,8 @@ export function CreateListingModal({
                         ? 'Save Changes'
                         : 'Post Task'
                     : activeCategory === 'Learn'
-                      ? 'Post Learn Listing'
-                      : activeCategory === 'Rent'
-                        ? 'Publish Rental'
-                        : 'Find Partner'}
+                      ? requiresPrePublicationPayment ? 'Pay & Post Learn Request' : 'Post Learn Listing'
+                        : mode === 'offer_skills' ? 'List My Skills' : requiresPrePublicationPayment ? 'Pay & Post Partner Request' : 'Find Partner'}
                 </span>
               </button>
             </div>
@@ -1219,17 +1122,7 @@ export function CreateListingModal({
                 )}
               </div>
 
-              {(gatewayInfo.upiGatewayConfigured || gatewayInfo.devMockEnabled) ? (
-                <UpiPaymentPanel
-                  purpose="listing"
-                  recordId={pendingListing.id}
-                  amountPaise={pendingListing.customerTotalPaise}
-                  title={pendingListing.title}
-                  setupInstructions={gatewayInfo.setupInstructions}
-                  onPaid={handleUpiListingPaid}
-                  onError={setErrorMsg}
-                />
-              ) : gatewayInfo.razorpayConfigured ? (
+              {gatewayInfo.razorpayConfigured ? (
                 <div className="flex flex-col gap-2.5">
                   {gatewayInfo.mode === 'razorpay_test' && (
                     <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-col gap-1">

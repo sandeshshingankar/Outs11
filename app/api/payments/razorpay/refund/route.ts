@@ -1,3 +1,5 @@
+import { readObject } from '@/lib/request-guard';
+import { allowBurst } from '@/lib/burst';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   assertRazorpayModeAllowed,
@@ -18,6 +20,13 @@ export async function POST(req: NextRequest) {
       { status: 401 }
     );
   }
+  if (!allowBurst(user.uid, 'payments/razorpay/refund', 6)) {
+    return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many requests. Wait one minute and check status before retrying.' },
+      { status: 429, headers: { 'Retry-After': '60' } });
+  }
+
+  const input = await readObject(req);
+  if (input instanceof Response) return input;
 
   const auth = assertRazorpayModeAllowed();
   if (!auth.ok) {
@@ -45,7 +54,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json()) as {
+    const body = input as {
       recordId?: string;
       purpose?: RazorpayPurpose;
       paymentId?: string;

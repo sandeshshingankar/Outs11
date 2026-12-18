@@ -1,3 +1,4 @@
+import { readObject, throttle } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ActorRole,
@@ -26,7 +27,11 @@ export async function POST(
   }
 
   try {
-    const body = (await req.json()) as {
+    const limited = throttle(user.uid, 'transition', 30);
+    if (limited) return limited;
+    const input = await readObject(req);
+    if (input instanceof Response) return input;
+    const body = input as {
       nextState?: TransactionState;
       note?: string;
       isDevMock?: boolean;
@@ -46,7 +51,7 @@ export async function POST(
     const customerId = String(tx.customerId || '');
     const providerId = String(tx.providerId || '');
     const isFreePartner =
-      tx.category === 'Partner' && Number(tx.baseAmountPaise || 0) === 0;
+      ['Partner','Learn'].includes(String(tx.category)) && tx.baseAmountPaise === 0 && tx.customerTotalPaise === 0;
 
     let actorRole: ActorRole | null = null;
     if (user.isAdmin) actorRole = 'admin';
@@ -69,12 +74,6 @@ export async function POST(
       verifiedProof &&
         verifiedProof.environment === 'live' &&
         !verifiedProof.isTest &&
-        verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
-    );
-
-    const isTestOrMockProofValid = Boolean(
-      verifiedProof &&
-        (verifiedProof.isTest || verifiedProof.environment !== 'live') &&
         verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
     );
 
@@ -104,25 +103,9 @@ export async function POST(
       );
     }
 
-    const isSandboxOrTestRefundCompletion =
-      body.isDevMock === true &&
-      nextState === 'Refunded' &&
-      ((txGateway === 'razorpay_test' &&
-        (hasRefundedTestOrder || String(tx.paymentStatus || '') === 'sandbox_refunded')) ||
-        txGateway === 'upi_gateway_sandbox' ||
-        txGateway === 'dev_mock');
-
-    const isDevMockAllowed =
-      (process.env.NODE_ENV !== 'production' &&
-        body.isDevMock === true &&
-        (txGateway === 'dev_mock' ||
-          (currentState === 'Awaiting Payment' && nextState === 'In Progress'))) ||
-      (txGateway === 'razorpay_test' &&
-        hasVerifiedTestOrder &&
-        currentState === 'Awaiting Payment' &&
-        nextState === 'In Progress') ||
-      isSandboxOrTestRefundCompletion ||
-      isTestOrMockProofValid;
+    const isDevMockAllowed = txGateway === 'razorpay_test' &&
+      ((hasVerifiedTestOrder && currentState === 'Awaiting Payment' && nextState === 'In Progress') ||
+       (hasRefundedTestOrder && nextState === 'Refunded'));
 
     const verdict = canTransitionTransaction({
       from: currentState,
@@ -130,7 +113,7 @@ export async function POST(
       role: actorRole,
       isFreePartner,
       isDevMock: isDevMockAllowed,
-      hasVerifiedPaymentProof: isLiveProofValid,
+      hasVerifiedPaymentProof: isLiveProofValid || (txGateway === 'razorpay_test' && hasVerifiedTestOrder),
     });
 
     if (!verdict.ok) {

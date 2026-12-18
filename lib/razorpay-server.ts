@@ -640,12 +640,12 @@ export function computeExpectedRazorpayAmountPaise(
 ): { ok: true; amountPaise: number } | { ok: false; message: string } {
   if (purpose === 'ad') {
     const days = Number(record.days || 0);
-    if (!Number.isFinite(days) || days < 1 || days > 60) {
+    if (!Number.isSafeInteger(days) || days < 1 || days > 60) {
       return { ok: false, message: 'Ad campaign duration is invalid.' };
     }
     const quote = calculateCommissionQuote({ module: 'Ads', days });
     const storedTotal = Number(record.totalPaise || 0);
-    if (storedTotal > 0 && storedTotal !== quote.customerTotalPaise) {
+    if (storedTotal !== quote.customerTotalPaise) {
       return {
         ok: false,
         message: 'Stored ad campaign amount does not match server pricing rules.',
@@ -657,14 +657,17 @@ export function computeExpectedRazorpayAmountPaise(
     return { ok: true, amountPaise: quote.customerTotalPaise };
   }
 
-  const category = String(record.category || 'Tasks') as PricingModule;
+  const category = String(record.category || '') as PricingModule;
+  if (!['Tasks', 'Learn', 'Partner'].includes(category) || (purpose === 'listing' && record.listingMode === 'offer')) {
+    return { ok: false, message: 'This listing is not payable by its publisher.' };
+  }
   const baseAmountPaise = Number(record.baseAmountPaise || 0);
-  if (!Number.isFinite(baseAmountPaise) || baseAmountPaise < 100) {
-    return { ok: false, message: 'Paid amount must be at least ₹1.' };
+  if (!Number.isSafeInteger(baseAmountPaise) || baseAmountPaise < 1000 || baseAmountPaise > 10000000) {
+    return { ok: false, message: 'Choose a valid paid amount from ₹10 to ₹100000.' };
   }
   const quote = calculateCommissionQuote({ module: category, baseAmountPaise });
   const storedTotal = Number(record.customerTotalPaise || 0);
-  if (storedTotal > 0 && storedTotal !== quote.customerTotalPaise) {
+  if (storedTotal !== quote.customerTotalPaise) {
     return {
       ok: false,
       message: 'Stored total does not match server 5% commission calculation.',
@@ -703,7 +706,7 @@ function buildTargetRecordPatchForPaidOrder(params: {
     purpose === 'ad' || purpose === 'listing'
       ? String(record.ownerId || '')
       : String(record.customerId || '');
-  if (order.payerUid && expectedPayer && order.payerUid !== expectedPayer) {
+  if (!order.payerUid || !expectedPayer || order.payerUid !== expectedPayer) {
     return {
       ok: false,
       status: 403,
@@ -860,7 +863,7 @@ function buildTargetRecordPatchForPaidOrder(params: {
     fields: {
       paymentMode: order.environment,
       paymentStatus: nextPayStatus,
-      status: isTest ? 'paused' : 'active',
+      status: !isTest && record.moderationStatus === 'approved' ? 'active' : 'paused',
     },
     updateMaskFields: ['paymentMode', 'paymentStatus', 'status', 'updatedAt'],
     serverTimestampFields: ['updatedAt'],

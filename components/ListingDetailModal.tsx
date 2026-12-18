@@ -1,5 +1,6 @@
 'use client';
 
+import {trashAction} from './TrashBin';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -19,8 +20,8 @@ import {
 } from 'lucide-react';
 import {
   addDoc,
+  writeBatch,
   collection,
-  deleteDoc,
   doc,
   getDocs,
   limit,
@@ -39,12 +40,11 @@ import { useFirebase } from '@/components/FirebaseProvider';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { CampusImage } from '@/components/CampusImage';
 import { MediaUploader } from '@/components/MediaUploader';
-import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 import { checkActionRateLimit } from '@/lib/safety';
 import {
   calculateCommissionQuote,
   formatInrFromPaise,
-  inrToPaise,
+
 } from '@/lib/commission';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
 import {
@@ -66,6 +66,7 @@ interface ListingDetailModalProps {
   onEditListing: (item: OpportunityItem) => void;
   onListingUpdated: () => void;
   onTransactionCreated: (tx: TransactionRecord) => void;
+  onDiscuss?: (app:ApplicationRecord)=>void;
   onOpenOrderForListing?: (listingId: string) => void;
   onToast: (msg: string) => void;
 }
@@ -76,6 +77,7 @@ export function ListingDetailModal({
   onEditListing,
   onListingUpdated,
   onTransactionCreated,
+  onDiscuss,
   onOpenOrderForListing,
   onToast,
 }: ListingDetailModalProps) {
@@ -86,10 +88,8 @@ export function ListingDetailModal({
   const [myApplication, setMyApplication] = useState<ApplicationRecord | null>(null);
   const [showApplicantsPanel, setShowApplicantsPanel] = useState(false);
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
-  const [showUpiCheckout, setShowUpiCheckout] = useState(false);
 
   const [proposal, setProposal] = useState('');
-  const [proposedInr, setProposedInr] = useState('');
   const [appAttachments, setAppAttachments] = useState<UploadedAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -137,12 +137,10 @@ export function ListingDetailModal({
       setAppAttachments([]);
       setShowApplicantsPanel(false);
       setPriceDetailsOpen(false);
-      setShowUpiCheckout(false);
       setCancelModalOpen(false);
       setCancelReason('');
       setReportOpen(false);
       setReportDetails('');
-      setProposedInr(String(Math.round((item.baseAmountPaise || 0) / 100)));
 
       if (!user || item.isSample) {
         setApplications([]);
@@ -238,7 +236,7 @@ export function ListingDetailModal({
       !user ||
       item.isSample ||
       item.ownerId !== user.uid ||
-      item.cat !== 'Tasks' ||
+      item.listingMode === 'offer' ||
       item.baseAmountPaise <= 0 ||
       item.fundingStatus === 'verified' ||
       item.fundingStatus === 'sandbox_paid' ||
@@ -291,10 +289,7 @@ export function ListingDetailModal({
 
   if (!item) return null;
 
-  const basePaise =
-    item.cat === 'Partner' && item.baseAmountPaise === 0
-      ? 0
-      : inrToPaise(Number(proposedInr || item.baseAmountPaise / 100));
+  const basePaise = item.baseAmountPaise;
   const quote = calculateCommissionQuote({ module: item.cat, baseAmountPaise: basePaise });
 
   const coverVisual = resolveListingVisual(item);
@@ -306,7 +301,7 @@ export function ListingDetailModal({
   const viewerIsCustomer = isOwner ? !isOfferListing : isOfferListing;
   const needsOwnerTaskFunding =
     isOwner &&
-    item.cat === 'Tasks' &&
+    item.listingMode !== 'offer' &&
     item.baseAmountPaise > 0 &&
     item.fundingStatus !== 'verified' &&
     item.fundingStatus !== 'sandbox_paid' &&
@@ -321,54 +316,6 @@ export function ListingDetailModal({
     item.status !== 'cancelled' &&
     item.status !== 'completed' &&
     item.status !== 'closed';
-
-  const handleUpiTaskPaid = async (result: UpiPaymentSuccessResult) => {
-    if (!user || !isOwner) return;
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const paymentRef = (result.utr || result.txnId || result.orderId).slice(0, 128);
-      await updateDoc(doc(db, 'listings', item.id), {
-        status: 'open',
-        isPublic: true,
-        fundingStatus: result.fundingStatus,
-        fundingGateway: result.fundingGateway,
-        fundingOrderId: result.orderId.slice(0, 128),
-        fundingPaymentId: paymentRef,
-        updatedAt: serverTimestamp(),
-      });
-
-      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
-      await addDoc(collection(db, 'activities'), {
-        userId: uid,
-        listingId: item.id,
-        title: item.title.slice(0, 120),
-        category: item.cat,
-        priceLabel: (item.price || '₹0').slice(0, 30),
-        netLabel: (item.net || item.price || '₹0').slice(0, 30),
-        actionType: 'task_published',
-        status: 'active',
-        note: `Funded via ${result.fundingGateway} (${result.orderId})`.slice(0, 300),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-
-      onListingUpdated();
-      onToast(
-        result.isSimulation
-          ? 'Task published (Dev UPI Simulation) ✓'
-          : result.sandboxPaid
-            ? 'Task published (UPI Sandbox) ✓'
-            : 'UPI payment verified & task published ✓'
-      );
-      onClose();
-    } catch (err) {
-      console.error('[OUTS11 Task Publish]', err);
-      setErrorMsg(getFriendlyFirestoreMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const handlePayUnpaidTask = async () => {
     if (!user || !isOwner || submitting) return;
@@ -402,12 +349,10 @@ export function ListingDetailModal({
       }
 
       if (activeGateway.upiGatewayConfigured || activeGateway.devMockEnabled) {
-        setShowUpiCheckout(true);
         return;
       }
 
       if (!activeGateway.razorpayConfigured) {
-        setShowUpiCheckout(true);
         setErrorMsg(
           activeGateway.message ||
             'Payments are currently unavailable. Your task stays saved as a draft.'
@@ -527,11 +472,19 @@ export function ListingDetailModal({
         attachments: cleanAttachments,
         status: 'pending' as const,
       };
-      const ref = await addDoc(collection(db, 'applications'), {
+      const ref = doc(collection(db,'applications'));
+      const batch=writeBatch(db);
+      batch.set(ref, {
         ...payload,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      batch.set(doc(db,'conversations','apply_'+ref.id),{
+        applicationId:ref.id,participantIds:[payload.listingOwnerId,uid],participantNames:[(item.ownerName||'Owner').slice(0,60),payload.applicantName],
+        listingId:item.id,title:payload.listingTitle,lastMessageText:'Conversation opened',blockedBy:[],
+        createdAt:serverTimestamp(),updatedAt:serverTimestamp()
+      });
+      await batch.commit();
       if (cleanAttachments.length > 0) {
         const token = await user.getIdToken();
         await markAttachmentsAttached(cleanAttachments, token, ref.id, [
@@ -570,14 +523,12 @@ export function ListingDetailModal({
     if (!user || !isOwner) return;
     setSubmitting(true);
     try {
-      await updateDoc(doc(db, 'applications', app.id), {
-        status: decision,
-        updatedAt: serverTimestamp(),
-      });
-      setApplications((prev) =>
-        prev.map((a) => (a.id === app.id ? { ...a, status: decision } : a))
-      );
-
+      if (decision === 'accepted' && app.proposedAmountPaise !== item.baseAmountPaise) {
+        onToast('Price changed. Please request a new application.');
+        return;
+      }
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'applications', app.id), { status: decision, updatedAt: serverTimestamp() });
       if (decision === 'accepted') {
         const customerId = isOfferListing ? app.applicantId : item.ownerId!;
         const customerName = isOfferListing ? app.applicantName : item.ownerName || 'Owner';
@@ -605,9 +556,9 @@ export function ListingDetailModal({
           // Local deterministic fallback already computed
         }
 
-        const isFreePartner = item.cat === 'Partner' && txQuote.baseAmountPaise === 0;
+        const isFreePartner = txQuote.baseAmountPaise === 0;
         const isPreFundedTask =
-          item.cat === 'Tasks' &&
+          item.listingMode !== 'offer' &&
           item.baseAmountPaise > 0 &&
           (item.fundingStatus === 'verified' ||
             item.fundingStatus === 'sandbox_paid' ||
@@ -679,18 +630,20 @@ export function ListingDetailModal({
           ],
         };
 
-        const txRef = await addDoc(collection(db, 'transactions'), {
+        const txRef = doc(db, 'transactions', item.id);
+        batch.set(txRef, {
           ...txPayload,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
 
-        await updateDoc(doc(db, 'listings', item.id), {
+        batch.update(doc(db, 'listings', item.id), {
           status: 'in_progress',
           isPublic: false,
           updatedAt: serverTimestamp(),
         });
 
+        await batch.commit();
         onTransactionCreated({ id: txRef.id, ...txPayload });
         onListingUpdated();
         onToast(
@@ -699,8 +652,14 @@ export function ListingDetailModal({
             : 'Performer selected ✓'
         );
       } else {
+        await batch.commit();
         onToast('Application declined.');
       }
+      setApplications((prev) =>
+        prev.map((a) => (a.id === app.id ? { ...a, status: decision } : a))
+      );
+
+
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `applications/${app.id}`);
     } finally {
@@ -721,7 +680,7 @@ export function ListingDetailModal({
     onClose();
   };
 
-  const handleCancelListing = async () => {
+  const handleCancelListing = async (remove = false) => {
     if (!isOwner || !user || submitting) return;
     if (item.status === 'cancelled') {
       setErrorMsg('This task is already cancelled.');
@@ -797,8 +756,12 @@ export function ListingDetailModal({
         updatedAt: serverTimestamp(),
       }).catch(() => {});
 
+      if (remove) {
+        try { await trashAction('move',false,'listings',item.id); onToast('Cancelled and moved to Trash.'); }
+        catch (err) { onToast('Cancelled. '+(err as Error).message); }
+      }
       onListingUpdated();
-      onToast(cancelJson.message || 'Task cancelled (₹0 fee) ✓');
+      if(!remove) onToast(cancelJson.message || 'Task cancelled (₹0 fee) ✓');
       setCancelModalOpen(false);
       onClose();
     } catch (err) {
@@ -821,13 +784,13 @@ export function ListingDetailModal({
     setSubmitting(true);
     setErrorMsg('');
     try {
-      await deleteDoc(doc(db, 'listings', item.id));
+      await trashAction('move',false,'listings',item.id);
       onListingUpdated();
-      onToast('Draft deleted.');
+      onToast('Moved to Trash for 30 days.');
       onClose();
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `listings/${item.id}`);
-      setErrorMsg('Could not delete draft.');
+      setErrorMsg((err as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -959,14 +922,14 @@ export function ListingDetailModal({
                         <span>Cancel Task (₹0 fee)</span>
                       </button>
                     )}
-                    {(item.status === 'draft' || item.status === 'awaiting_payment') && (
+                    {(item.status === 'draft' || item.status === 'awaiting_payment' || item.status === 'cancelled') && (
                       <button
                         type="button"
                         onClick={() => void handleDeleteDraft()}
                         className="min-h-[40px] px-3 py-2 rounded-xl hover:bg-error-soft text-error text-left flex items-center gap-2 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Delete Permanently</span>
+                        <span>Move to Trash</span>
                       </button>
                     )}
                   </div>
@@ -1139,13 +1102,13 @@ export function ListingDetailModal({
                     ? gatewayInfo.mode === 'razorpay_test'
                       ? 'Pay via Razorpay (Test Mode) to publish this task'
                       : 'Pay via Razorpay to publish this task'
-                    : 'Pay via UPI to publish this task'}
+                    : 'Razorpay Test checkout unavailable'}
                 </p>
                 <p className="text-xs text-light-on-surface-variant">
                   Total to pay: {formatInrFromPaise(item.customerTotalPaise)}
                 </p>
               </div>
-              {!showUpiCheckout && (
+              {(
                 <button
                   type="button"
                   disabled={submitting || paymentStage.stage === 'pending_verification'}
@@ -1160,23 +1123,13 @@ export function ListingDetailModal({
                   <span>
                     {paymentStage.stage === 'pending_verification'
                       ? 'Verification Pending...'
-                      : `Pay & Post Task (${formatInrFromPaise(item.customerTotalPaise)})`}
+                      : `Pay & Post (${formatInrFromPaise(item.customerTotalPaise)})`}
                   </span>
                 </button>
               )}
             </div>
 
-            {showUpiCheckout && (
-              <UpiPaymentPanel
-                purpose="listing"
-                recordId={item.id}
-                amountPaise={item.customerTotalPaise}
-                title={item.title}
-                setupInstructions={gatewayInfo.setupInstructions}
-                onPaid={handleUpiTaskPaid}
-                onError={setErrorMsg}
-              />
-            )}
+            
           </div>
         )}
 
@@ -1260,6 +1213,7 @@ export function ListingDetailModal({
                         </span>
                       </div>
                       <p className="text-xs text-light-on-surface">{app.proposal}</p>
+                  {onDiscuss && ['pending','accepted'].includes(app.status) && <button type="button" className="rounded-full bg-brand-purple text-white text-xs font-bold px-4 py-2" onClick={()=>onDiscuss(app)}>Discuss work</button>}
                       {app.attachments.length > 0 && (
                         <AttachmentGallery attachments={app.attachments} contextId={app.id} compact />
                       )}
@@ -1313,6 +1267,7 @@ export function ListingDetailModal({
                   )}
                 </div>
                 <p className="text-xs text-light-on-surface">{myApplication.proposal}</p>
+                  {onDiscuss && ['pending','accepted'].includes(myApplication.status) && <button type="button" className="rounded-full bg-brand-purple text-white text-xs font-bold px-4 py-2" onClick={()=>onDiscuss(myApplication)}>Discuss work</button>}
               </div>
             ) : !user ? (
               <div className="flex items-center justify-between gap-3">
@@ -1341,23 +1296,14 @@ export function ListingDetailModal({
                   />
                 </label>
 
-                {!(item.cat === 'Partner' && item.baseAmountPaise === 0) && (
-                  <label className="flex flex-col gap-1 text-xs font-bold">
-                    <span>
-                      Your quote (₹) · You earn {formatInrFromPaise(quote.providerPayoutPaise)}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={proposedInr}
-                      onChange={(e) => setProposedInr(e.target.value)}
-                      className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-mono font-bold"
-                    />
-                  </label>
-                )}
+                <p className="text-sm font-bold">
+                  {basePaise === 0 ? 'Free · No payment required' : viewerIsCustomer
+                    ? 'You pay ' + formatInrFromPaise(quote.customerTotalPaise) + ' including 5% fee'
+                    : 'You earn ' + formatInrFromPaise(quote.providerPayoutPaise) + ' after 5% fee'}
+                </p>
 
                 <MediaUploader
-                  module={item.cat.toLowerCase() as 'tasks' | 'learn' | 'rent' | 'partner'}
+                  module={item.cat.toLowerCase() as 'tasks' | 'learn' | 'partner'}
                   attachments={appAttachments}
                   onChange={setAppAttachments}
                   allowedKinds={['image', 'video', 'document', 'archive']}
@@ -1446,7 +1392,10 @@ export function ListingDetailModal({
                     className="min-h-[44px] px-4 py-2 rounded-full bg-error text-on-error text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
-                    <span>Confirm Cancel Task</span>
+                    <span>Cancel only</span>
+                  </button>
+                  <button type="button" disabled={submitting} className="outs-action outs-remove" onClick={()=>void handleCancelListing(true)}>
+                    <Trash2 size={15}/>Cancel and delete
                   </button>
                   <button
                     type="button"

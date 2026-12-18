@@ -33,7 +33,10 @@ import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { estimateGatewayChargePaise, formatInrFromPaise } from '@/lib/commission';
 import { formatBytes, UploadedAttachment } from '@/lib/media-client';
 import { TransactionRecord } from '@/lib/marketplace-data';
-import { AdCampaignRecord } from '@/components/AdsCampaignModal';
+import {AdsCampaignModal,AdCampaignRecord} from '@/components/AdsCampaignModal';
+import {CreateListingModal,CreateActionMode} from '@/components/CreateListingModal';
+import {RemovePost,TrashBin} from '@/components/TrashBin';
+import SupportDesk from '@/components/SupportDesk';
 import { RazorpayOrderState } from '@/lib/razorpay-server';
 
 type AdminTab =
@@ -208,6 +211,13 @@ export default function AdminConsolePage() {
   const { user, authReady, isAdmin, signInGoogle } = useFirebase();
 
   const [tab, setTab] = useState<AdminTab>('overview');
+
+  const [compose,setCompose]=useState<CreateActionMode|'ads'|null>(null);
+  const [official,setOfficial]=useState<AdCampaignRecord[]>([]);
+  const [inbox,setInbox]=useState(false);
+  const [filters,setFilters]=useState<Record<string,string>>({});
+  const term=filters[tab]||'';
+  const matchesRow=(v:object)=>Object.values(v).some(x=>typeof x==='string'&&x.toLowerCase().includes(term.trim().toLowerCase()));
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
@@ -268,9 +278,13 @@ export default function AdminConsolePage() {
           ...(d.data() as Omit<AdminUserRow, 'uid'>),
         }))
       );
-      setAds(aSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdCampaignRecord, 'id'>) })));
+      const notices=await getDocs(collection(db,'officialAds')).catch(()=>null);
+      setOfficial(notices?.docs.filter(d=>!d.data().trashKey).map(d=>({...d.data(),id:d.id} as AdCampaignRecord))||[]);
+      setAds(aSnap.docs.filter(d=>!d.data().trashKey).map((d) => ({ id: d.id, ...(d.data() as Omit<AdCampaignRecord, 'id'>) })));
+
       setListings(
-        lSnap.docs.map((d) => {
+        lSnap.docs.filter(d => !d.data().trashKey && ['Tasks','Learn','Partner'].includes(d.data().category)).map((d) => {
+
           const x = d.data();
           return {
             id: d.id,
@@ -394,19 +408,11 @@ export default function AdminConsolePage() {
     note?: string
   ) => {
     const targetAd = ads.find((a) => a.id === adId);
-    const isPaid =
-      targetAd?.paymentStatus === 'verified' ||
-      targetAd?.paymentStatus === 'dev_mock_paid' ||
-      targetAd?.paymentStatus === 'sandbox_paid';
-    const isTestAd = targetAd?.paymentMode === 'razorpay_test';
-    const nextStatus =
-      decision === 'approved'
-        ? isPaid
-          ? isTestAd
-            ? 'paused'
-            : 'active'
-          : 'approved_unpaid'
-        : 'rejected';
+    if (!targetAd) return;
+    const livePaid = targetAd.paymentStatus === 'verified' && targetAd.paymentMode === 'razorpay_live';
+    const nextStatus = decision !== 'approved' ? 'rejected'
+      : livePaid ? 'active'
+      : (targetAd.paymentStatus ?? 'unpaid') === 'unpaid' ? 'approved_unpaid' : 'paused';
 
     await updateDoc(doc(db, 'adCampaigns', adId), {
       moderationStatus: decision,
@@ -415,7 +421,7 @@ export default function AdminConsolePage() {
       updatedAt: serverTimestamp(),
     });
     await writeAudit('moderate_ad', 'adCampaign', adId, `${decision} (${nextStatus}) ${note || ''}`);
-    setStatusMsg(`Ad campaign ${adId} ${decision}.`);
+    setStatusMsg(nextStatus === 'approved_unpaid' ? 'Approved. The advertiser must pay from their dashboard. This ad is not live.' : `Ad campaign ${adId} ${decision}.`);
     void loadAdminData();
   };
 
@@ -726,7 +732,17 @@ export default function AdminConsolePage() {
         </div>
       </header>
 
-      <main className="max-w-7xl w-full mx-auto p-6 flex flex-col gap-6">
+      <main className="outs-admin max-w-7xl w-full mx-auto p-6 flex flex-col gap-6">
+
+<section className="bg-white rounded-3xl shadow-sm p-5 text-[#201535]">
+<h2 className="font-bold mb-3">Official posts · Free</h2>
+<div className="flex flex-wrap gap-2">
+{([['post_task','Task'],['offer_tutoring','Teach'],['find_partner','Partner'],['offer_skills','Skills'],['ads','Header ad']] as const).map(([mode,label])=><button key={mode} className="outs-action outs-primary" onClick={()=>setCompose(mode)}>+ {label}</button>)}
+<TrashBin admin refresh={loadAdminData} notify={setStatusMsg}/>
+<button className="outs-action" aria-expanded={inbox} onClick={()=>setInbox(!inbox)}>Support inbox</button></div>
+{inbox&&<SupportDesk/>}
+{compose==='ads'?<AdsCampaignModal official open onClose={()=>setCompose(null)} onSubmitted={()=>{setCompose(null);setTab('ads');void loadAdminData()}}/>:compose&&<CreateListingModal open adminFree initialMode={compose} onClose={()=>setCompose(null)} onPublished={()=>{setCompose(null);setTab('listings');void loadAdminData()}}/>}
+</section>
         {statusMsg && (
           <div className="p-3 rounded-2xl bg-success-soft text-on-success-soft text-xs font-bold flex items-center justify-between">
             <span>{statusMsg}</span>
@@ -771,7 +787,9 @@ export default function AdminConsolePage() {
         </div>
 
         {/* OVERVIEW */}
+{!['overview','users','payments'].includes(tab)&&<input className="outs-search" type="search" aria-label={'Search '+tab} placeholder={'Search '+tab} value={term} onChange={e=>setFilters({...filters,[tab]:e.target.value})}/>}
         {tab === 'overview' && (
+
           <div className="flex flex-col gap-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-5 rounded-3xl bg-light-surface-container border border-light-outline">
@@ -1205,7 +1223,8 @@ export default function AdminConsolePage() {
         {/* ADS MODERATION */}
         {tab === 'ads' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {ads.map((ad) => (
+{official.filter(matchesRow).map(ad=><article key={ad.id} className="flex flex-wrap items-center justify-between rounded-2xl p-4 bg-white"><strong>Official · {ad.title}</strong><RemovePost admin kind="officialAds" id={ad.id} refresh={loadAdminData} notify={setStatusMsg}/></article>)}
+{ads.filter(matchesRow).map((ad) => (
               <div
                 key={ad.id}
                 className="p-4 rounded-3xl bg-light-surface-container border border-light-outline flex flex-col gap-3 text-xs"
@@ -1233,13 +1252,14 @@ export default function AdminConsolePage() {
                   >
                     Approve Sponsored Ad
                   </button>
-                  <button
+{ad.moderationStatus!=='rejected'&&<button
                     type="button"
                     onClick={() => void handleModerateAd(ad.id, 'rejected', 'Policy or quality violation')}
                     className="px-4 py-1.5 rounded-full bg-error text-on-error font-bold cursor-pointer"
                   >
                     Reject Ad
-                  </button>
+                  </button>}
+<RemovePost admin kind="adCampaigns" id={ad.id} refresh={loadAdminData} notify={setStatusMsg}/>
                 </div>
               </div>
             ))}
@@ -1249,7 +1269,8 @@ export default function AdminConsolePage() {
         {/* LISTINGS MODERATION */}
         {tab === 'listings' && (
           <div className="flex flex-col gap-2.5">
-            {listings.slice(0, visibleLimit).map((l) => (
+            {listings.filter(matchesRow).slice(0, visibleLimit).map((l) => (
+
               <div
                 key={l.id}
                 className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -1269,13 +1290,14 @@ export default function AdminConsolePage() {
                   >
                     Approve
                   </button>
-                  <button
+{l.moderationStatus!=='rejected'&&<button
                     type="button"
                     onClick={() => void handleModerateListing(l, 'rejected')}
                     className="px-3 py-1.5 rounded-full bg-error text-on-error font-bold cursor-pointer"
                   >
                     Reject / Hide
-                  </button>
+                  </button>}
+<RemovePost admin kind="listings" id={l.id} refresh={loadAdminData} notify={setStatusMsg}/>
                 </div>
               </div>
             ))}
@@ -1285,7 +1307,8 @@ export default function AdminConsolePage() {
         {/* TRANSACTIONS & PAYOUTS */}
         {tab === 'transactions' && (
           <div className="flex flex-col gap-3">
-            {transactions.slice(0, visibleLimit).map((tx) => (
+            {transactions.filter(matchesRow).slice(0, visibleLimit).map((tx) => (
+
               <div
                 key={tx.id}
                 className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -1336,7 +1359,8 @@ export default function AdminConsolePage() {
         {/* DISPUTES */}
         {tab === 'disputes' && (
           <div className="flex flex-col gap-3">
-            {disputes.map((d) => (
+            {disputes.filter(matchesRow).map((d) => (
+
               <div
                 key={d.id}
                 className="p-4 rounded-2xl bg-light-surface-container border border-light-outline flex flex-col gap-3 text-xs"
@@ -1381,7 +1405,8 @@ export default function AdminConsolePage() {
               <h3 className="font-bold text-sm">
                 Safety Reports, Off-Platform Flags &amp; Appeals
               </h3>
-              {reports.map((r) => {
+              {reports.filter(matchesRow).map((r) => {
+
                 const isAppeal = r.details.includes('[USER APPEAL]');
                 const isOffPlatform = r.details.includes('[OFF-PLATFORM PAYMENT REQUEST]');
                 return (
@@ -1454,7 +1479,8 @@ export default function AdminConsolePage() {
             </div>
             <div className="flex flex-col gap-2.5">
               <h3 className="font-bold text-sm">User Feedback Submissions</h3>
-              {feedbacks.map((f) => (
+              {feedbacks.filter(matchesRow).map((f) => (
+
                 <div
                   key={f.id}
                   className="p-3.5 rounded-2xl bg-light-surface-container border border-light-outline flex flex-col gap-2"
@@ -1495,7 +1521,8 @@ export default function AdminConsolePage() {
             </div>
 
             <div className="flex flex-col gap-2">
-              {mediaFiles.map((f) => (
+              {mediaFiles.filter(matchesRow).map((f) => (
+
                 <div
                   key={f.fileId}
                   className="p-3.5 rounded-2xl bg-light-surface-container border border-light-outline flex flex-wrap items-center justify-between gap-2"
@@ -1543,7 +1570,8 @@ export default function AdminConsolePage() {
         {/* AUDIT LOGS */}
         {tab === 'audit' && (
           <div className="flex flex-col gap-2 text-xs">
-            {auditLogs.map((log) => (
+            {auditLogs.filter(matchesRow).map((log) => (
+
               <div
                 key={log.id}
                 className="p-3 rounded-2xl bg-light-surface-container border border-light-outline flex items-center justify-between gap-2"

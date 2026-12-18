@@ -26,7 +26,6 @@ import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { MediaUploader } from '@/components/MediaUploader';
-import { UpiPaymentPanel, UpiPaymentSuccessResult } from '@/components/UpiPaymentPanel';
 import {
   CancellationScenario,
   formatInrFromPaise,
@@ -66,8 +65,6 @@ export function TransactionWorkspaceModal({
 
   const [workFiles, setWorkFiles] = useState<UploadedAttachment[]>([]);
   const [sessionFiles, setSessionFiles] = useState<UploadedAttachment[]>([]);
-  const [handoverFiles, setHandoverFiles] = useState<UploadedAttachment[]>([]);
-  const [returnFiles, setReturnFiles] = useState<UploadedAttachment[]>([]);
   const [revisionNotes, setRevisionNotes] = useState('');
   const [revisionFiles, setRevisionFiles] = useState<UploadedAttachment[]>([]);
 
@@ -109,8 +106,6 @@ export function TransactionWorkspaceModal({
       if (!active) return;
       setWorkFiles(transaction.workAttachments || []);
       setSessionFiles(transaction.sessionMaterials || []);
-      setHandoverFiles(transaction.handoverPhotos || []);
-      setReturnFiles(transaction.returnPhotos || []);
       setRevisionNotes('');
       setRevisionFiles([]);
       setCancelOpen(false);
@@ -161,7 +156,7 @@ export function TransactionWorkspaceModal({
       !transaction ||
       !user ||
       transaction.state !== 'Awaiting Payment' ||
-      (transaction.category === 'Partner' && transaction.baseAmountPaise === 0) ||
+      (transaction.baseAmountPaise === 0) ||
       user.uid !== transaction.customerId ||
       !gatewayInfo?.razorpayConfigured
     ) {
@@ -217,7 +212,7 @@ export function TransactionWorkspaceModal({
     transaction.state === 'Refunded' ||
     transaction.state === 'Cancelled';
   const isFreePartner =
-    transaction.category === 'Partner' && transaction.baseAmountPaise === 0;
+    transaction.baseAmountPaise === 0;
   const stepIdx = getStateStepIndex(transaction.state);
 
   const performStateTransition = async (
@@ -358,97 +353,6 @@ export function TransactionWorkspaceModal({
       );
     } catch {
       setErrorMsg('Unexpected error updating payment checkout.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUpiTransactionPaid = async (result: UpiPaymentSuccessResult) => {
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      const idToken = await user.getIdToken();
-      const paymentRef = (result.utr || result.txnId || result.orderId).slice(0, 128);
-      const isLive = result.verified && !result.isSimulation;
-
-      const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          nextState: isLive ? 'Payment Verified' : 'In Progress',
-          note: isLive
-            ? `UPI payment verified (${paymentRef})`
-            : result.sandboxPaid
-              ? `UPI Sandbox payment completed (${paymentRef})`
-              : `DEV SIMULATION UPI paid (${paymentRef}; non-financial)`,
-          isDevMock: !isLive,
-          settlementProofToken: result.settlementProofToken,
-        }),
-      });
-
-      const checkJson = (await checkRes.json()) as {
-        allowed?: boolean;
-        message?: string;
-        historyEntry?: TransactionRecord['history'][number];
-      };
-      if (!checkRes.ok || !checkJson.allowed) {
-        setErrorMsg(checkJson.message || 'Could not confirm UPI payment transition.');
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-      const verifiedEntry = checkJson.historyEntry || {
-        state: (isLive ? 'Payment Verified' : 'In Progress') as TransactionState,
-        actorId: user.uid,
-        actorName: firstName || 'Student',
-        note: `UPI payment confirmed (${paymentRef})`,
-        timestamp: nowIso,
-      };
-      const nextHistory = isLive
-        ? [
-            ...(transaction.history || []),
-            verifiedEntry,
-            {
-              state: 'In Progress' as TransactionState,
-              actorId: user.uid,
-              actorName: firstName || 'Student',
-              note: 'UPI payment verified — work started',
-              timestamp: nowIso,
-            },
-          ].slice(-32)
-        : [...(transaction.history || []), verifiedEntry].slice(-32);
-
-      const patchPayload = {
-        state: 'In Progress' as TransactionState,
-        paymentGateway: result.fundingGateway,
-        razorpayOrderId: result.orderId.slice(0, 128),
-        razorpayPaymentId: paymentRef,
-        paymentStatus: result.fundingStatus,
-        history: nextHistory,
-      };
-
-      await updateDoc(doc(db, 'transactions', transaction.id), {
-        ...patchPayload,
-        updatedAt: serverTimestamp(),
-      });
-
-      onUpdated({
-        ...transaction,
-        ...patchPayload,
-      });
-      onToast(
-        isLive
-          ? 'UPI payment verified! Work is now In Progress ✓'
-          : result.sandboxPaid
-            ? 'UPI Sandbox payment confirmed! Work started ✓'
-            : 'Dev UPI simulation paid (non-financial test). Work started ✓'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
-      setErrorMsg('Failed updating transaction after UPI payment.');
     } finally {
       setBusy(false);
     }
@@ -610,36 +514,6 @@ export function TransactionWorkspaceModal({
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
       setErrorMsg('Could not save session materials.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveRentCondition = async (kind: 'handover' | 'return') => {
-    const files = kind === 'handover' ? handoverFiles : returnFiles;
-    if (files.length === 0) {
-      setErrorMsg(`Please upload at least 1 real ${kind} condition photo.`);
-      return;
-    }
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      const idToken = await user.getIdToken();
-      const field = kind === 'handover' ? 'handoverPhotos' : 'returnPhotos';
-      await updateDoc(doc(db, 'transactions', transaction.id), {
-        [field]: files.slice(0, 5),
-        updatedAt: serverTimestamp(),
-      });
-      await markAttachmentsAttached(files, idToken, transaction.id, transaction.participantIds);
-      onUpdated({ ...transaction, [field]: files.slice(0, 5) });
-      onToast(
-        kind === 'handover'
-          ? 'Handover condition photos saved ✓'
-          : 'Return condition photos saved ✓'
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
-      setErrorMsg('Could not save condition photos.');
     } finally {
       setBusy(false);
     }
@@ -1167,21 +1041,11 @@ export function TransactionWorkspaceModal({
                   ? gatewayInfo.mode === 'razorpay_test'
                     ? 'Pay via Razorpay Test Mode (supports UPI apps, cards & netbanking). Cancel before completion if needed per refund rules.'
                     : 'Complete payment via Razorpay to begin work. Cancel before completion if needed per refund rules.'
-                  : 'Pay via UPI to begin work. Cancel before completion if needed per refund rules.'}
+                  : 'Payment currently unavailable. Please check again later.'}
               </p>
             </div>
 
-            {isCustomer && (gatewayInfo?.upiGatewayConfigured || gatewayInfo?.devMockEnabled) ? (
-              <UpiPaymentPanel
-                purpose="transaction"
-                recordId={transaction.id}
-                amountPaise={transaction.customerTotalPaise}
-                title={transaction.title}
-                setupInstructions={gatewayInfo.setupInstructions}
-                onPaid={handleUpiTransactionPaid}
-                onError={setErrorMsg}
-              />
-            ) : isCustomer && gatewayInfo?.razorpayConfigured ? (
+            {isCustomer && gatewayInfo?.razorpayConfigured ? (
               <button
                 type="button"
                 disabled={busy || paymentStage.stage === 'pending_verification'}
@@ -1254,6 +1118,16 @@ export function TransactionWorkspaceModal({
         {/* Learn Module: Session-Specific Private Materials */}
         {transaction.category === 'Learn' && (
           <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-3">
+            {!isTerminal && transaction.state === 'In Progress' && (
+             <section className="rounded-2xl bg-brand-lavender p-4 text-on-brand-lavender">
+               <h4 className="font-bold">Online peer learning</h4>
+               <p className="text-sm my-2">Start a meeting in Google Meet. Copy its link and paste it into your chat. Google may require sign-in.</p>
+               <div className="flex gap-3 flex-wrap">
+                 <a className="rounded-full bg-brand-purple text-white font-bold px-4 py-2 text-sm" href="https://meet.google.com/new" target="_blank" rel="noreferrer noopener">Start Google Meet ↗</a>
+                 <button type="button" className="font-bold text-sm underline" onClick={()=>onOpenChatWith(transaction)}>Open chat</button>
+               </div>
+             </section>
+            )}
             <h4 className="text-sm font-bold">Private Session Study Materials</h4>
             <p className="text-xs text-light-on-surface-variant">
               Accessible only to the enrolled student, tutor, and OUTS11 admins.
@@ -1286,73 +1160,6 @@ export function TransactionWorkspaceModal({
           </div>
         )}
 
-        {/* Rent Module: Handover & Return Condition Photos */}
-        {transaction.category === 'Rent' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-2">
-              <h4 className="text-xs font-bold uppercase text-brand-purple">
-                Handover Condition Photos
-              </h4>
-              <AttachmentGallery attachments={transaction.handoverPhotos || []} contextId={transaction.id} compact />
-              {!isTerminal && (
-                <>
-                  <MediaUploader
-                    module="rent"
-                    attachments={handoverFiles}
-                    onChange={setHandoverFiles}
-                    allowedKinds={['image']}
-                    visibility="private"
-                    contextId={transaction.id}
-                    authorizedUserIds={transaction.participantIds}
-                    maxFiles={5}
-                    compact
-                    label="Capture Handover Photos"
-                  />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleSaveRentCondition('handover')}
-                    className="px-3.5 py-1.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit cursor-pointer"
-                  >
-                    Save Handover Photos
-                  </button>
-                </>
-              )}
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-2">
-              <h4 className="text-xs font-bold uppercase text-brand-orange">
-                Return Condition Photos
-              </h4>
-              <AttachmentGallery attachments={transaction.returnPhotos || []} contextId={transaction.id} compact />
-              {!isTerminal && (
-                <>
-                  <MediaUploader
-                    module="rent"
-                    attachments={returnFiles}
-                    onChange={setReturnFiles}
-                    allowedKinds={['image']}
-                    visibility="private"
-                    contextId={transaction.id}
-                    authorizedUserIds={transaction.participantIds}
-                    maxFiles={5}
-                    compact
-                    label="Capture Return Photos"
-                  />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleSaveRentCondition('return')}
-                    className="px-3.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange text-xs font-bold w-fit cursor-pointer"
-                  >
-                    Save Return Photos
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
         {/* Work Deliverables & Review */}
         {(transaction.state === 'In Progress' ||
           transaction.state === 'Revision Requested' ||
@@ -1379,7 +1186,7 @@ export function TransactionWorkspaceModal({
                 transaction.state === 'Revision Requested') && (
                 <div className="flex flex-col gap-2.5 pt-2 border-t border-light-outline-variant">
                   <MediaUploader
-                    module={transaction.category.toLowerCase() as 'tasks' | 'learn' | 'rent' | 'partner'}
+                    module={transaction.category.toLowerCase() as 'tasks' | 'learn' | 'partner'}
                     attachments={workFiles}
                     onChange={setWorkFiles}
                     allowedKinds={['image', 'video', 'document', 'archive']}
@@ -1626,7 +1433,6 @@ export function TransactionWorkspaceModal({
             >
               <option value="Quality">Quality / Incomplete Work</option>
               <option value="Non-delivery">Non-delivery / No-show</option>
-              <option value="Condition">Rental Condition Damage</option>
               <option value="Payment">Payment / Refund Issue</option>
               <option value="Safety">Safety Concern</option>
               <option value="Copyright">Copyright / Ownership</option>

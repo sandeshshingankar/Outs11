@@ -1,4 +1,4 @@
-export type PricingModule = 'Tasks' | 'Learn' | 'Rent' | 'Partner' | 'Ads';
+export type PricingModule = 'Tasks' | 'Learn' | 'Partner' | 'Ads';
 
 export interface CommissionQuote {
   module: PricingModule;
@@ -36,7 +36,7 @@ export function formatInrFromPaise(paise: number): string {
 
 /**
  * Authoritative OUTS11 Commission & Pricing Engine (integer paise).
- * - Paid Tasks, Learn, Rent, Paid Partner: 5% customer fee + 5% provider fee from base amount.
+ * - Paid Tasks, Learn, Paid Partner: 5% customer fee + 5% provider fee from base amount.
  *   Example: base ₹1,000 (100000 paise) -> customer fee ₹50, provider fee ₹50,
  *   customer total ₹1,050, provider payout ₹950, gross platform revenue ₹100.
  * - Free Partner: ₹0 fees.
@@ -72,7 +72,7 @@ export function calculateCommissionQuote(params: {
 
   const baseAmountPaise = Math.max(0, Math.round(params.baseAmountPaise || 0));
 
-  if (module === 'Partner' && baseAmountPaise === 0) {
+  if ((module === 'Partner' || module === 'Learn') && baseAmountPaise === 0) {
     return {
       module,
       baseAmountPaise: 0,
@@ -83,7 +83,7 @@ export function calculateCommissionQuote(params: {
       platformRevenuePaise: 0,
       gstPaise: 0,
       isFree: true,
-      summary: 'Free Campus Partner Meetup (₹0 platform fee)',
+      summary: 'Free collaboration or lesson (₹0 platform fee)',
     };
   }
 
@@ -134,7 +134,10 @@ export function validateMarketplaceCompliance(text: string): {
   allowed: boolean;
   reason?: string;
 } {
-  const normalized = text.trim();
+  const normalized = text.normalize('NFKC').trim();
+  if (/\b(rent|rental|rentals|renting|for hire by the day|lease|leasing|sublet|hire out)\b|भाड्याने/i.test(normalized)) {
+    return { allowed: false, reason: 'Only campus services and collaborations are supported.' };
+  }
   for (const rule of PROHIBITED_CONTENT_PATTERNS) {
     if (rule.pattern.test(normalized)) {
       return { allowed: false, reason: rule.reason };

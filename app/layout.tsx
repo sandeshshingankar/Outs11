@@ -25,18 +25,18 @@ const splineMono = Spline_Sans_Mono({
 export const metadata: Metadata = {
   title: 'OUTS11 — COLLEGE LIFE. UPGRADED.',
   description:
-    'College life, upgraded — campus tasks, peer tutoring, gear rentals, and student partnerships.',
+    'College life, upgraded — campus tasks, peer tutoring, and student partnerships.',
   openGraph: {
     title: 'OUTS11 — COLLEGE LIFE. UPGRADED.',
     description:
-      'College life, upgraded — campus tasks, peer tutoring, gear rentals, and student partnerships.',
+      'College life, upgraded — campus tasks, peer tutoring, and student partnerships.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
     title: 'OUTS11 — COLLEGE LIFE. UPGRADED.',
     description:
-      'College life, upgraded — campus tasks, peer tutoring, gear rentals, and student partnerships.',
+      'College life, upgraded — campus tasks, peer tutoring, and student partnerships.',
   },
 };
 

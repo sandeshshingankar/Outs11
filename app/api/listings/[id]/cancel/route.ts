@@ -1,3 +1,4 @@
+import { readObject, throttle } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   commitFirestoreDocWriteDetailed,
@@ -40,7 +41,11 @@ export async function POST(
   }
 
   try {
-    const body = (await req.json().catch(() => ({}))) as {
+    const limited = throttle(user.uid, 'cancel', 12);
+    if (limited) return limited;
+    const input = await readObject(req);
+    if (input instanceof Response) return input;
+    const body = input as {
       reason?: string;
       purpose?: UpiOrderPurpose;
     };

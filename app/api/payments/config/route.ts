@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   getPaymentGatewayConfig,
   RAZORPAY_SETUP_INSTRUCTIONS,
-  UPI_GATEWAY_SETUP_INSTRUCTIONS,
+
 } from '@/lib/payment-config';
 import { DURABLE_LEDGER_REMEDIATION } from '@/lib/razorpay-server';
 import { probeBackendFirestoreAccess } from '@/lib/server-auth';
@@ -21,7 +21,7 @@ export async function GET() {
       : [...RAZORPAY_SETUP_INSTRUCTIONS, ...DURABLE_LEDGER_REMEDIATION]
     : config.mode === 'disabled' && (process.env.RAZORPAY_KEY_ID || '').trim()
       ? RAZORPAY_SETUP_INSTRUCTIONS
-      : UPI_GATEWAY_SETUP_INSTRUCTIONS;
+      : RAZORPAY_SETUP_INSTRUCTIONS;
 
   return NextResponse.json(
     {
@@ -31,7 +31,7 @@ export async function GET() {
         durableLedgerAvailable: backendDbAccess.available,
         serverLedgerActive: backendDbAccess.available,
         webhookFirestoreSyncAvailable: backendDbAccess.available,
-        webhookFirestoreBlocker: backendDbAccess.available ? null : backendDbAccess.reason,
+        webhookFirestoreBlocker: backendDbAccess.available ? null : 'Ledger unavailable',
         webhookFirestoreStatusCode: backendDbAccess.statusCode ?? null,
       },
     },

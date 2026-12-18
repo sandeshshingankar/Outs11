@@ -87,7 +87,7 @@ export default function RefundPolicyPage() {
                 </h2>
               </div>
               <p className="text-sm text-light-on-surface-variant leading-relaxed">
-                Paid marketplace listings across Tasks, Learn, Rent, and paid Partner gigs display a
+                Paid marketplace listings across Tasks, Learn, and paid Partner gigs display a
                 proposed <strong>5% customer fee and 5% performer fee</strong> upfront before
                 confirmation:
               </p>

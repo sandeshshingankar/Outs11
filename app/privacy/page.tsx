@@ -59,7 +59,7 @@ export default function PrivacyPage() {
             </h1>
             <p className="text-sm sm:text-base font-medium text-dark-on-surface-variant max-w-2xl">
               Clear data practices for 18+ college students using OUTS11 across campus tasks, peer
-              learning, gear rentals, meetups, and support requests.
+              learning, meetups, and support requests.
             </p>
           </section>
 

@@ -89,7 +89,7 @@ export function canTransitionTransaction(params: {
 
   // Awaiting Payment -> In Progress directly is permitted in dev/sandbox mock mode OR right after verified proof
   if (from === 'Awaiting Payment' && to === 'In Progress') {
-    if (!isDevMock && !hasVerifiedPaymentProof) {
+    if (!isFreePartner && !hasVerifiedPaymentProof) {
       return {
         ok: false,
         reason: 'Paid engagements must complete payment checkout before work starts.',
@@ -124,7 +124,7 @@ export function canTransitionTransaction(params: {
 
   // Only provider or admin can submit work
   if (to === 'Work Submitted' && role !== 'provider') {
-    return { ok: false, reason: 'Only the selected performer/tutor/lender can submit work.' };
+    return { ok: false, reason: 'Only the selected performer or tutor can submit work.' };
   }
 
   // Payout settlement requires admin; refund completion requires admin unless dev_mock refund testing

@@ -39,7 +39,7 @@ import {
 } from '@/lib/auth-errors';
 import { auth, db, googleProvider } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
-import { GoalKey } from '@/lib/marketplace-data';
+import { GoalKey, VALID_GOAL_KEYS } from '@/lib/marketplace-data';
 
 export { formatFirebaseAuthError };
 
@@ -157,7 +157,9 @@ function normalizeUserProfile(
     collegeEmail: raw.collegeEmail,
     bio: raw.bio,
     skills: Array.isArray(raw.skills) ? raw.skills : [],
-    goals: Array.isArray(raw.goals) ? raw.goals : [],
+    goals: Array.isArray(raw.goals)
+      ? raw.goals.filter((g): g is GoalKey => VALID_GOAL_KEYS.includes(g as GoalKey))
+      : [],
     verified18Plus: Boolean(raw.verified18Plus),
     studentVerificationStatus: raw.studentVerificationStatus || 'unverified',
     collegeIdFileId: raw.collegeIdFileId,
@@ -549,7 +551,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
   const saveGoals = useCallback(
     async (selectedGoals: GoalKey[], confirm18Plus?: boolean) => {
-      const bounded = selectedGoals.slice(0, 6);
+      const bounded = selectedGoals
+        .filter((g): g is GoalKey => VALID_GOAL_KEYS.includes(g))
+        .slice(0, 6);
       if (!auth.currentUser || !auth.currentUser.emailVerified) return;
 
       const safeUid = sanitizeId(auth.currentUser.uid);

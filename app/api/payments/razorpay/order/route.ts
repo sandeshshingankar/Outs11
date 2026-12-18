@@ -1,3 +1,5 @@
+import { readObject } from '@/lib/request-guard';
+import { allowBurst } from '@/lib/burst';
 import { NextRequest, NextResponse } from 'next/server';
 import { getPaymentGatewayConfig } from '@/lib/payment-config';
 import {
@@ -29,6 +31,13 @@ export async function POST(req: NextRequest) {
       { status: 401 }
     );
   }
+  if (!allowBurst(user.uid, 'payments/razorpay/order', 20)) {
+    return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many requests. Wait one minute and check status before retrying.' },
+      { status: 429, headers: { 'Retry-After': '60' } });
+  }
+
+  const input = await readObject(req);
+  if (input instanceof Response) return input;
 
   const auth = assertRazorpayModeAllowed();
   if (!auth.ok) {
@@ -59,7 +68,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json()) as {
+    const body = input as {
       transactionId?: string;
       recordId?: string;
       purpose?: RazorpayPurpose;
@@ -84,6 +93,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (record.trashKey || record.status === 'cancelled' || record.moderationStatus === 'rejected') {
+      return NextResponse.json({error:'ITEM_UNAVAILABLE'}, {status:409});
+    }
     const expectedPayer =
       purpose === 'ad' || purpose === 'listing'
         ? String(record.ownerId || '')
@@ -135,7 +147,7 @@ export async function POST(req: NextRequest) {
     } else if (purpose === 'ad') {
       const paymentStatus = String(record.paymentStatus || 'unpaid');
       const modStatus = String(record.moderationStatus || 'pending');
-      if (modStatus !== 'approved') {
+      if (modStatus !== 'approved' || record.status !== 'approved_unpaid' || paymentStatus !== 'unpaid') {
         return NextResponse.json(
           {
             error: 'AD_NOT_APPROVED',

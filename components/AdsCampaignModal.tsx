@@ -38,8 +38,9 @@ export interface AdCampaignRecord {
   baseAmountPaise: number;
   gstPaise: number;
   totalPaise: number;
-  aspectRatio: '1:1' | '16:9' | '9:16';
+  aspectRatio: '4:1' | '1:1' | '16:9' | '9:16';
   logoAttachment: UploadedAttachment[];
+  official?: boolean;
   mediaAttachments: UploadedAttachment[];
   paymentMode?:
     | 'none'
@@ -63,19 +64,20 @@ export interface AdCampaignRecord {
 }
 
 interface AdsCampaignModalProps {
+  official?: boolean;
   open: boolean;
   onClose: () => void;
   onSubmitted: (campaign: AdCampaignRecord) => void;
 }
 
-export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModalProps) {
+export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }: AdsCampaignModalProps) {
   const { user, firstName, signInGoogle } = useFirebase();
 
   const [adTitle, setAdTitle] = useState('');
   const [offerText, setOfferText] = useState('');
   const [destinationUrl, setDestinationUrl] = useState('');
   const [days, setDays] = useState(5);
-  const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16'>('16:9');
+  const aspectRatio = '4:1' as const;
   const [mediaAttachments, setMediaAttachments] = useState<UploadedAttachment[]>([]);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
@@ -88,12 +90,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
   const primaryMedia = mediaAttachments[0];
   const derivedPartnerName = (firstName ? `${firstName} Campus Ad` : 'Campus Partner').slice(0, 80);
 
-  const aspectClass =
-    aspectRatio === '1:1'
-      ? 'aspect-square max-w-[240px]'
-      : aspectRatio === '9:16'
-        ? 'aspect-[9/16] max-w-[180px]'
-        : 'aspect-video w-full';
+  const aspectClass = 'aspect-[4/1] w-full';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,7 +118,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
       }
     }
 
-    if (mediaAttachments.length === 0) {
+    if (mediaAttachments.length !== 1) {
       setErrorMsg('Please add an advertisement image or video.');
       return;
     }
@@ -136,8 +133,15 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
     try {
       const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
       const ownerNameClean = (firstName || 'Advertiser').slice(0, 60);
-      const cleanMedia = mediaAttachments.slice(0, 3);
+      const cleanMedia = mediaAttachments.slice(0, 1);
 
+      if (official) {
+        const data={ownerId:uid,businessName:'OUTS11',title:adTitle.trim().slice(0,100),offerText:offerText.trim().slice(0,260),destinationUrl:cleanUrl.slice(0,300),mediaAttachments:cleanMedia,status:'active' as const};
+        const ref=await addDoc(collection(db,'officialAds'),{...data,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+        await markAttachmentsAttached(cleanMedia,await user.getIdToken(),ref.id).catch(()=>{});
+        onSubmitted({...data,id:ref.id,official:true,ownerName:ownerNameClean,dailyBudgetInr:0,days:0,baseAmountPaise:0,gstPaise:0,totalPaise:0,aspectRatio,logoAttachment:[],moderationStatus:'approved'});
+        onClose();return;
+      }
       let serverQuote = quote;
       try {
         const quoteRes = await fetch('/api/pricing/quote', {
@@ -207,7 +211,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
         <div className="flex items-start justify-between gap-3">
           <div>
             <span className="text-xs font-bold text-brand-orange uppercase">
-              OUTS11 Ads · ₹100/day
+              {official?'OUTS11 announcement · Free':'OUTS11 Ads · ₹100/day'}
             </span>
             <h3 className="font-headline text-[22px] font-bold flex items-center gap-2">
               <Megaphone className="w-5 h-5 text-brand-orange" aria-hidden="true" />
@@ -286,7 +290,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
                 />
               </label>
 
-              <label className="flex flex-col gap-1 text-xs font-bold">
+              {!official && <label className="flex flex-col gap-1 text-xs font-bold">
                 <span>Campaign duration (days)</span>
                 <input
                   type="number"
@@ -296,25 +300,12 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
                   onChange={(e) => setDays(Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
                   className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none"
                 />
-              </label>
+              </label>}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold">Format:</span>
-              {(['1:1', '16:9', '9:16'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setAspectRatio(r)}
-                  className={`min-h-[36px] px-3 rounded-full text-xs font-bold cursor-pointer ${
-                    aspectRatio === r
-                      ? 'bg-brand-purple text-on-brand-purple'
-                      : 'bg-light-surface border border-light-outline'
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
+            <div className="rounded-2xl bg-brand-lavender/40 p-4 text-sm">
+              <strong>Dashboard header · 4:1 landscape</strong>
+              <p>Upload one wide image or video, such as 1600 × 400 px. Videos play muted. Keep your message visible without sound.</p>
             </div>
 
             <MediaUploader
@@ -322,11 +313,11 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
               attachments={mediaAttachments}
               onChange={setMediaAttachments}
               allowedKinds={['image', 'video']}
-              maxFiles={3}
-              maxImages={3}
-              defaultCropRatio={aspectRatio}
-              label="Add photos or files"
-              helperText="Upload an ad image or promotional video."
+              maxFiles={1}
+              maxImages={1}
+              enableCrop={false}
+              label="Upload header artwork"
+              helperText="4:1 only · Image up to 5 MB or video up to 25 MB."
             />
           </div>
 
@@ -368,7 +359,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold truncate">{adTitle || 'Advertisement Title'}</span>
                 <span className="px-2 py-0.5 rounded bg-brand-orange/20 border border-brand-orange font-bold text-[10px] shrink-0">
-                  Sponsored
+                  {official?'OUTS11 · Official':'Ad · Sponsored'}
                 </span>
               </div>
 
@@ -377,7 +368,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
                   {primaryMedia.kind === 'video' ? (
                     <video
                       src={primaryMedia.url}
-                      controls
+                      autoPlay loop
                       muted
                       playsInline
                       className="w-full h-full object-cover"
@@ -413,7 +404,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
               </div>
             </div>
 
-            {/* Clean Pricing Summary */}
+            {official ? <p className="font-bold text-sm">Free official header · Visible until removed by an admin.</p> : (
             <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -455,11 +446,11 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
                     <span className="font-mono">{formatInrFromPaise(quote.customerTotalPaise)}</span>
                   </div>
                   <p className="text-[11px] pt-1">
-                    Ads require moderation approval and payment before going live as Sponsored.
+                    Approval alone does not publish your ad. After approval, pay from My Posts. A test payment shows a private preview in Discover. Only a verified live payment makes your ad public.
                   </p>
                 </div>
               )}
-            </div>
+            </div>)}
 
             <button
               type="submit"
@@ -471,7 +462,7 @@ export function AdsCampaignModal({ open, onClose, onSubmitted }: AdsCampaignModa
               ) : (
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               )}
-              <span>{saving ? 'Submitting...' : 'Submit for Review'}</span>
+              <span>{saving ? 'Submitting...' : official?'Publish free announcement':'Submit for Review'}</span>
             </button>
           </div>
         </form>

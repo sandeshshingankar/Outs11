@@ -1,3 +1,4 @@
+import { readObject } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   calculateCommissionQuote,
@@ -10,7 +11,9 @@ import { signHmacPayload } from '@/lib/server-auth';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as {
+    const input = await readObject(req);
+    if (input instanceof Response) return input;
+    const body = input as {
       module?: PricingModule;
       baseAmountInr?: number;
       baseAmountPaise?: number;
@@ -18,9 +21,11 @@ export async function POST(req: NextRequest) {
       textForComplianceCheck?: string;
     };
 
-    const allowedModules: PricingModule[] = ['Tasks', 'Learn', 'Rent', 'Partner', 'Ads'];
-    const mod: PricingModule =
-      body.module && allowedModules.includes(body.module) ? body.module : 'Tasks';
+    const allowedModules: PricingModule[] = ['Tasks', 'Learn', 'Partner', 'Ads'];
+    if (!body.module || !allowedModules.includes(body.module)) {
+      return NextResponse.json({ error: 'INVALID_MODULE', message: 'Unsupported service.' }, { status: 400 });
+    }
+    const mod = body.module;
 
     if (body.textForComplianceCheck) {
       const compliance = validateMarketplaceCompliance(body.textForComplianceCheck);

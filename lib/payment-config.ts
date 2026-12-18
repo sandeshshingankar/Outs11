@@ -91,25 +91,7 @@ export function resolveSafeUpiGatewayBaseUrl(rawUrl: string | undefined): string
 }
 
 export function getUpiGatewayCredentials(): UpiGatewayServerCredentials | null {
-  const baseUrl = resolveSafeUpiGatewayBaseUrl(process.env.UPI_GATEWAY_BASE_URL);
-  const apiKey = cleanEnvSecret(process.env.UPI_GATEWAY_API_KEY);
-  const apiSecret = cleanEnvSecret(process.env.UPI_GATEWAY_API_SECRET);
-  const webhookSecret = cleanEnvSecret(process.env.UPI_GATEWAY_WEBHOOK_SECRET);
-  const sandboxWebhookSecret = cleanEnvSecret(process.env.UPI_GATEWAY_SANDBOX_WEBHOOK_SECRET);
-
-  if (!baseUrl || !apiKey || !apiSecret) {
-    return null;
-  }
-
-  const isSandbox = apiKey.startsWith('test_key_') || apiSecret.startsWith('test_sec_');
-  return {
-    baseUrl,
-    apiKey,
-    apiSecret,
-    webhookSecret,
-    sandboxWebhookSecret,
-    isSandbox,
-  };
+  return null;
 }
 
 export function getRazorpayCredentials(): RazorpayServerCredentials | null {
@@ -123,7 +105,7 @@ export function getRazorpayCredentials(): RazorpayServerCredentials | null {
 
   const isLive = keyId.startsWith('rzp_live_');
   const isTest = keyId.startsWith('rzp_test_');
-  if (!isLive && !isTest) {
+  if (!isTest || isLive) {
     return null;
   }
 
@@ -136,63 +118,16 @@ export function getRazorpayCredentials(): RazorpayServerCredentials | null {
   };
 }
 
-/**
- * Resolves the active OUTS11 payment gateway configuration cleanly on the server.
- * - Live gateways ALWAYS stay blocked unless OUTS11_ALLOW_LIVE_PAYMENTS === 'true' + webhook secret.
- * - Blocking live payments never blocks Razorpay Test Mode (rzp_test_*) or UPI Sandbox (test_key_*).
- * - Unrelated optional env vars (RAZORPAY_WEBHOOK_SECRET, UPI_GATEWAY_*) are never required for Razorpay Test Mode.
- */
+// This distribution accepts sandbox keys only, even if live flags are accidentally enabled.
 export function getPaymentGatewayConfig(): PaymentGatewayStatus {
-  const upi = getUpiGatewayCredentials();
   const rzp = getRazorpayCredentials();
-  const allowLive = cleanEnvSecret(process.env.OUTS11_ALLOW_LIVE_PAYMENTS) === 'true';
-  const isProduction = process.env.NODE_ENV === 'production';
-  const rawBaseUrl = cleanEnvSecret(process.env.UPI_GATEWAY_BASE_URL);
-
-  // 1. Active UPI Gateway Sandbox or explicitly enabled Live UPI Gateway
-  if (upi) {
-    if (upi.isSandbox) {
-      return {
-        configured: true,
-        mode: 'upi_gateway_sandbox',
-        testModeOnly: true,
-        upiGatewayConfigured: true,
-        upiGatewayBaseUrlConfigured: true,
-        upiGatewayIsSandbox: true,
-        razorpayConfigured: false,
-        devMockEnabled: false,
-        livePaymentsEnabled: false,
-        webhookConfigured: Boolean(upi.sandboxWebhookSecret || upi.webhookSecret),
-        message:
-          'UPI Gateway Sandbox mode is active (test_key_*). Sandbox transactions are isolated test payments and never settle real money.',
-      };
-    }
-
-    if (allowLive && upi.webhookSecret) {
-      return {
-        configured: true,
-        mode: 'upi_gateway',
-        testModeOnly: false,
-        upiGatewayConfigured: true,
-        upiGatewayBaseUrlConfigured: true,
-        upiGatewayIsSandbox: false,
-        razorpayConfigured: false,
-        devMockEnabled: false,
-        livePaymentsEnabled: true,
-        webhookConfigured: true,
-        message: 'Live UPI Gateway integration is active with signed webhook verification.',
-      };
-    }
-  }
-
-  // 2. Razorpay Test Mode (allowed even when OUTS11_ALLOW_LIVE_PAYMENTS="false" or live UPI is disabled)
   if (rzp?.isTest) {
     return {
       configured: true,
       mode: 'razorpay_test',
-      testModeOnly: !allowLive,
+      testModeOnly: true,
       upiGatewayConfigured: false,
-      upiGatewayBaseUrlConfigured: Boolean(rawBaseUrl),
+      upiGatewayBaseUrlConfigured: false,
       upiGatewayIsSandbox: false,
       razorpayConfigured: true,
       devMockEnabled: false,
@@ -203,100 +138,12 @@ export function getPaymentGatewayConfig(): PaymentGatewayStatus {
     };
   }
 
-  // 3. Razorpay Live Mode (strictly gated by OUTS11_ALLOW_LIVE_PAYMENTS="true" + webhook secret)
-  if (rzp?.isLive) {
-    if (allowLive && rzp.webhookSecret) {
-      return {
-        configured: true,
-        mode: 'razorpay_live',
-        testModeOnly: false,
-        upiGatewayConfigured: false,
-        upiGatewayBaseUrlConfigured: Boolean(rawBaseUrl),
-        upiGatewayIsSandbox: false,
-        razorpayConfigured: true,
-        devMockEnabled: false,
-        livePaymentsEnabled: true,
-        webhookConfigured: true,
-        message: 'Live Razorpay checkout is active.',
-      };
-    }
-    return {
-      configured: false,
-      mode: 'disabled',
-      testModeOnly: true,
-      upiGatewayConfigured: false,
-      upiGatewayBaseUrlConfigured: Boolean(rawBaseUrl),
-      upiGatewayIsSandbox: false,
-      razorpayConfigured: false,
-      devMockEnabled: false,
-      livePaymentsEnabled: false,
-      webhookConfigured: Boolean(rzp.webhookSecret),
-      message:
-        'Live Razorpay keys detected, but live payments are strictly disabled (OUTS11_ALLOW_LIVE_PAYMENTS="false"). Configure rzp_test_* credentials for Test Mode.',
-    };
-  }
-
-  // 4. Blocked live UPI Gateway with no test/sandbox fallback
-  if (upi && !upi.isSandbox) {
-    return {
-      configured: false,
-      mode: 'disabled',
-      testModeOnly: true,
-      upiGatewayConfigured: false,
-      upiGatewayBaseUrlConfigured: true,
-      upiGatewayIsSandbox: false,
-      razorpayConfigured: false,
-      devMockEnabled: false,
-      livePaymentsEnabled: false,
-      webhookConfigured: Boolean(upi.webhookSecret),
-      message:
-        'Live UPI Gateway credentials detected, but live payments stay disabled until OUTS11_ALLOW_LIVE_PAYMENTS="true" and UPI_GATEWAY_WEBHOOK_SECRET are configured.',
-    };
-  }
-
-  // 5. Raw Razorpay keys present with unrecognized prefix
-  const rawRzpId = cleanEnvSecret(process.env.RAZORPAY_KEY_ID);
-  const rawRzpSec = cleanEnvSecret(process.env.RAZORPAY_KEY_SECRET);
-  if (rawRzpId || rawRzpSec) {
-    return {
-      configured: false,
-      mode: 'disabled',
-      testModeOnly: !allowLive,
-      upiGatewayConfigured: false,
-      upiGatewayBaseUrlConfigured: Boolean(rawBaseUrl),
-      upiGatewayIsSandbox: false,
-      razorpayConfigured: false,
-      devMockEnabled: false,
-      livePaymentsEnabled: false,
-      webhookConfigured: false,
-      message:
-        'Razorpay configuration is incomplete or invalid. Ensure both RAZORPAY_KEY_ID (rzp_test_*) and RAZORPAY_KEY_SECRET are set.',
-    };
-  }
-
-  if (!isProduction) {
-    return {
-      configured: false,
-      mode: 'dev_mock',
-      testModeOnly: true,
-      upiGatewayConfigured: false,
-      upiGatewayBaseUrlConfigured: Boolean(rawBaseUrl),
-      upiGatewayIsSandbox: false,
-      razorpayConfigured: false,
-      devMockEnabled: true,
-      livePaymentsEnabled: false,
-      webhookConfigured: false,
-      message:
-        'Development UPI simulation active (no deployed payment gateway configured yet). Simulated payments never represent real financial transactions.',
-    };
-  }
-
   return {
     configured: false,
     mode: 'disabled',
-    testModeOnly: !allowLive,
+    testModeOnly: true,
     upiGatewayConfigured: false,
-    upiGatewayBaseUrlConfigured: Boolean(rawBaseUrl),
+    upiGatewayBaseUrlConfigured: false,
     upiGatewayIsSandbox: false,
     razorpayConfigured: false,
     devMockEnabled: false,
@@ -306,12 +153,6 @@ export function getPaymentGatewayConfig(): PaymentGatewayStatus {
       'Payments are disabled on this server until Razorpay Test Mode credentials are configured.',
   };
 }
-
-export const UPI_GATEWAY_SETUP_INSTRUCTIONS = [
-  '1. Host https://github.com/mynkdev-21/upi-gateway (Laravel 12, PHP 8.2+, MySQL) over HTTPS and configure at least one active UPI account.',
-  '2. Add server environment variables: UPI_GATEWAY_BASE_URL, UPI_GATEWAY_API_KEY, UPI_GATEWAY_API_SECRET, and UPI_GATEWAY_WEBHOOK_SECRET.',
-  '3. Use test_key_* / test_sec_* for isolated UPI Sandbox mode, or set OUTS11_ALLOW_LIVE_PAYMENTS="true" with live key_* / sec_* credentials to enable live checkouts.',
-] as const;
 
 export const RAZORPAY_SETUP_INSTRUCTIONS = [
   '1. Set RAZORPAY_KEY_ID (starting with rzp_test_...) and RAZORPAY_KEY_SECRET in server Secrets.',

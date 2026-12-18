@@ -14,7 +14,7 @@ export interface UploadedAttachment {
 export type UploadModuleKey =
   | 'tasks'
   | 'learn'
-  | 'rent'
+ 
   | 'partner'
   | 'ads'
   | 'chat'
