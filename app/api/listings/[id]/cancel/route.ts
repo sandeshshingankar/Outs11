@@ -5,7 +5,7 @@ import {
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
-import { processRazorpayRefund } from '@/lib/razorpay-server';
+import { findPayuOrdersForRecord, refundPayuTransaction } from '@/lib/payu-server';
 import { recordTrackedOrderRefund, UpiOrderPurpose } from '@/lib/upi-gateway';
 
 const PAID_FUNDING_STATUSES = new Set(['verified', 'dev_mock_paid', 'sandbox_paid']);
@@ -154,6 +154,68 @@ export async function POST(
       });
     }
 
+    const isPayuFunded = fundingGateway === 'payu_test' || fundingGateway === 'payu_live';
+    if (isPayuFunded) {
+      const payuOrders = await findPayuOrdersForRecord('listing', id);
+      const paidOrder = payuOrders.find(
+        (o) => o.status === 'paid' || o.status === 'refund_processing' || o.status === 'refunded'
+      );
+      if (!paidOrder) {
+        return NextResponse.json(
+          {
+            error: 'PAYU_ORDER_NOT_FOUND',
+            committedOnServer: false,
+            message: 'No matching PayU payment record was found to refund.',
+          },
+          { status: 404 }
+        );
+      }
+
+      const refundOutcome = await refundPayuTransaction({
+        order: paidOrder,
+        reason,
+      });
+
+      if (refundOutcome.alreadyRefunded) {
+        return NextResponse.json(
+          {
+            error: 'DUPLICATE_REFUND_BLOCKED',
+            message: refundOutcome.message,
+            fundingStatus: refundOutcome.refundStatus,
+            refundId: refundOutcome.refundId,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (!refundOutcome.ok) {
+        return NextResponse.json(
+          {
+            error: 'REFUND_FAILED',
+            committedOnServer: false,
+            message: refundOutcome.message,
+          },
+          { status: 502 }
+        );
+      }
+
+      return NextResponse.json({
+        allowed: true,
+        committedOnServer: false,
+        listingId: id,
+        nextStatus: 'cancelled',
+        isPublic: false,
+        wasFunded: true,
+        nextFundingStatus: refundOutcome.refundStatus,
+        cancellationFeePaise: 0,
+        refundStatus: refundOutcome.refundStatus,
+        refundId: refundOutcome.refundId,
+        refundAmountPaise: refundOutcome.refundAmountPaise,
+        noAdminApprovalRequired: true,
+        message: refundOutcome.message,
+      });
+    }
+
     const isRazorpayFunded =
       fundingGateway === 'razorpay_test' ||
       fundingGateway === 'razorpay_live' ||
@@ -161,67 +223,15 @@ export async function POST(
       Boolean(fundingOrderId?.startsWith('order_'));
 
     if (isRazorpayFunded) {
-      const rzpRefund = await processRazorpayRefund({
-        purpose: 'listing',
-        recordId: id,
-        paymentId: fundingPaymentId,
-        orderId: fundingOrderId,
-        amountPaise: customerTotalPaise,
-        reason,
-        actorUid: user.uid,
-        actorName: user.name,
-      });
-
-      if (rzpRefund.alreadyRefunded) {
-        return NextResponse.json(
-          {
-            error: 'DUPLICATE_REFUND_BLOCKED',
-            message: rzpRefund.message,
-            fundingStatus: rzpRefund.refundStatus,
-            refundId: rzpRefund.refundId,
-          },
-          { status: 409 }
-        );
-      }
-
-      if (!rzpRefund.ok) {
-        return NextResponse.json(
-          {
-            error: rzpRefund.error || 'REFUND_FAILED',
-            committedOnServer: rzpRefund.committedOnServer,
-            message: rzpRefund.message,
-          },
-          { status: rzpRefund.httpStatus || 502 }
-        );
-      }
-
-      const isRazorpayTest =
-        fundingGateway === 'razorpay_test' || currentFundingStatus === 'sandbox_paid';
-      const firestoreFundingStatus =
-        rzpRefund.orderState === 'REFUNDED'
-          ? isRazorpayTest
-            ? 'sandbox_refunded'
-            : 'refunded'
-          : 'refund_processing';
-
-      return NextResponse.json({
-        allowed: true,
-        committedOnServer: rzpRefund.committedOnServer,
-        listingId: id,
-        nextStatus: 'cancelled',
-        isPublic: false,
-        wasFunded: true,
-        orderState: rzpRefund.orderState,
-        nextFundingStatus: firestoreFundingStatus,
-        cancellationFeePaise: 0,
-        cancellationFeeRule: 'pre_selection_zero_fee',
-        refundStatus: firestoreFundingStatus,
-        refundId: rzpRefund.refundId,
-        refundAmountPaise: rzpRefund.refundAmountPaise,
-        totalRefundedPaise: rzpRefund.totalRefundedPaise,
-        noAdminApprovalRequired: true,
-        message: rzpRefund.message,
-      });
+      return NextResponse.json(
+        {
+          error: 'PAYMENTS_UNAVAILABLE',
+          committedOnServer: false,
+          message:
+            'This older payment needs manual review. Contact Support with the transaction ID. Allow up to 8 working hours for payment verification. Refund timing is separate.',
+        },
+        { status: 503 }
+      );
     }
 
     const refundOutcome = await recordTrackedOrderRefund({

@@ -1,4 +1,5 @@
 'use client';
+import {ActionIcon} from './ActionIcon';
 
 import React, { useState } from 'react';
 import {
@@ -24,6 +25,7 @@ import {
   validateMarketplaceCompliance,
 } from '@/lib/commission';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
+import { usePopup } from '@/components/PopupProvider';
 
 export interface AdCampaignRecord {
   id: string;
@@ -48,7 +50,9 @@ export interface AdCampaignRecord {
     | 'upi_gateway'
     | 'upi_gateway_sandbox'
     | 'razorpay_test'
-    | 'razorpay_live';
+    | 'razorpay_live'
+    | 'payu_test'
+    | 'payu_live';
   paymentStatus?:
     | 'unpaid'
     | 'order_created'
@@ -72,6 +76,7 @@ interface AdsCampaignModalProps {
 
 export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }: AdsCampaignModalProps) {
   const { user, firstName, signInGoogle } = useFirebase();
+  const { alert } = usePopup();
 
   const [adTitle, setAdTitle] = useState('');
   const [offerText, setOfferText] = useState('');
@@ -92,16 +97,21 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
 
   const aspectClass = 'aspect-[4/1] w-full';
 
+  const fail = (msg: string, title = 'Check Ad Details') => {
+    setErrorMsg(msg);
+    void alert({ title, message: msg, tone: 'error' });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (!user || !user.emailVerified) {
-      setErrorMsg('Please sign in first to submit an ad.');
+      fail('Please sign in first to submit an ad.', 'Sign In Required');
       return;
     }
     if (adTitle.trim().length < 2 || offerText.trim().length < 4) {
-      setErrorMsg('Please enter an advertisement title and short description.');
+      fail('Please enter an advertisement title and short description.');
       return;
     }
 
@@ -109,23 +119,23 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
     if (cleanUrl) {
       try {
         const parsed = new URL(cleanUrl);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        if (parsed.protocol !== 'https:' || /\s/.test(cleanUrl)) {
           throw new Error('Invalid protocol');
         }
       } catch {
-        setErrorMsg('Destination link must start with https:// or http://');
+        fail('Destination link must start with https:// and contain no spaces.');
         return;
       }
     }
 
     if (mediaAttachments.length !== 1) {
-      setErrorMsg('Please add an advertisement image or video.');
+      fail('Please add an advertisement image or video.');
       return;
     }
 
     const compliance = validateMarketplaceCompliance(`${adTitle} ${offerText} ${cleanUrl}`);
     if (!compliance.allowed) {
-      setErrorMsg(compliance.reason || 'This ad is not allowed on OUTS11.');
+      fail(compliance.reason || 'This ad is not allowed on OUTS11.', 'Not Allowed');
       return;
     }
 
@@ -191,7 +201,7 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
       onClose();
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'adCampaigns');
-      setErrorMsg('Could not submit ad. Please try again.');
+      fail('Could not submit ad. Please try again.', 'Submission Failed');
     } finally {
       setSaving(false);
     }
@@ -199,22 +209,22 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-brand-midnight/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#191522]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       onClick={onClose}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-5 sm:p-6 max-w-4xl w-full my-auto max-h-[94vh] overflow-y-auto flex flex-col gap-4"
+        className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] p-5 sm:p-6 max-w-4xl w-full my-auto max-h-[94vh] overflow-y-auto flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <span className="text-xs font-bold text-brand-orange uppercase">
-              {official?'OUTS11 announcement · Free':'OUTS11 Ads · ₹100/day'}
+            <span className="inline-block px-2.5 py-0.5 rounded-md bg-[#FF8500] border border-[#191522] text-[11px] font-extrabold text-[#191522] uppercase tracking-wider mb-1">
+              {official ? 'OUTS11 announcement · Free' : 'OUTS11 Ads · ₹100/day'}
             </span>
-            <h3 className="font-headline text-[22px] font-bold flex items-center gap-2">
-              <Megaphone className="w-5 h-5 text-brand-orange" aria-hidden="true" />
+            <h3 className="font-headline text-[22px] font-extrabold flex items-center gap-2 text-[#191522]">
+              <Megaphone className="w-5 h-5 text-[#FF8500]" aria-hidden="true" />
               <span>Create Ad</span>
             </h3>
           </div>
@@ -222,28 +232,28 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="min-w-[44px] min-h-[44px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-white border-2 border-[#191522] hover:bg-[#FF8500] text-[#191522] grid place-items-center cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {!user && (
-          <div className="p-3 rounded-xl bg-brand-lavender text-on-brand-lavender flex items-center justify-between gap-2 text-xs font-bold">
+          <div className="p-3 rounded-2xl bg-[#EDE2FF] border-2 border-[#191522] text-[#191522] flex items-center justify-between gap-2 text-xs font-bold">
             <span>Sign in to upload ad media and submit.</span>
             <button
               type="button"
               onClick={() => signInGoogle().catch(() => {})}
-              className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple cursor-pointer"
-            >
+              className="min-h-[44px] px-4 py-2 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] font-extrabold cursor-pointer"
+            ><ActionIcon label={"Sign in"}/>
               Sign in
             </button>
           </div>
         )}
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="p-3 rounded-2xl bg-[#FEE2E2] border-2 border-[#DC2626] text-[#991B1B] text-xs font-bold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -251,7 +261,7 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
         <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Simplified Form */}
           <div className="lg:col-span-7 flex flex-col gap-3">
-            <label className="flex flex-col gap-1 text-xs font-bold">
+            <label className="flex flex-col gap-1 text-xs font-extrabold text-[#191522]">
               <span>Advertisement title</span>
               <input
                 type="text"
@@ -260,11 +270,11 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
                 value={adTitle}
                 onChange={(e) => setAdTitle(e.target.value)}
                 placeholder="e.g., 20% Student Filter Coffee Offer"
-                className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/40 focus:border-[#6025E8] focus:outline-none"
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold">
+            <label className="flex flex-col gap-1 text-xs font-extrabold text-[#191522]">
               <span>Short description</span>
               <textarea
                 rows={2}
@@ -273,12 +283,12 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
                 value={offerText}
                 onChange={(e) => setOfferText(e.target.value)}
                 placeholder="Show your college ID at Main Gate cafe..."
-                className="rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                className="rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/40 focus:border-[#6025E8] focus:outline-none"
               />
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="sm:col-span-2 flex flex-col gap-1 text-xs font-bold">
+              <label className="sm:col-span-2 flex flex-col gap-1 text-xs font-extrabold text-[#191522]">
                 <span>Destination link (Optional)</span>
                 <input
                   type="url"
@@ -286,25 +296,27 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
                   value={destinationUrl}
                   onChange={(e) => setDestinationUrl(e.target.value)}
                   placeholder="https://yourlink.in"
-                  className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                  className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/40 focus:border-[#6025E8] focus:outline-none"
                 />
               </label>
 
-              {!official && <label className="flex flex-col gap-1 text-xs font-bold">
-                <span>Campaign duration (days)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={days}
-                  onChange={(e) => setDays(Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
-                  className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none"
-                />
-              </label>}
+              {!official && (
+                <label className="flex flex-col gap-1 text-xs font-extrabold text-[#191522]">
+                  <span>Campaign duration (days)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={days}
+                    onChange={(e) => setDays(Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                    className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-mono font-bold text-[#191522] focus:border-[#6025E8] focus:outline-none"
+                  />
+                </label>
+              )}
             </div>
 
-            <div className="rounded-2xl bg-brand-lavender/40 p-4 text-sm">
-              <strong>Dashboard header · 4:1 landscape</strong>
+            <div className="rounded-2xl bg-[#FFE8CC] border-2 border-[#191522] p-4 text-xs text-[#191522]/85 font-medium">
+              <strong className="text-[#191522] font-extrabold block mb-0.5">Dashboard header · 4:1 landscape</strong>
               <p>Upload one wide image or video, such as 1600 × 400 px. Videos play muted. Keep your message visible without sound.</p>
             </div>
 
@@ -324,15 +336,15 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
           {/* Live Preview + Clean Price Summary */}
           <div className="lg:col-span-5 flex flex-col gap-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase text-brand-purple">
+              <span className="text-xs font-extrabold uppercase text-[#191522]">
                 Preview
               </span>
-              <div className="flex items-center gap-1 p-1 rounded-full bg-light-surface border border-light-outline">
+              <div className="flex items-center gap-1 p-1 rounded-full bg-white border-2 border-[#191522]">
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('desktop')}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                    previewDevice === 'desktop' ? 'bg-brand-midnight text-on-brand-midnight' : ''
+                  className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                    previewDevice === 'desktop' ? 'bg-[#FF8500] text-[#191522]' : 'text-[#191522]/65'
                   }`}
                 >
                   <Monitor className="w-3 h-3" aria-hidden="true" />
@@ -341,8 +353,8 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('mobile')}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                    previewDevice === 'mobile' ? 'bg-brand-midnight text-on-brand-midnight' : ''
+                  className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                    previewDevice === 'mobile' ? 'bg-[#FF8500] text-[#191522]' : 'text-[#191522]/65'
                   }`}
                 >
                   <Smartphone className="w-3 h-3" aria-hidden="true" />
@@ -352,23 +364,24 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
             </div>
 
             <div
-              className={`rounded-3xl bg-light-surface border-2 border-light-outline p-4 flex flex-col gap-3 mx-auto w-full ${
+              className={`rounded-3xl bg-white border-2 border-[#191522] shadow-[4px_4px_0_#191522] p-4 flex flex-col gap-3 mx-auto w-full ${
                 previewDevice === 'mobile' ? 'max-w-[290px]' : ''
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold truncate">{adTitle || 'Advertisement Title'}</span>
-                <span className="px-2 py-0.5 rounded bg-brand-orange/20 border border-brand-orange font-bold text-[10px] shrink-0">
-                  {official?'OUTS11 · Official':'Ad · Sponsored'}
+                <span className="text-xs font-extrabold truncate text-[#191522]">{adTitle || 'Advertisement Title'}</span>
+                <span className="px-2 py-0.5 rounded-md bg-[#FFE8CC] border border-[#191522] text-[#191522] font-extrabold text-[10px] shrink-0">
+                  {official ? 'OUTS11 · Official' : 'Ad · Sponsored'}
                 </span>
               </div>
 
               {primaryMedia ? (
-                <div className={`rounded-2xl overflow-hidden bg-brand-midnight mx-auto ${aspectClass}`}>
+                <div className={`rounded-2xl overflow-hidden bg-[#EDE2FF] border-2 border-[#191522] mx-auto ${aspectClass}`}>
                   {primaryMedia.kind === 'video' ? (
                     <video
                       src={primaryMedia.url}
-                      autoPlay loop
+                      autoPlay
+                      loop
                       muted
                       playsInline
                       className="w-full h-full object-cover"
@@ -385,18 +398,18 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
                 </div>
               ) : (
                 <div
-                  className={`rounded-2xl bg-brand-lavender/40 border border-dashed border-light-outline flex items-center justify-center p-4 text-center text-xs font-bold text-light-on-surface-variant mx-auto ${aspectClass}`}
+                  className={`rounded-2xl bg-[#FFF9EE] border-2 border-dashed border-[#191522]/40 flex items-center justify-center p-4 text-center text-xs font-bold text-[#191522]/55 mx-auto ${aspectClass}`}
                 >
                   {aspectRatio} ad preview
                 </div>
               )}
 
               <div className="flex flex-col gap-1">
-                <p className="text-xs text-light-on-surface-variant">
+                <p className="text-xs font-medium text-[#191522]/75">
                   {offerText || 'Your short description appears here.'}
                 </p>
                 {destinationUrl.trim() && (
-                  <span className="text-[11px] font-bold text-brand-purple inline-flex items-center gap-1 pt-0.5 truncate">
+                  <span className="text-[11px] font-bold text-[#6025E8] inline-flex items-center gap-1 pt-0.5 truncate">
                     <span>{destinationUrl.trim()}</span>
                     <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                   </span>
@@ -404,65 +417,80 @@ export function AdsCampaignModal({ official=false, open, onClose, onSubmitted }:
               </div>
             </div>
 
-            {official ? <p className="font-bold text-sm">Free official header · Visible until removed by an admin.</p> : (
-            <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-xs font-bold text-light-on-surface-variant block">
-                    Total ({days} day{days === 1 ? '' : 's'})
-                  </span>
-                  <span className="font-mono text-xl font-extrabold text-brand-purple tabular-nums">
-                    {formatInrFromPaise(quote.baseAmountPaise)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPriceDetailsOpen((v) => !v)}
-                  className="min-h-[36px] px-3 rounded-full bg-light-surface-container border border-light-outline text-xs font-bold text-brand-purple inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <span>Price details</span>
-                  {priceDetailsOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-
-              {priceDetailsOpen && (
-                <div className="pt-2 border-t border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
-                  <div className="flex justify-between">
-                    <span>Ad rate ({days} × ₹100/day)</span>
-                    <span className="font-mono font-bold text-light-on-surface">
-                      {formatInrFromPaise(quote.baseAmountPaise)}
+            
+            {official ? (
+              <p className="font-extrabold text-sm text-[#16A34A]">
+                Free official header · Visible until removed by an admin.
+              </p>
+            ) : (
+              <div className="p-4 rounded-2xl bg-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-[#191522]/70 block">
+                      Total payable ({days} day{days === 1 ? '' : 's'}, incl. 18% GST)
+                    </span>
+                    <span className="font-mono text-xl font-extrabold text-[#191522] tabular-nums">
+                      {formatInrFromPaise(quote.customerTotalPaise)}
+                    </span>
+                    <span className="block text-[11px] font-medium text-[#191522]/65 mt-0.5 tabular-nums">
+                      Base {formatInrFromPaise(quote.baseAmountPaise)} + GST (18%) {formatInrFromPaise(quote.gstPaise)}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>GST (18%)</span>
-                    <span className="font-mono">+{formatInrFromPaise(quote.gstPaise)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-brand-purple pt-1 border-t border-light-outline-variant">
-                    <span>Total with GST (paid after approval)</span>
-                    <span className="font-mono">{formatInrFromPaise(quote.customerTotalPaise)}</span>
-                  </div>
-                  <p className="text-[11px] pt-1">
-                    Approval alone does not publish your ad. After approval, pay from My Posts. A test payment shows a private preview in Discover. Only a verified live payment makes your ad public.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPriceDetailsOpen((v) => !v)}
+                    className="min-h-[36px] px-3 rounded-lg bg-[#FFE8CC] border-2 border-[#191522] text-xs font-extrabold text-[#191522] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <span>Price details</span>
+                    {priceDetailsOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                  </button>
                 </div>
-              )}
-            </div>)}
+
+                {priceDetailsOpen && (
+                  <div className="pt-2 border-t-2 border-[#191522]/15 flex flex-col gap-1 text-xs text-[#191522]/80">
+                    <div className="flex justify-between">
+                      <span>Ad rate ({days} × ₹100/day)</span>
+                      <span className="font-mono font-bold text-[#191522]">
+                        {formatInrFromPaise(quote.baseAmountPaise)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>GST (18%)</span>
+                      <span className="font-mono">+{formatInrFromPaise(quote.gstPaise)}</span>
+                    </div>
+                    <div className="flex justify-between font-extrabold text-[#191522] pt-1 border-t border-[#191522]/15">
+                      <span>Total with GST (paid after approval)</span>
+                      <span className="font-mono">{formatInrFromPaise(quote.customerTotalPaise)}</span>
+                    </div>
+                    <p className="text-[11px] pt-1 text-[#191522]/65">
+                      Approval alone does not publish your ad. After approval, pay from My Posts. A test payment shows a private preview. Only a verified live payment makes your ad public.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[48px] w-full py-3 rounded-full bg-brand-orange text-on-brand-orange font-bold text-sm hover:opacity-95 transition-opacity inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="min-h-[48px] w-full py-3 rounded-full bg-[#FF8500] text-[#191522] border-2 border-[#191522] shadow-[3px_3px_0_#191522] font-extrabold text-sm hover:-translate-y-0.5 transition-all inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               )}
-              <span>{saving ? 'Submitting...' : official?'Publish free announcement':'Submit for Review'}</span>
+              <span>
+                {saving
+                  ? 'Submitting...'
+                  : official
+                    ? 'Publish free announcement'
+                    : 'Submit for Review'}
+              </span>
             </button>
           </div>
         </form>

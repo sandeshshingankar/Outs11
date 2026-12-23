@@ -1,10 +1,5 @@
 import { NextResponse } from 'next/server';
-import {
-  getPaymentGatewayConfig,
-  RAZORPAY_SETUP_INSTRUCTIONS,
-
-} from '@/lib/payment-config';
-import { DURABLE_LEDGER_REMEDIATION } from '@/lib/razorpay-server';
+import { getPaymentGatewayConfig, PAYU_SETUP_INSTRUCTIONS } from '@/lib/payment-config';
 import { probeBackendFirestoreAccess } from '@/lib/server-auth';
 
 export const dynamic = 'force-dynamic';
@@ -15,23 +10,19 @@ export async function GET() {
     probeBackendFirestoreAccess(),
   ]);
 
-  const setupInstructions = config.razorpayConfigured
-    ? backendDbAccess.available
-      ? RAZORPAY_SETUP_INSTRUCTIONS
-      : [...RAZORPAY_SETUP_INSTRUCTIONS, ...DURABLE_LEDGER_REMEDIATION]
-    : config.mode === 'disabled' && (process.env.RAZORPAY_KEY_ID || '').trim()
-      ? RAZORPAY_SETUP_INSTRUCTIONS
-      : RAZORPAY_SETUP_INSTRUCTIONS;
-
   return NextResponse.json(
     {
       ...config,
-      setupInstructions,
+      setupInstructions: config.payuConfigured ? [] : PAYU_SETUP_INSTRUCTIONS,
       databasePersistence: {
         durableLedgerAvailable: backendDbAccess.available,
         serverLedgerActive: backendDbAccess.available,
-        webhookFirestoreSyncAvailable: backendDbAccess.available,
-        webhookFirestoreBlocker: backendDbAccess.available ? null : 'Ledger unavailable',
+        webhookFirestoreSyncAvailable: config.payuConfigured && backendDbAccess.available,
+        webhookFirestoreBlocker: !config.payuConfigured
+          ? config.message
+          : backendDbAccess.available
+            ? null
+            : 'PayU webhook uses local preview ledger until backend Firestore IAM is available.',
         webhookFirestoreStatusCode: backendDbAccess.statusCode ?? null,
       },
     },

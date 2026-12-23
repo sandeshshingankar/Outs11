@@ -174,25 +174,27 @@ export function MessagesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-brand-midnight/65 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#191522]/55 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       onClick={onClose}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl max-w-4xl w-full h-[90dvh] overflow-hidden flex flex-col"
+        className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] max-w-4xl w-full h-[90dvh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-light-outline-variant flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <MessageSquare className="w-5 h-5 text-brand-purple" aria-hidden="true" />
-            <h3 className="font-headline text-lg font-bold">Messages</h3>
+        <div className="px-5 py-3.5 bg-[#EDE2FF] border-b-2 border-[#191522] flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-xl bg-[#6025E8] border-2 border-[#191522] text-white grid place-items-center">
+              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <h3 className="font-headline text-lg font-extrabold text-[#191522]">Messages</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close messages"
-            className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
+            className="min-w-[38px] min-h-[38px] rounded-xl bg-white border-2 border-[#191522] hover:bg-[#FF91C8] text-[#191522] grid place-items-center cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -200,13 +202,13 @@ export function MessagesModal({
 
         {!user ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-sm font-bold">
+            <p className="text-sm font-bold text-[#191522]">
               Sign in with a verified student account to use private 1:1 messaging and attachments.
             </p>
             <button
               type="button"
               onClick={() => signInGoogle().catch(() => {})}
-              className="px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] text-xs font-extrabold cursor-pointer"
             >
               Sign in with Google
             </button>
@@ -214,14 +216,14 @@ export function MessagesModal({
         ) : (
           <div className="flex-1 grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-rows-1 md:grid-cols-12 min-h-0">
             {/* Conversations List */}
-            <aside className="md:col-span-4 border-b md:border-b-0 md:border-r border-light-outline-variant overflow-y-auto p-3 flex flex-col gap-1.5 max-h-24 md:max-h-full">
+            <aside className="md:col-span-4 border-b-2 md:border-b-0 md:border-r-2 border-[#191522] bg-white overflow-y-auto p-3 flex flex-col gap-2 max-h-28 md:max-h-full">
               {loadingConvs ? (
-                <div className="p-4 flex items-center gap-2 text-xs font-bold text-light-on-surface-variant">
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <div className="p-4 flex items-center gap-2 text-xs font-bold text-[#191522]/70">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#6025E8]" aria-hidden="true" />
                   <span>Loading chats...</span>
                 </div>
               ) : conversations.length === 0 ? (
-                <p className="p-3 text-xs text-light-on-surface-variant">
+                <p className="p-3 text-xs font-medium text-[#191522]/65">
                   Open an application or order to discuss the work.
                 </p>
               ) : (
@@ -229,15 +231,27 @@ export function MessagesModal({
                   <button
                     key={conv.id}
                     type="button"
-                    onClick={() => {setReportTargetOpen(false);setReportDetails('');setActiveConv(conv)}}
-                    className={`p-3 rounded-2xl text-left border transition-colors cursor-pointer ${
+                    onClick={() => {
+                      setReportTargetOpen(false);
+                      setReportDetails('');
+                      setActiveConv(conv);
+                    }}
+                    className={`p-3 rounded-2xl text-left border-2 transition-all cursor-pointer ${
                       activeConv?.id === conv.id
-                        ? 'bg-brand-lavender border-brand-purple'
-                        : 'bg-light-surface border-light-outline-variant hover:border-brand-purple'
+                        ? 'bg-[#EDE2FF] border-[#191522] shadow-[2px_2px_0_#6025E8]'
+                        : 'bg-[#FFF9EE] border-[#191522]/20 hover:border-[#6025E8]'
                     }`}
                   >
-                    <p className="text-xs font-bold truncate">{conv.title} {unread[conv.id] && <span className="text-brand-purple">New</span>}</p>
-                    <p className="text-[11px] text-light-on-surface-variant truncate">
+                    <p className="text-xs font-extrabold truncate text-[#191522] flex items-center justify-between gap-1">
+                      <span className="truncate">{conv.title}</span>
+                      {unread[conv.id] && (
+                        <span className="inline-flex items-center gap-1 shrink-0 text-[10px] font-extrabold text-[#6025E8]">
+                          <span className="w-2 h-2 rounded-full bg-[#6025E8]" aria-hidden="true" />
+                          New
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] font-medium text-[#191522]/65 truncate mt-0.5">
                       {conv.participantNames.join(' · ')}
                     </p>
                   </button>
@@ -249,10 +263,10 @@ export function MessagesModal({
             <div className="min-w-0 md:col-span-8 flex flex-col min-h-0">
               {activeConv && activeConv.participantIds.includes(user.uid) ? (
                 <>
-                  <div className="px-4 py-2.5 border-b border-light-outline-variant flex flex-wrap items-center justify-between gap-2 bg-light-surface">
+                  <div className="px-4 py-2.5 border-b-2 border-[#191522] flex flex-wrap items-center justify-between gap-2 bg-white">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold truncate">{activeConv.title}</p>
-                      <p className="text-[11px] text-light-on-surface-variant">
+                      <p className="text-sm font-extrabold truncate text-[#191522]">{activeConv.title}</p>
+                      <p className="text-[11px] font-medium text-[#191522]/65">
                         Participants: {activeConv.participantNames.join(' & ')}
                       </p>
                     </div>
@@ -264,15 +278,19 @@ export function MessagesModal({
                           setReportTargetIdOverride('');
                           setReportTargetOpen((v) => !v);
                         }}
-                        className="px-2.5 py-1 rounded-full bg-light-surface-container border border-light-outline text-[11px] font-bold text-error inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-full bg-[#FEE2E2] border border-[#DC2626] text-[11px] font-bold text-[#991B1B] inline-flex items-center gap-1 cursor-pointer hover:bg-[#FECACA] transition-colors"
                       >
                         <Flag className="w-3 h-3" aria-hidden="true" />
                         <span>Report / Appeal</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleBlockToggle().catch(()=>onToast("Could not update block settings."))}
-                        className="px-2.5 py-1 rounded-full bg-error-soft text-on-error-soft text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        onClick={() =>
+                          void handleBlockToggle().catch(() =>
+                            onToast('Could not update block settings.')
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-full bg-[#FFF9EE] border-2 border-[#191522] text-[#DC2626] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FEE2E2] transition-colors"
                       >
                         <Ban className="w-3 h-3" aria-hidden="true" />
                         <span>
@@ -285,10 +303,10 @@ export function MessagesModal({
                   {reportTargetOpen && (
                     <form
                       onSubmit={handleSubmitReport}
-                      className="p-3 bg-error-soft/50 border-b border-error/30 flex flex-col gap-2"
+                      className="p-3 bg-[#FEE2E2] border-b-2 border-[#DC2626] flex flex-col gap-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-light-on-surface">
+                        <span className="text-[11px] font-extrabold text-[#991B1B]">
                           {reportTargetType === 'message'
                             ? 'Report specific chat message'
                             : 'Report conversation or submit an appeal'}
@@ -302,11 +320,11 @@ export function MessagesModal({
                               setReportReason('Misleading');
                               setReportDetails('[USER APPEAL] ');
                             }}
-                            className="font-bold text-brand-purple underline cursor-pointer"
+                            className="font-bold text-[#6025E8] underline cursor-pointer"
                           >
                             Switch to Moderation Appeal
                           </button>
-                          <Link href="/contact#support" className="font-bold underline">
+                          <Link href="/contact#support" className="font-bold underline text-[#191522]">
                             Open Support Desk
                           </Link>
                         </div>
@@ -315,7 +333,7 @@ export function MessagesModal({
                         <select
                           value={reportReason}
                           onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
-                          className="rounded-lg border border-light-outline bg-light-surface px-2 py-1 text-xs font-bold"
+                          className="rounded-lg border-2 border-[#191522] bg-white text-[#191522] px-2 py-1 text-xs font-bold"
                         >
                           <option value="Harassment">Harassment / Abuse</option>
                           <option value="Misleading">Off-platform Payment / Appeal</option>
@@ -328,11 +346,11 @@ export function MessagesModal({
                           value={reportDetails}
                           onChange={(e) => setReportDetails(e.target.value)}
                           placeholder="Describe what happened..."
-                          className="flex-1 min-w-[180px] rounded-lg border border-light-outline bg-light-surface px-2.5 py-1 text-xs"
+                          className="flex-1 min-w-[180px] rounded-lg border-2 border-[#191522] bg-white text-[#191522] px-2.5 py-1 text-xs"
                         />
                         <button
                           type="submit"
-                          className="px-3 py-1 rounded-full bg-error text-on-error text-xs font-bold cursor-pointer"
+                          className="px-3 py-1 rounded-full bg-[#DC2626] text-white border-2 border-[#191522] text-xs font-extrabold cursor-pointer"
                         >
                           Submit
                         </button>
@@ -340,12 +358,15 @@ export function MessagesModal({
                     </form>
                   )}
 
-                  {isBlocked ? <p className="p-4 text-sm">Chat is blocked.</p> :
-                    <LiveThread key={user.uid+':'+activeConv.id} room={activeConv.id} user={user}/>}
+                  {isBlocked ? (
+                    <p className="p-4 text-sm font-bold text-[#DC2626]">Chat is blocked.</p>
+                  ) : (
+                    <LiveThread key={user.uid + ':' + activeConv.id} room={activeConv.id} user={user} />
+                  )}
                 </>
               ) : (
-                <div className="flex-1 flex items-center justify-center p-6 text-xs text-light-on-surface-variant">
-                  Select a conversation on the left or open one from an active transaction.
+                <div className="flex-1 flex items-center justify-center p-6 text-xs font-semibold text-[#191522]/65">
+                  Select a conversation on the left or click Message on any application or order.
                 </div>
               )}
             </div>

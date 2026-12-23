@@ -1,8 +1,15 @@
 import type {NextConfig} from 'next';
+import {PHASE_DEVELOPMENT_SERVER} from 'next/constants';
 
-const nextConfig: NextConfig = {
+export default function config(phase: string): NextConfig {
+  const nextConfig: NextConfig = {
+  distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
   reactStrictMode: true,
   poweredByHeader: false,
+  experimental: {
+    cpus: 2,
+    devtoolSegmentExplorer: false,
+  },
   async rewrites() {
     return {beforeFiles: [{ source: '/assets/aistudio/:path*', destination: '/unavailable' }], afterFiles: [], fallback: []};
   },
@@ -13,7 +20,7 @@ const nextConfig: NextConfig = {
         { key: 'Permissions-Policy', value: 'camera=(), microphone=(), usb=(), serial=(), hid=(), display-capture=(), bluetooth=()' },
         { key: 'X-DNS-Prefetch-Control', value: 'off' },
         { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-        { key: 'Content-Security-Policy', value: "object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://aistudio.google.com https://*.googleusercontent.com; form-action 'self' https://accounts.google.com https://*.razorpay.com" },
+        { key: 'Content-Security-Policy', value: "object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://aistudio.google.com https://*.googleusercontent.com; form-action 'self' https://accounts.google.com https://test.payu.in https://secure.payu.in" },
       ] },
       { source: '/api/:path*', headers: [
         { key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' },
@@ -49,8 +56,9 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   transpilePackages: ['motion'],
   webpack: (config, {dev}) => {
+    if (!dev) config.cache = false;
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
-    // Do not modify—file watching is disabled to prevent flickering during agent edits.
+    // Do not modifyâ€”file watching is disabled to prevent flickering during agent edits.
     if (dev && process.env.DISABLE_HMR === 'true') {
       config.watchOptions = {
         ignored: /.*/,
@@ -60,4 +68,5 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+  return nextConfig;
+}

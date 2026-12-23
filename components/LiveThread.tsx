@@ -79,60 +79,200 @@ function Bubble({room,m,uid}:{room:string;m:Header;uid:string}){
   observer.observe(ref.current);window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);
   return()=>{observer.disconnect();window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check)};
  },[body,mine,m.id,m.seen,room]);
- if(!body)return <p className="text-xs text-center">{failed?'Message unavailable. Reopen this conversation to retry.':'Loading…'}</p>;
- return <div ref={ref} className={'max-w-[86%] w-fit rounded-2xl px-4 py-2 break-words text-sm '+(mine?'ml-auto bg-brand-purple text-white rounded-br-sm':'bg-brand-lavender text-on-brand-lavender rounded-bl-sm')}>
- {/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(body.text)?<a href={body.text} target="_blank" rel="noopener noreferrer" className="font-bold underline">Join Google Meet ↗</a>:<span className="whitespace-pre-wrap">{body.text}</span>}
- {body.file&&<SharedFile file={body.file}/>}
- {detectOffPlatformPaymentSignal(body.text).flagged&&<p className="text-xs font-semibold">{OFF_PLATFORM_WARNING_COPY}</p>}
- <p className="mt-1 text-[10px] text-right opacity-90">{new Date(m.sent).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})} {mine&&(m.seen?'· ✓✓ Seen':'· ✓ Sent')}</p></div>
+  if (!body) return <p className="text-xs text-center text-[#191522]/55">{failed ? 'Message unavailable. Reopen this conversation to retry.' : 'Loading…'}</p>;
+  return (
+    <div
+      ref={ref}
+      className={
+        'max-w-[86%] w-fit rounded-2xl px-4 py-2.5 break-words text-sm ' +
+        (mine
+          ? 'ml-auto bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] font-medium rounded-br-sm'
+          : 'bg-white text-[#191522] border-2 border-[#191522] shadow-[2px_2px_0_#191522] rounded-bl-sm')
+      }
+    >
+      {/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(body.text) ? (
+        <a href={body.text} target="_blank" rel="noopener noreferrer" className="font-bold underline">
+          Join Google Meet ↗
+        </a>
+      ) : (
+        <span className="whitespace-pre-wrap">{body.text}</span>
+      )}
+      {body.file && <SharedFile file={body.file} />}
+      {detectOffPlatformPaymentSignal(body.text).flagged && (
+        <p className={`text-xs font-semibold mt-1 ${mine ? 'text-[#FEF08A]' : 'text-[#92400E]'}`}>{OFF_PLATFORM_WARNING_COPY}</p>
+      )}
+      <p className={`mt-1 text-[10px] font-medium text-right ${mine ? 'text-white/80' : 'text-[#191522]/55'}`}>
+        {new Date(m.sent).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}{' '}
+        {mine && (m.seen ? '· ✓✓ Seen' : '· ✓ Sent')}
+      </p>
+    </div>
+  );
 }
-export function LiveThread({room,user}:{room:string;user:User}){
- const [messages,setMessages]=useState<Header[]>([]),[text,setText]=useState(''),[file,setFile]=useState<File>(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[count,setCount]=useState(25);
- const box=useRef<HTMLDivElement>(null);
- const last=messages.at(-1)?.id;
- useEffect(()=>{
-   if(box.current)box.current.scrollTop=box.current.scrollHeight;
- },[last]);
- useEffect(()=>{
-  let all:Header[]=[];
-  
-  const refresh=()=>{
-    const now=Date.now();setMessages(all.filter(m=>expires(m)>now));
-  };
-  const stop=onSnapshot(query(collection(db,'conversations',room,'receipts'),orderBy('sentAt','desc'),limit(count)),{includeMetadataChanges:true},snap=>{
-   if(snap.metadata.fromCache)return;
-   all=snap.docs.flatMap(d=>{const x=d.data();return x.sentAt instanceof Timestamp?[{id:d.id,sender:x.sender,sent:x.sentAt.toMillis(),seen:x.seenAt?.toMillis()||0}]:[]}).reverse();refresh();
-  },()=>{all=[];setMessages([]);setError('Unable to open chat. Check your access.')});
-  const tick=setInterval(refresh,5000);return()=>{stop();clearInterval(tick)};
- },[room,count]);
- async function send(e:React.FormEvent){
-  e.preventDefault();if(busy||(!text.trim()&&!file))return;
-  if(!navigator.onLine){setError('Reconnect to send. Your recipient can be offline.');return}
-  if(!checkActionRateLimit('live_'+user.uid,15000,8).allowed){setError('Wait a few seconds before sending again.');return}
-  setBusy(true);setError('');
-  try{
-   const parent=doc(db,'conversations',room),meta=doc(collection(parent,'receipts')),batch=writeBatch(db);
-   batch.set(meta,{sender:user.uid,sentAt:serverTimestamp(),seenAt:null});
-   batch.set(doc(parent,'contents',meta.id),{text:text.trim(),name:file?.name||'',bytes:file?Bytes.fromUint8Array(new Uint8Array(await file.arrayBuffer())):null});
-   batch.update(parent,{updatedAt:serverTimestamp()});
-   await batch.commit();setText('');setFile(undefined);
-  }catch{setError('Not sent. Check your connection and conversation access.')}
-  finally{setBusy(false)}
- }
- return <div className="flex min-h-0 flex-1 flex-col bg-light-surface">
- <p className="text-[11px] text-center p-2 bg-brand-lavender text-on-brand-lavender">Visible for 24 hours after Seen, up to 7 days from sending. Recipients can save copies.</p>
- <div ref={box} role="log" className="flex-1 min-h-0 overflow-auto p-4 space-y-3">
- {messages.length>=count&&<button className="text-xs font-bold" onClick={()=>setCount(c=>c+25)}>Earlier messages</button>}
- {!messages.length&&<div className="text-center text-sm p-5"><b>Discuss the work</b><p>Ask a question or share a reference image. Your message will be waiting when they return.</p></div>}
- {messages.map(m=><Bubble key={m.id} room={room} m={m} uid={user.uid}/>)}</div>
- {error&&<p role="alert" className="text-xs text-red-700 px-4 py-1">{error}</p>}
- {file&&<button type="button" disabled={busy} className="text-xs truncate text-left px-4" onClick={()=>setFile(undefined)}>{file.name} <X className="inline w-4"/> Remove</button>}
- {detectOffPlatformPaymentSignal(text).flagged&&<p className="px-3 text-xs text-amber-800">{OFF_PLATFORM_WARNING_COPY}</p>}
- <form onSubmit={send} className="flex gap-2 items-center border-t p-3 border-light-outline-variant">
- <label className="cursor-pointer p-2" title="JPG, PNG, PDF, TXT"><Paperclip size={18}/><input type="file" className="sr-only" aria-label="Attach image or document" disabled={busy} accept=".jpg,.jpeg,.png,.pdf,.txt" onChange={async e=>{
- const raw=e.target.files?.[0];e.target.value='';if(!raw)return;setBusy(true);
- try{const f=await shrink(raw);const type=await validate(f);setFile(new File([f],f.name,{type}));setError('')}catch{setFile(undefined);setError('Use JPG or PNG up to 12 MB for compression, or PDF/TXT up to 700 KB. Final size must fit 700 KB.')}finally{setBusy(false)}
- }}/></label>
- <input aria-label="Message" value={text} onChange={e=>setText(e.target.value)} disabled={busy} maxLength={1500} placeholder="Message or Google Meet link" className="flex-1 min-w-0 rounded-full border border-light-outline bg-light-surface-container px-4 py-3 text-sm"/>
- <button disabled={busy||(!text.trim()&&!file)} aria-label="Send" className="bg-brand-purple text-white disabled:opacity-40 rounded-full p-3"><Send size={17}/></button></form></div>
+export function LiveThread({ room, user }: { room: string; user: User }) {
+  const [messages, setMessages] = useState<Header[]>([]),
+    [text, setText] = useState(''),
+    [file, setFile] = useState<File>(),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [count, setCount] = useState(25);
+  const box = useRef<HTMLDivElement>(null);
+  const last = messages.at(-1)?.id;
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [last]);
+  useEffect(() => {
+    let all: Header[] = [];
+
+    const refresh = () => {
+      const now = Date.now();
+      setMessages(all.filter((m) => expires(m) > now));
+    };
+    const stop = onSnapshot(
+      query(collection(db, 'conversations', room, 'receipts'), orderBy('sentAt', 'desc'), limit(count)),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache) return;
+        all = snap.docs
+          .flatMap((d) => {
+            const x = d.data();
+            return x.sentAt instanceof Timestamp ? [{ id: d.id, sender: x.sender, sent: x.sentAt.toMillis(), seen: x.seenAt?.toMillis() || 0 }] : [];
+          })
+          .reverse();
+        refresh();
+      },
+      () => {
+        all = [];
+        setMessages([]);
+        setError('Unable to open chat. Check your access.');
+      }
+    );
+    const tick = setInterval(refresh, 5000);
+    return () => {
+      stop();
+      clearInterval(tick);
+    };
+  }, [room, count]);
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || (!text.trim() && !file)) return;
+    if (!navigator.onLine) {
+      setError('Reconnect to send. Your recipient can be offline.');
+      return;
+    }
+    if (!checkActionRateLimit('live_' + user.uid, 15000, 8).allowed) {
+      setError('Wait a few seconds before sending again.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const parent = doc(db, 'conversations', room),
+        meta = doc(collection(parent, 'receipts')),
+        batch = writeBatch(db);
+      batch.set(meta, { sender: user.uid, sentAt: serverTimestamp(), seenAt: null });
+      batch.set(doc(parent, 'contents', meta.id), {
+        text: text.trim(),
+        name: file?.name || '',
+        bytes: file ? Bytes.fromUint8Array(new Uint8Array(await file.arrayBuffer())) : null,
+      });
+      batch.update(parent, { updatedAt: serverTimestamp() });
+      await batch.commit();
+      setText('');
+      setFile(undefined);
+    } catch {
+      setError('Not sent. Check your connection and conversation access.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[#FFF9EE] text-[#191522]">
+      <p className="text-[11px] font-medium text-center p-2 bg-[#EDE2FF]/70 border-b border-[#191522]/15 text-[#191522]/75">
+        Visible for 24 hours after Seen, up to 7 days from sending. Recipients can save copies.
+      </p>
+      <div ref={box} role="log" className="flex-1 min-h-0 overflow-auto p-4 space-y-3">
+        {messages.length >= count && (
+          <button
+            type="button"
+            className="text-xs font-extrabold text-[#6025E8] hover:underline cursor-pointer"
+            onClick={() => setCount((c) => c + 25)}
+          >
+            Earlier messages
+          </button>
+        )}
+        {!messages.length && (
+          <div className="text-center text-sm p-6 text-[#191522]/70">
+            <b className="text-[#191522] block mb-1">Discuss the work</b>
+            <p className="text-xs">Ask a question or share a reference image. Your message will be waiting when they return.</p>
+          </div>
+        )}
+        {messages.map((m) => (
+          <Bubble key={m.id} room={room} m={m} uid={user.uid} />
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="text-xs text-[#991B1B] font-bold px-4 py-1.5 bg-[#FEE2E2] border-t border-[#DC2626]">
+          {error}
+        </p>
+      )}
+      {file && (
+        <button
+          type="button"
+          disabled={busy}
+          className="text-xs text-[#6025E8] font-bold truncate text-left px-4 py-1 cursor-pointer bg-[#EDE2FF]/60"
+          onClick={() => setFile(undefined)}
+        >
+          {file.name} <X className="inline w-4" /> Remove
+        </button>
+      )}
+      {detectOffPlatformPaymentSignal(text).flagged && (
+        <p className="px-3 py-1 text-xs font-semibold text-[#92400E] bg-[#FEF3C7] border-t border-[#D97706]">{OFF_PLATFORM_WARNING_COPY}</p>
+      )}
+      <form onSubmit={send} className="flex gap-2 items-center border-t-2 p-3 border-[#191522] bg-white">
+        <label className="cursor-pointer p-2.5 rounded-xl border-2 border-[#191522] bg-[#FFF9EE] text-[#191522] hover:bg-[#EDE2FF] transition-colors" title="JPG, PNG, PDF, TXT">
+          <Paperclip size={18} />
+          <input
+            type="file"
+            className="sr-only"
+            aria-label="Attach image or document"
+            disabled={busy}
+            accept=".jpg,.jpeg,.png,.pdf,.txt"
+            onChange={async (e) => {
+              const raw = e.target.files?.[0];
+              e.target.value = '';
+              if (!raw) return;
+              setBusy(true);
+              try {
+                const f = await shrink(raw);
+                const type = await validate(f);
+                setFile(new File([f], f.name, { type }));
+                setError('');
+              } catch {
+                setFile(undefined);
+                setError('Use JPG or PNG up to 12 MB for compression, or PDF/TXT up to 700 KB. Final size must fit 700 KB.');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        </label>
+        <input
+          aria-label="Message"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          disabled={busy}
+          maxLength={1500}
+          placeholder="Message or Google Meet link"
+          className="flex-1 min-w-0 rounded-full border-2 border-[#191522] bg-[#FFF9EE] text-[#191522] placeholder:text-[#191522]/45 px-4 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#6025E8]"
+        />
+        <button
+          disabled={busy || (!text.trim() && !file)}
+          aria-label="Send"
+          className="bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] disabled:opacity-40 rounded-full p-2.5 cursor-pointer hover:bg-[#4F1CC4] transition-colors"
+        >
+          <Send size={17} />
+        </button>
+      </form>
+    </div>
+  );
 }

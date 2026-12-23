@@ -1,4 +1,5 @@
 'use client';
+import RentalPreview from '@/components/RentalPreview';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -28,6 +29,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useFirebase } from '@/components/FirebaseProvider';
+import { usePopup } from '@/components/PopupProvider';
+import { emitNotification } from '@/lib/notifications';
 import { BrandLogo } from '@/components/BrandLogo';
 import { AttachmentGallery } from '@/components/AttachmentGallery';
 import { estimateGatewayChargePaise, formatInrFromPaise } from '@/lib/commission';
@@ -37,7 +40,17 @@ import {AdsCampaignModal,AdCampaignRecord} from '@/components/AdsCampaignModal';
 import {CreateListingModal,CreateActionMode} from '@/components/CreateListingModal';
 import {RemovePost,TrashBin} from '@/components/TrashBin';
 import SupportDesk from '@/components/SupportDesk';
-import { RazorpayOrderState } from '@/lib/razorpay-server';
+
+type HistoricalOrderState =
+  | 'CREATED'
+  | 'PENDING'
+  | 'PAID'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'REFUND_PENDING'
+  | 'PARTIALLY_REFUNDED'
+  | 'REFUNDED'
+  | 'REFUND_FAILED';
 
 type AdminTab =
   | 'overview'
@@ -67,6 +80,7 @@ interface AdminListingRow {
   id: string;
   title: string;
   category: string;
+  ownerId?: string;
   ownerName: string;
   status: string;
   moderationStatus: string;
@@ -78,6 +92,8 @@ interface AdminListingRow {
 interface AdminDisputeRow {
   id: string;
   transactionId: string;
+  raisedById?: string;
+  againstId?: string;
   raisedByName: string;
   category: string;
   description: string;
@@ -87,6 +103,7 @@ interface AdminDisputeRow {
 
 interface AdminReportRow {
   id: string;
+  reporterId?: string;
   targetType: string;
   targetId: string;
   reason: string;
@@ -142,8 +159,8 @@ interface AdminLedgerOrderRow {
   payerUid: string;
   expectedAmountPaise: number;
   currency: string;
-  environment: 'razorpay_test' | 'razorpay_live';
-  orderState: RazorpayOrderState;
+  environment: 'historical_test' | 'historical_live';
+  orderState: HistoricalOrderState;
   status: string;
   paymentId: string | null;
   refundId: string | null;
@@ -168,9 +185,8 @@ interface AdminPaymentsTelemetry {
   gateway: {
     mode: string;
     configured: boolean;
-    razorpayConfigured: boolean;
-    razorpayMode: string;
     livePaymentsEnabled: boolean;
+    message?: string;
   };
   backendDbAccess: {
     available: boolean;
@@ -179,7 +195,7 @@ interface AdminPaymentsTelemetry {
   };
   durableLedgerAvailable?: boolean;
   durableLedgerBlocker?: string | null;
-  countsByState: Record<RazorpayOrderState, number>;
+  countsByState: Record<HistoricalOrderState, number>;
   testSummary: {
     ordersCount: number;
     paidVolumePaise: number;
@@ -195,7 +211,7 @@ interface AdminPaymentsTelemetry {
   orders: AdminLedgerOrderRow[];
 }
 
-const ORDER_STATE_BADGE_STYLES: Record<RazorpayOrderState, string> = {
+const ORDER_STATE_BADGE_STYLES: Record<HistoricalOrderState, string> = {
   CREATED: 'bg-light-surface border border-light-outline text-light-on-surface-variant',
   PENDING: 'bg-warning-soft text-on-warning-soft',
   PAID: 'bg-success-soft text-on-success-soft',
@@ -209,6 +225,7 @@ const ORDER_STATE_BADGE_STYLES: Record<RazorpayOrderState, string> = {
 
 export default function AdminConsolePage() {
   const { user, authReady, isAdmin, signInGoogle } = useFirebase();
+  const { confirm, toast } = usePopup();
 
   const [tab, setTab] = useState<AdminTab>('overview');
 
@@ -234,7 +251,7 @@ export default function AdminConsolePage() {
   const [paymentsData, setPaymentsData] = useState<AdminPaymentsTelemetry | null>(null);
 
   const [pendingOnlyUsers, setPendingOnlyUsers] = useState(false);
-  const [paymentEnvFilter, setPaymentEnvFilter] = useState<'all' | 'razorpay_test' | 'razorpay_live'>('all');
+  const [paymentEnvFilter, setPaymentEnvFilter] = useState<'all' | 'historical_test' | 'historical_live'>('all');
   const [visibleLimit, setVisibleLimit] = useState(30);
 
   const writeAudit = useCallback(
@@ -290,6 +307,7 @@ export default function AdminConsolePage() {
             id: d.id,
             title: x.title || 'Listing',
             category: x.category || 'Tasks',
+            ownerId: typeof x.ownerId === 'string' ? x.ownerId : undefined,
             ownerName: x.ownerName || 'Student',
             status: x.status || 'open',
             moderationStatus: x.moderationStatus || 'approved',
@@ -379,6 +397,22 @@ export default function AdminConsolePage() {
       updatedAt: serverTimestamp(),
     });
     await writeAudit('student_verification', 'user', uid, `Marked ${nextStatus}`);
+    if (user) {
+      void emitNotification({
+        recipientId: uid,
+        actorId: user.uid,
+        actorName: 'OUTS11 Admin',
+        type: 'verification',
+        title: nextStatus === 'verified' ? 'Student ID Verified ✓' : 'Student ID Review Update',
+        body:
+          nextStatus === 'verified'
+            ? 'Your campus ID was approved by OUTS11 Admin.'
+            : 'Your student ID submission was rejected. Open Profile to resubmit.',
+        linkTab: 'Profile',
+        targetCollection: 'users',
+        targetId: uid,
+      });
+    }
     setStatusMsg(`Student ${uid} verification marked ${nextStatus}.`);
     void loadAdminData();
   };
@@ -389,6 +423,16 @@ export default function AdminConsolePage() {
       return;
     }
     const nextSuspended = !u.isSuspended;
+    const ok = await confirm({
+      title: nextSuspended ? `Suspend ${u.fullName}?` : `Reactivate ${u.fullName}?`,
+      message: nextSuspended
+        ? 'Suspending pauses this account from applying or posting.'
+        : 'Reactivating restores normal campus access for this student.',
+      confirmLabel: nextSuspended ? 'Suspend User' : 'Unsuspend',
+      tone: nextSuspended ? 'danger' : 'primary',
+    });
+    if (!ok) return;
+
     await updateDoc(doc(db, 'users', u.uid), {
       isSuspended: nextSuspended,
       updatedAt: serverTimestamp(),
@@ -398,6 +442,21 @@ export default function AdminConsolePage() {
       'user',
       u.uid
     );
+    if (user) {
+      void emitNotification({
+        recipientId: u.uid,
+        actorId: user.uid,
+        actorName: 'OUTS11 Admin',
+        type: 'system',
+        title: nextSuspended ? 'Account paused' : 'Account reactivated',
+        body: nextSuspended
+          ? 'Your account access was temporarily paused. Contact Support Desk for appeal details.'
+          : 'Your OUTS11 account has been reactivated.',
+        linkTab: 'Support Desk',
+        targetCollection: 'users',
+        targetId: u.uid,
+      });
+    }
     setStatusMsg(`User ${u.fullName} ${nextSuspended ? 'suspended' : 'reactivated'}.`);
     void loadAdminData();
   };
@@ -409,7 +468,9 @@ export default function AdminConsolePage() {
   ) => {
     const targetAd = ads.find((a) => a.id === adId);
     if (!targetAd) return;
-    const livePaid = targetAd.paymentStatus === 'verified' && targetAd.paymentMode === 'razorpay_live';
+    const livePaid =
+      targetAd.paymentStatus === 'verified' &&
+      (targetAd.paymentMode === 'razorpay_live' || targetAd.paymentMode === 'payu_live');
     const nextStatus = decision !== 'approved' ? 'rejected'
       : livePaid ? 'active'
       : (targetAd.paymentStatus ?? 'unpaid') === 'unpaid' ? 'approved_unpaid' : 'paused';
@@ -421,6 +482,24 @@ export default function AdminConsolePage() {
       updatedAt: serverTimestamp(),
     });
     await writeAudit('moderate_ad', 'adCampaign', adId, `${decision} (${nextStatus}) ${note || ''}`);
+    if (user && targetAd.ownerId) {
+      void emitNotification({
+        recipientId: targetAd.ownerId,
+        actorId: user.uid,
+        actorName: 'OUTS11 Admin',
+        type: 'ad',
+        title: decision === 'approved' ? 'Ad approved!' : 'Ad campaign rejected',
+        body:
+          nextStatus === 'approved_unpaid'
+            ? `"${targetAd.title.slice(0, 70)}" is approved! Pay from My Posts to activate.`
+            : decision === 'approved'
+              ? `"${targetAd.title.slice(0, 70)}" was approved.`
+              : `"${targetAd.title.slice(0, 70)}" was rejected: ${note || 'Policy violation'}.`,
+        linkTab: 'My Posts',
+        targetCollection: 'adCampaigns',
+        targetId: adId,
+      });
+    }
     setStatusMsg(nextStatus === 'approved_unpaid' ? 'Approved. The advertiser must pay from their dashboard. This ad is not live.' : `Ad campaign ${adId} ${decision}.`);
     void loadAdminData();
   };
@@ -428,6 +507,7 @@ export default function AdminConsolePage() {
   const handleModerateListing = async (listing: AdminListingRow, status: 'rejected' | 'approved') => {
     const isIsolatedTest =
       listing.fundingGateway === 'razorpay_test' ||
+      listing.fundingGateway === 'payu_test' ||
       listing.fundingStatus === 'sandbox_paid' ||
       listing.fundingStatus === 'sandbox_refunded';
     const nonPublicStatus =
@@ -450,52 +530,64 @@ export default function AdminConsolePage() {
       listing.id,
       `${status} (isPublic=${nextPublic})`
     );
+    if (user && listing.ownerId) {
+      void emitNotification({
+        recipientId: listing.ownerId,
+        actorId: user.uid,
+        actorName: 'OUTS11 Admin',
+        type: 'system',
+        title: `Post ${status}`,
+        body: `"${listing.title.slice(0, 80)}" was marked ${status}.`,
+        linkTab: 'My Posts',
+        targetCollection: 'listings',
+        targetId: listing.id,
+      });
+    }
     setStatusMsg(
       `Listing ${listing.id} marked ${status}${isIsolatedTest ? ' (kept isolated as Test Mode)' : ''}.`
     );
     void loadAdminData();
   };
 
-  const handleAdvanceTransaction = async (
-    tx: TransactionRecord,
-    nextState: 'Payout Processing' | 'Settled' | 'Refunded'
-  ) => {
-    const nextHistory = [
-      ...(tx.history || []),
-      {
-        state: nextState,
-        actorId: user?.uid || 'admin',
-        actorName: 'Admin Ops',
-        note: `Admin set state to ${nextState}`,
-        timestamp: new Date().toISOString(),
-      },
-    ].slice(-32);
-    await updateDoc(doc(db, 'transactions', tx.id), {
-      state: nextState,
-      ...(nextState === 'Refunded'
-        ? {
-            paymentStatus:
-              tx.paymentGateway === 'razorpay_test' ? 'sandbox_refunded' : 'refunded',
-          }
-        : {}),
-      history: nextHistory,
-      updatedAt: serverTimestamp(),
-    });
-    await writeAudit('tx_state_update', 'transaction', tx.id, nextState);
-    setStatusMsg(`Transaction ${tx.id} updated to ${nextState}.`);
-    void loadAdminData();
+  const handleAdvanceTransaction = async () => {
+    setStatusMsg('Automated bank payouts are not enabled yet. PayU checkout and refunds remain managed through verified gateway actions.');
   };
 
   const handleResolveDispute = async (
     disputeId: string,
     status: 'resolved_release' | 'resolved_refund'
   ) => {
+    const ok = await confirm({
+      title: 'Resolve dispute?',
+      message: `Mark dispute ${disputeId} as "${status === 'resolved_release' ? 'Release to Provider' : 'Refund Customer'}"?`,
+      confirmLabel: 'Confirm Resolution',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    const target = disputes.find((d) => d.id === disputeId);
     await updateDoc(doc(db, 'disputes', disputeId), {
       status,
       adminResolutionNote: `Admin marked ${status}`,
       updatedAt: serverTimestamp(),
     });
     await writeAudit('resolve_dispute', 'dispute', disputeId, status);
+    if (user && target) {
+      for (const uid of [target.raisedById, target.againstId]) {
+        if (!uid) continue;
+        void emitNotification({
+          recipientId: uid,
+          actorId: user.uid,
+          actorName: 'OUTS11 Admin',
+          type: 'order',
+          title: 'Dispute resolved',
+          body: `Admin resolved dispute (${status.replace('_', ' ')}).`,
+          linkTab: 'Orders',
+          targetCollection: 'transactions',
+          targetId: target.transactionId,
+        });
+      }
+    }
     setStatusMsg(`Dispute ${disputeId} resolved (${status}).`);
     void loadAdminData();
   };
@@ -505,18 +597,38 @@ export default function AdminConsolePage() {
     status: 'reviewed' | 'action_taken' | 'dismissed',
     note: string
   ) => {
+    const target = reports.find((r) => r.id === reportId);
     await updateDoc(doc(db, 'reports', reportId), {
       status,
       adminNote: note.slice(0, 400),
       updatedAt: serverTimestamp(),
     });
     await writeAudit('moderate_report', 'report', reportId, `${status}: ${note}`);
+    if (user && target?.reporterId) {
+      void emitNotification({
+        recipientId: target.reporterId,
+        actorId: user.uid,
+        actorName: 'OUTS11 Admin',
+        type: 'system',
+        title: `Report ${status.replace('_', ' ')}`,
+        body: note.slice(0, 180),
+        linkTab: 'Support Desk',
+      });
+    }
     setStatusMsg(`Report ${reportId} updated to ${status}.`);
     void loadAdminData();
   };
 
   const handleDeleteMedia = async (fileId: string) => {
     if (!user) return;
+    const ok = await confirm({
+      title: 'Delete media permanently?',
+      message: `Remove file "${fileId}" from persistent media storage?`,
+      confirmLabel: 'Remove File',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
     const token = await user.getIdToken();
     const res = await fetch(`/api/uploads/${encodeURIComponent(fileId)}`, {
       method: 'DELETE',
@@ -525,19 +637,36 @@ export default function AdminConsolePage() {
     if (res.ok) {
       await writeAudit('remove_media', 'mediaAsset', fileId, 'Removed by admin');
       setStatusMsg(`Media file ${fileId} removed from persistent storage.`);
+      toast('Media file removed.', 'success');
       void loadAdminData();
+    } else {
+      const errData = (await res.json().catch(() => ({}))) as { message?: string };
+      toast(errData.message || 'Could not remove media file.', 'error');
     }
   };
 
   const handleCleanupStaging = async () => {
     if (!user) return;
+    const ok = await confirm({
+      title: 'Cleanup abandoned staging uploads?',
+      message: 'Remove unattached temporary staging files from storage?',
+      confirmLabel: 'Run Cleanup',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
     const token = await user.getIdToken();
     const res = await fetch('/api/uploads/cleanup', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     });
-    const data = (await res.json()) as { removedCount?: number };
+    const data = (await res.json().catch(() => ({}))) as { removedCount?: number; message?: string };
+    if (!res.ok) {
+      toast(data.message || 'Could not clean up staging files.', 'error');
+      return;
+    }
     setStatusMsg(`Cleaned up ${data.removedCount ?? 0} abandoned staging upload(s).`);
+    toast(`Removed ${data.removedCount ?? 0} staging file(s).`, 'success');
     void loadAdminData();
   };
 
@@ -545,6 +674,7 @@ export default function AdminConsolePage() {
   const metrics = useMemo(() => {
     const isTestTx = (t: TransactionRecord) =>
       t.paymentGateway === 'razorpay_test' ||
+      t.paymentGateway === 'payu_test' ||
       t.paymentGateway === 'upi_gateway_sandbox' ||
       t.paymentGateway === 'dev_mock' ||
       t.paymentStatus === 'sandbox_paid' ||
@@ -591,13 +721,13 @@ export default function AdminConsolePage() {
       }
     }
 
-    // Daily & Monthly ledger breakdown from tracked Razorpay orders
+    // Daily & Monthly breakdown from historical payment records
     const dailyMap = new Map<string, { testCount: number; liveCount: number; testVol: number; liveVol: number }>();
     const monthlyMap = new Map<string, { testCount: number; liveCount: number; testVol: number; liveVol: number }>();
     for (const o of paymentsData?.orders || []) {
       const day = (o.createdAt || '').slice(0, 10) || 'Unknown';
       const month = (o.createdAt || '').slice(0, 7) || 'Unknown';
-      const isTest = o.environment === 'razorpay_test';
+      const isTest = o.environment === 'historical_test';
       const isPaid = o.orderState === 'PAID' || o.orderState === 'PARTIALLY_REFUNDED' || o.orderState === 'REFUNDED';
 
       const dEntry = dailyMap.get(day) || { testCount: 0, liveCount: 0, testVol: 0, liveVol: 0 };
@@ -733,6 +863,12 @@ export default function AdminConsolePage() {
       </header>
 
       <main className="outs-admin max-w-7xl w-full mx-auto p-6 flex flex-col gap-6">
+        <section className="rounded-2xl bg-white border-2 border-[#191522] text-[#191522] p-4 grid gap-3">
+          <h2 className="text-lg font-black">Admin testing</h2>
+          <p className="text-sm">UPI tests run on this computer with the local sandbox running. They do not change payment records or publish posts.</p>
+          <a className="rounded-xl bg-violet-700 text-white px-4 py-3 font-bold w-fit" href="http://127.0.0.1:18329/gateway-lab" target="_blank" rel="noopener noreferrer">Open local UPI sandbox ↗</a>
+          <details><summary className="cursor-pointer font-bold py-2">Rent · Preview only</summary><RentalPreview/></details>
+        </section>
 
 <section className="bg-white rounded-3xl shadow-sm p-5 text-[#201535]">
 <h2 className="font-bold mb-3">Official posts · Free</h2>
@@ -913,7 +1049,7 @@ export default function AdminConsolePage() {
                 </div>
                 <div className="flex flex-col gap-1.5 text-xs">
                   <div className="flex justify-between">
-                    <span>Razorpay Test Ledger Orders</span>
+                    <span>Historical Test Ledger Orders</span>
                     <span className="font-mono font-bold">
                       {paymentsData?.testSummary.ordersCount ?? 0}
                     </span>
@@ -1003,8 +1139,8 @@ export default function AdminConsolePage() {
                 {(
                   [
                     { id: 'all', label: 'All Environments' },
-                    { id: 'razorpay_test', label: 'Test Mode Only' },
-                    { id: 'razorpay_live', label: 'Real Live Only' },
+                    { id: 'historical_test', label: 'Historical Test' },
+                    { id: 'historical_live', label: 'Historical Live' },
                   ] as const
                 ).map((f) => (
                   <button
@@ -1029,7 +1165,7 @@ export default function AdminConsolePage() {
                   <span
                     key={state}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                      ORDER_STATE_BADGE_STYLES[state as RazorpayOrderState]
+                      ORDER_STATE_BADGE_STYLES[state as HistoricalOrderState]
                     }`}
                   >
                     {state}: {count}
@@ -1053,12 +1189,12 @@ export default function AdminConsolePage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                            o.environment === 'razorpay_test'
+                            o.environment === 'historical_test'
                               ? 'bg-amber-200 text-amber-950'
                               : 'bg-success-soft text-on-success-soft'
                           }`}
                         >
-                          {o.environment === 'razorpay_test' ? 'TEST MODE' : 'REAL'}
+                          {o.environment === 'historical_test' ? 'HISTORICAL TEST' : 'HISTORICAL LIVE'}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -1279,7 +1415,11 @@ export default function AdminConsolePage() {
                   <span className="font-bold text-sm">{l.title}</span>
                   <p className="text-light-on-surface-variant">
                     {l.category} · Owner: {l.ownerName} · Status: {l.status} · Mod: {l.moderationStatus}
-                    {l.fundingGateway === 'razorpay_test' ? ' · [TEST MODE]' : ''}
+                    {l.fundingGateway === 'payu_test'
+                      ? ' · [PAYU TEST]'
+                      : l.fundingStatus === 'sandbox_paid' || l.fundingGateway === 'razorpay_test'
+                        ? ' · [LEGACY TEST]'
+                        : ''}
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -1316,9 +1456,9 @@ export default function AdminConsolePage() {
                 <div>
                   <p className="font-bold text-sm">
                     {tx.title}{' '}
-                    {tx.paymentGateway === 'razorpay_test' && (
+                    {(tx.paymentGateway === 'razorpay_test' || tx.paymentGateway === 'payu_test') && (
                       <span className="ml-1 px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-extrabold">
-                        TEST MODE
+                        {tx.paymentGateway === 'payu_test' ? 'PAYU TEST' : 'LEGACY TEST'}
                       </span>
                     )}
                   </p>
@@ -1331,24 +1471,11 @@ export default function AdminConsolePage() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleAdvanceTransaction(tx, 'Payout Processing')}
-                    className="px-3 py-1.5 rounded-full bg-brand-purple text-on-brand-purple font-bold cursor-pointer"
+                    disabled
+                    onClick={() => void handleAdvanceTransaction()}
+                    className="px-3 py-1.5 rounded-full bg-light-surface border border-light-outline text-light-on-surface-variant font-bold cursor-not-allowed opacity-70"
                   >
-                    Payout Processing
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleAdvanceTransaction(tx, 'Settled')}
-                    className="px-3 py-1.5 rounded-full bg-success text-on-success font-bold cursor-pointer"
-                  >
-                    Settle
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleAdvanceTransaction(tx, 'Refunded')}
-                    className="px-3 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold cursor-pointer"
-                  >
-                    Mark Refunded
+                    Payouts &amp; Refunds Unavailable
                   </button>
                 </div>
               </div>

@@ -12,6 +12,7 @@ import {
   FileText,
   Film,
   ImagePlus,
+  Loader2,
   Paperclip,
   RefreshCw,
   RotateCcw,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { useFirebase } from '@/components/FirebaseProvider';
+import { usePopup } from '@/components/PopupProvider';
 import { checkHeaderFile } from './HeaderAds';
 import { CropAspectRatio, ImageCropModal } from '@/components/ImageCropModal';
 import {
@@ -87,6 +89,7 @@ export function MediaUploader({
   helperText,
 }: MediaUploaderProps) {
   const { user, signInGoogle } = useFirebase();
+  const { confirm, alert } = usePopup();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -95,11 +98,21 @@ export function MediaUploader({
   const [rightsConfirmed, setRightsConfirmed] = useState(true);
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
   const [globalError, setGlobalError] = useState('');
+  const [removingFileId, setRemovingFileId] = useState<string | null>(null);
   const [cropState, setCropState] = useState<{
     file: File;
     replaceTargetId?: string;
   } | null>(null);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
+
+  const showUploadError = (msg: string) => {
+    setGlobalError(msg);
+    void alert({
+      title: 'Upload notice',
+      message: msg,
+      tone: 'error',
+    });
+  };
 
   const acceptAttribute = [
     allowedKinds.includes('image') ? 'image/jpeg,image/png,image/webp' : '',
@@ -117,32 +130,32 @@ export function MediaUploader({
   ) => {
     setGlobalError('');
     if (!user) {
-      setGlobalError('Please sign in first to upload files.');
+      showUploadError('Please sign in first to upload files.');
       return;
     }
     if (!user.emailVerified) {
-      setGlobalError('Please verify your email address before uploading.');
+      showUploadError('Please verify your email address before uploading.');
       return;
     }
     if (!rightsConfirmed) {
-      setGlobalError('Please confirm permission to upload.');
+      showUploadError('Please confirm permission to upload.');
       return;
     }
 
     const kind = inferKindFromMimeOrName(rawFile.type, rawFile.name);
     if (!kind || !allowedKinds.includes(kind)) {
-      setGlobalError(`Unsupported file "${rawFile.name}".`);
+      showUploadError(`Unsupported file "${rawFile.name}".`);
       return;
     }
 
     if (!replaceId && attachments.length >= maxFiles) {
-      setGlobalError(`Max ${maxFiles} files allowed.`);
+      showUploadError(`Max ${maxFiles} files allowed.`);
       return;
     }
 
     const currentImages = attachments.filter((a) => a.kind === 'image').length;
     if (!replaceId && kind === 'image' && currentImages >= maxImages) {
-      setGlobalError(`Max ${maxImages} images allowed.`);
+      showUploadError(`Max ${maxImages} images allowed.`);
       return;
     }
 
@@ -159,7 +172,7 @@ export function MediaUploader({
             : CLIENT_LIMITS.archiveBytes;
 
     if (processedFile.size > maxBytes) {
-      setGlobalError(
+      showUploadError(
         `"${processedFile.name}" (${formatBytes(processedFile.size)}) exceeds the ${formatBytes(maxBytes)} limit.`
       );
       return;
@@ -167,7 +180,10 @@ export function MediaUploader({
 
     if (module === 'ads') {
       const issue = await checkHeaderFile(processedFile, kind === 'video');
-      if (issue) { setGlobalError(issue); return; }
+      if (issue) {
+        showUploadError(issue);
+        return;
+      }
     }
 
     if (kind === 'image' && enableCrop && !skipCropPrompt && defaultCropRatio !== 'free') {
@@ -284,7 +300,7 @@ export function MediaUploader({
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     if (module === 'ads' && fileList.length !== 1) {
-      setGlobalError('Choose a single header image or video.');
+      showUploadError('Choose a single header image or video.');
       return;
     }
     const files = Array.from(fileList);
@@ -307,21 +323,48 @@ export function MediaUploader({
   };
 
   const handleRemoveAttachment = async (att: UploadedAttachment) => {
-    onChange(attachments.filter((a) => a.fileId !== att.fileId));
-    if (coverFileId === att.fileId) {
-      const remainingImg = attachments.find(
-        (a) => a.fileId !== att.fileId && a.kind === 'image'
-      );
-      onCoverChange?.(remainingImg?.fileId || '');
-    }
-    if (user) {
-      const token = await user.getIdToken().catch(() => '');
-      if (token) {
-        fetch(`/api/uploads/${encodeURIComponent(att.fileId)}`, {
+    if (removingFileId) return;
+    const confirmed = await confirm({
+      title: 'Remove file?',
+      message: `Remove "${att.name}" from this post?`,
+      confirmLabel: 'Remove',
+      cancelLabel: 'Keep File',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    setRemovingFileId(att.fileId);
+    setGlobalError('');
+    try {
+      if (user) {
+        const token = await user.getIdToken();
+        const res = await fetch(`/api/uploads/${encodeURIComponent(att.fileId)}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` },
-        }).catch(() => {});
+        });
+        if (!res.ok && res.status !== 404) {
+          const data = (await res.json().catch(() => ({}))) as { message?: string };
+          throw new Error(data.message || 'Could not remove this file from storage.');
+        }
       }
+
+      onChange(attachments.filter((a) => a.fileId !== att.fileId));
+      if (coverFileId === att.fileId) {
+        const remainingImg = attachments.find(
+          (a) => a.fileId !== att.fileId && a.kind === 'image'
+        );
+        onCoverChange?.(remainingImg?.fileId || '');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not delete file.';
+      setGlobalError(msg);
+      void alert({
+        title: 'File delete failed',
+        message: msg,
+        tone: 'error',
+      });
+    } finally {
+      setRemovingFileId(null);
     }
   };
 
@@ -337,30 +380,30 @@ export function MediaUploader({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-bold text-light-on-surface inline-flex items-center gap-1.5">
-          <Paperclip className="w-3.5 h-3.5 text-brand-purple" aria-hidden="true" />
+        <span className="text-xs font-extrabold text-[#191522] inline-flex items-center gap-1.5">
+          <Paperclip className="w-3.5 h-3.5 text-[#6025E8]" aria-hidden="true" />
           <span>{label}</span>
         </span>
         {attachments.length > 0 && (
-          <span className="text-[11px] font-medium text-light-on-surface-variant tabular-nums">
+          <span className="text-[11px] font-bold text-[#191522]/65 tabular-nums">
             {attachments.length}/{maxFiles}
           </span>
         )}
       </div>
 
       {helperText && (
-        <p className="text-[11px] font-medium text-light-on-surface-variant">{helperText}</p>
+        <p className="text-[11px] font-medium text-[#191522]/65">{helperText}</p>
       )}
 
       {!user ? (
-        <div className="p-3 rounded-2xl bg-brand-lavender/50 border border-light-outline flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-bold text-light-on-surface">
+        <div className="p-3 rounded-2xl bg-[#EDE2FF] border-2 border-[#191522] flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#191522]">
             Sign in to add photos or files.
           </span>
           <button
             type="button"
             onClick={() => signInGoogle().catch(() => {})}
-            className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold cursor-pointer"
+            className="min-h-[40px] px-4 py-2 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-xs font-extrabold cursor-pointer"
           >
             Sign in
           </button>
@@ -382,8 +425,8 @@ export function MediaUploader({
               compact ? 'p-3' : 'p-3.5'
             } ${
               dragActive
-                ? 'border-brand-purple bg-brand-lavender/50'
-                : 'border-light-outline bg-light-surface'
+                ? 'border-[#6025E8] bg-[#EDE2FF]'
+                : 'border-[#191522]/35 bg-white'
             }`}
           >
             <input
@@ -425,10 +468,10 @@ export function MediaUploader({
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-xl bg-brand-lavender text-brand-purple grid place-items-center shrink-0">
+                <span className="w-9 h-9 rounded-xl bg-[#EDE2FF] border-2 border-[#191522] text-[#6025E8] grid place-items-center shrink-0">
                   <UploadCloud className="w-4 h-4" aria-hidden="true" />
                 </span>
-                <span className="text-xs font-medium text-light-on-surface-variant">
+                <span className="text-xs font-semibold text-[#191522]/75">
                   Drag &amp; drop or choose files
                 </span>
               </div>
@@ -437,7 +480,7 @@ export function MediaUploader({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep transition-colors whitespace-nowrap"
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#4F1CC4] transition-all whitespace-nowrap"
                 >
                   <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Choose Files</span>
@@ -446,7 +489,7 @@ export function MediaUploader({
                   <button
                     type="button"
                     onClick={() => cameraInputRef.current?.click()}
-                    className="min-h-[44px] px-3.5 py-2 rounded-full bg-light-surface-container border border-light-outline text-light-on-surface text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:border-brand-purple transition-colors whitespace-nowrap"
+                    className="min-h-[40px] px-3.5 py-2 rounded-full bg-white border-2 border-[#191522] text-[#191522] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#EDE2FF] transition-colors whitespace-nowrap"
                   >
                     <Camera className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Camera</span>
@@ -456,17 +499,17 @@ export function MediaUploader({
             </div>
 
             {enableCrop && allowedKinds.includes('image') && (
-              <div className="mt-2 pt-2 border-t border-light-outline-variant flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-[11px] font-medium text-light-on-surface-variant cursor-pointer">
+              <div className="mt-2 pt-2 border-t border-[#191522]/15 flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-[#191522]/80 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={rightsConfirmed}
                     onChange={(e) => setRightsConfirmed(e.target.checked)}
-                    className="rounded border-light-outline text-brand-purple focus:ring-brand-purple"
+                    className="rounded border-[#191522]/40 accent-[#6025E8]"
                   />
                   <span>I have permission to upload</span>
                 </label>
-                <label className="text-[11px] font-bold text-brand-purple hover:underline cursor-pointer inline-flex items-center gap-1">
+                <label className="text-[11px] font-extrabold text-[#6025E8] hover:underline cursor-pointer inline-flex items-center gap-1">
                   <Crop className="w-3 h-3" aria-hidden="true" />
                   <span>Crop photo</span>
                   <input
@@ -484,12 +527,12 @@ export function MediaUploader({
             )}
 
             {(!enableCrop || !allowedKinds.includes('image')) && (
-              <label className="mt-2 pt-2 border-t border-light-outline-variant flex items-center gap-2 text-[11px] font-medium text-light-on-surface-variant cursor-pointer">
+              <label className="mt-2 pt-2 border-t border-[#191522]/15 flex items-center gap-2 text-[11px] font-semibold text-[#191522]/80 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={rightsConfirmed}
                   onChange={(e) => setRightsConfirmed(e.target.checked)}
-                  className="rounded border-light-outline text-brand-purple focus:ring-brand-purple"
+                  className="rounded border-[#191522]/40 accent-[#6025E8]"
                 />
                 <span>I have permission to upload</span>
               </label>
@@ -499,7 +542,7 @@ export function MediaUploader({
       )}
 
       {globalError && (
-        <div className="p-2.5 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold flex items-start gap-2">
+        <div className="p-2.5 rounded-xl bg-[#FEE2E2] border-2 border-[#DC2626] text-[#991B1B] text-xs font-bold flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{globalError}</span>
         </div>
@@ -511,29 +554,29 @@ export function MediaUploader({
           {queue.map((item) => (
             <div
               key={item.localId}
-              className="p-2.5 rounded-xl bg-light-surface-container border border-light-outline flex flex-col gap-1.5"
+              className="p-2.5 rounded-xl bg-white border-2 border-[#191522] flex flex-col gap-1.5 text-[#191522]"
             >
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-bold truncate">{item.name}</span>
-                <span className="font-mono text-[11px] text-light-on-surface-variant shrink-0">
+                <span className="font-mono text-[11px] text-[#191522]/65 shrink-0 tabular-nums">
                   {formatBytes(item.sizeBytes)}
                 </span>
               </div>
               {item.status === 'uploading' && (
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 h-2 rounded-full bg-brand-lavender overflow-hidden">
+                  <div className="flex-1 h-2 rounded-full bg-[#EDE2FF] overflow-hidden border border-[#191522]/20">
                     <div
-                      className="h-full bg-brand-purple transition-all"
+                      className="h-full bg-[#6025E8] transition-all"
                       style={{ width: `${item.progress}%` }}
                     />
                   </div>
-                  <span className="font-mono text-[11px] font-bold tabular-nums">
+                  <span className="font-mono text-[11px] font-bold tabular-nums text-[#6025E8]">
                     {item.progress}%
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCancelQueueItem(item)}
-                    className="p-1 text-light-on-surface-variant hover:text-error cursor-pointer"
+                    className="p-1 text-[#191522]/65 hover:text-[#DC2626] cursor-pointer"
                     aria-label="Cancel upload"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -542,12 +585,12 @@ export function MediaUploader({
               )}
               {(item.status === 'failed' || item.status === 'cancelled') && (
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-error font-semibold">{item.error}</span>
+                  <span className="text-[#DC2626] font-semibold">{item.error}</span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleRetryQueueItem(item)}
-                      className="px-2.5 py-1 rounded-full bg-brand-lavender text-on-brand-lavender font-bold inline-flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-full bg-[#6025E8] text-white border border-[#191522] font-extrabold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" aria-hidden="true" />
                       <span>Retry</span>
@@ -555,7 +598,7 @@ export function MediaUploader({
                     <button
                       type="button"
                       onClick={() => handleCancelQueueItem(item)}
-                      className="p-1 text-light-on-surface-variant hover:text-error cursor-pointer"
+                      className="p-1 text-[#191522]/65 hover:text-[#DC2626] cursor-pointer"
                       aria-label="Dismiss failed upload"
                     >
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -573,15 +616,16 @@ export function MediaUploader({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {attachments.map((att, idx) => {
             const isCover = coverFileId === att.fileId;
+            const isDeleting = removingFileId === att.fileId;
             return (
               <div
                 key={att.fileId}
-                className={`p-2.5 rounded-2xl bg-light-surface-container border flex flex-col gap-2 ${
-                  isCover ? 'border-brand-purple ring-2 ring-brand-lavender' : 'border-light-outline'
+                className={`p-2.5 rounded-2xl bg-white border-2 flex flex-col gap-2 text-[#191522] ${
+                  isCover ? 'border-[#6025E8] shadow-[2px_2px_0_#6025E8]' : 'border-[#191522]'
                 }`}
               >
                 <div className="flex items-start gap-2.5">
-                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-light-surface border border-light-outline-variant shrink-0 flex items-center justify-center">
+                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#EDE2FF] border-2 border-[#191522] shrink-0 flex items-center justify-center">
                     {att.kind === 'image' ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -591,28 +635,21 @@ export function MediaUploader({
                         className="w-full h-full object-cover"
                       />
                     ) : att.kind === 'video' ? (
-                      <video
-                        src={att.url}
-                        muted
-                        playsInline
-                        className="w-full h-full object-cover"
-                      />
+                      <Film className="w-6 h-6 text-[#0284C7]" aria-hidden="true" />
                     ) : att.kind === 'archive' ? (
-                      <FileArchive className="w-6 h-6 text-brand-purple" aria-hidden="true" />
+                      <FileArchive className="w-6 h-6 text-[#6025E8]" aria-hidden="true" />
                     ) : (
-                      <FileText className="w-6 h-6 text-brand-purple" aria-hidden="true" />
+                      <FileText className="w-6 h-6 text-[#191522]" aria-hidden="true" />
                     )}
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold truncate text-light-on-surface">
-                      {att.name}
-                    </p>
-                    <p className="text-[11px] font-medium text-light-on-surface-variant tabular-nums">
+                    <p className="text-xs font-extrabold truncate text-[#191522]">{att.name}</p>
+                    <p className="text-[11px] font-medium text-[#191522]/65 tabular-nums">
                       {att.kind.toUpperCase()} · {formatBytes(att.sizeBytes)}
                       {att.visibility === 'private' ? ' · Private' : ''}
                     </p>
-                    <div className="flex items-center gap-1 mt-1 text-[10px] font-bold text-success">
+                    <div className="flex items-center gap-1 mt-1 text-[10px] font-extrabold text-[#166534]">
                       <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                       <span>Stored{att.exifStripped ? ' · EXIF stripped' : ''}</span>
                     </div>
@@ -624,20 +661,20 @@ export function MediaUploader({
                     src={att.url}
                     controls
                     playsInline
-                    className="w-full max-h-36 rounded-xl bg-brand-midnight"
+                    className="w-full max-h-36 rounded-xl bg-[#191522]"
                   />
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-light-outline-variant">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[#191522]/15">
                   <div className="flex items-center gap-1">
                     {enableCoverSelect && att.kind === 'image' && (
                       <button
                         type="button"
                         onClick={() => onCoverChange?.(att.fileId)}
-                        className={`px-2 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer border ${
                           isCover
-                            ? 'bg-brand-purple text-on-brand-purple'
-                            : 'bg-brand-lavender text-on-brand-lavender'
+                            ? 'bg-[#D6F64A] text-[#191522] border-[#191522]'
+                            : 'bg-[#FFF9EE] border-[#191522]/30 text-[#191522] hover:border-[#191522]'
                         }`}
                       >
                         <Star className="w-3 h-3" aria-hidden="true" />
@@ -652,7 +689,7 @@ export function MediaUploader({
                           disabled={idx === 0}
                           onClick={() => moveAttachment(idx, -1)}
                           aria-label="Move earlier"
-                          className="p-1 rounded-full hover:bg-light-surface disabled:opacity-30 cursor-pointer"
+                          className="p-1 rounded-full hover:bg-[#EDE2FF] disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -661,7 +698,7 @@ export function MediaUploader({
                           disabled={idx === attachments.length - 1}
                           onClick={() => moveAttachment(idx, 1)}
                           aria-label="Move later"
-                          className="p-1 rounded-full hover:bg-light-surface disabled:opacity-30 cursor-pointer"
+                          className="p-1 rounded-full hover:bg-[#EDE2FF] disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -672,22 +709,28 @@ export function MediaUploader({
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
+                      disabled={isDeleting}
                       onClick={() => {
                         setReplaceTargetId(att.fileId);
                         replaceInputRef.current?.click();
                       }}
-                      className="px-2 py-1 rounded-full bg-light-surface border border-light-outline text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:border-brand-purple"
+                      className="px-2.5 py-1 rounded-full bg-[#FFF9EE] border border-[#191522]/30 text-[11px] font-bold text-[#191522] inline-flex items-center gap-1 cursor-pointer hover:border-[#6025E8]"
                     >
                       <RefreshCw className="w-3 h-3" aria-hidden="true" />
                       <span>Replace</span>
                     </button>
                     <button
                       type="button"
+                      disabled={isDeleting}
                       onClick={() => void handleRemoveAttachment(att)}
                       aria-label={`Remove ${att.name}`}
-                      className="p-1.5 rounded-full text-light-on-surface-variant hover:text-error cursor-pointer"
+                      className="p-1.5 rounded-full text-[#191522]/65 hover:text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer disabled:opacity-50"
                     >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      {isDeleting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
                     </button>
                   </div>
                 </div>

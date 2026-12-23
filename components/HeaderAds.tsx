@@ -53,6 +53,17 @@ export function HeaderAds({ads}:{ads:AdCampaignRecord[]}) {
   const src=creative && /^\/api\/uploads\/[\w-]+$/.test(creative.url) && failed!==ad.id ? creative.url : '';
   const movie=!!src && creative?.kind==='video';
   useEffect(()=>{
+    if (typeof window==='undefined' || !window.matchMedia) return;
+    const mq=window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply=(matches:boolean)=>{
+      if (matches) window.setTimeout(()=>setPaused(true),0);
+    };
+    apply(mq.matches);
+    const onChange=(e:MediaQueryListEvent)=>apply(e.matches);
+    mq.addEventListener?.('change',onChange);
+    return ()=>mq.removeEventListener?.('change',onChange);
+  },[]);
+  useEffect(()=>{
     const el=video.current;
     if (!el) return;
     el.muted=true;
@@ -65,7 +76,7 @@ export function HeaderAds({ads}:{ads:AdCampaignRecord[]}) {
     return ()=>window.clearTimeout(timer);
   },[ad?.id,total,pos,paused,movie]);
   if (!ad) return null;
-  const preview=ad.paymentMode==='razorpay_test';
+  const preview=ad.paymentMode==='razorpay_test' || ad.paymentMode==='payu_test';
   const url=preview?null:destination(ad.destinationUrl);
   const btn="grid h-9 w-9 place-items-center rounded-full bg-white/10 hover:bg-white/25 focus-visible:outline-2";
   const banner=src ? (movie ?
@@ -76,17 +87,17 @@ export function HeaderAds({ads}:{ads:AdCampaignRecord[]}) {
     // eslint-disable-next-line @next/next/no-img-element
     <img src={src} alt={ad.title} referrerPolicy="no-referrer" onError={()=>setFailed(ad.id)}
       className="absolute inset-0 h-full w-full object-cover object-center" />) :
-    <div className="absolute inset-0 flex flex-col items-center justify-center bg-brand-purple px-5 text-center">
+    <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#6025E8] px-5 text-center">
       <strong className="line-clamp-1 text-lg md:text-3xl">{ad.title}</strong>
       <p className="line-clamp-2 text-sm">{ad.offerText}</p>
     </div>;
-  return <section aria-label="Sponsored header" className="w-full shrink-0 overflow-hidden bg-[#191428] text-white">
+  return <section aria-label="Sponsored header" className="w-full shrink-0 overflow-hidden bg-[#191522] border-b-2 border-[#191522] text-white">
     <div className="relative w-full aspect-[4/1] overflow-hidden">
       {url ? <a className="absolute inset-0" aria-label={'Visit '+url.hostname+' · '+ad.title}
         href={url.href} rel="sponsored noopener noreferrer" target="_blank">{banner}</a> : banner}
     </div>
     <div className="flex items-center gap-2 px-3 py-1.5 md:px-6">
-      <span className="shrink-0 rounded bg-[#ffbd63] px-2 py-1 text-[10px] font-bold text-[#191428]">{ad.official?'OUTS11 · Official':preview?'Ad · Private test':'Ad · Sponsored'}</span>
+      <span className="shrink-0 rounded-full bg-[#FF8500] px-2.5 py-0.5 text-[10px] font-extrabold text-[#191522]">{ad.official?'OUTS11 · Official':preview?'Ad · Private test':'Ad · Sponsored'}</span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-bold">{ad.title}</p>
         <p className="hidden truncate text-xs text-white/80 md:block">{preview?'Test payment · Visible only to you':ad.offerText}</p>

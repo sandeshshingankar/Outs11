@@ -1,13 +1,12 @@
 'use client';
+import {ActionIcon} from './ActionIcon';
 
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  CreditCard,
   Loader2,
   X,
 } from 'lucide-react';
@@ -33,16 +32,19 @@ import {
 } from '@/lib/commission';
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
 import {
+  formatParticipantsDeliverable,
   inferListingMetadata,
+  isPartnerPaidEligibleCategory,
   ModuleCategory,
   OpportunityItem,
-} from '@/lib/marketplace-data';
-import {
-  RazorpayUxStage,
-  reconcileRazorpayPayment,
-  startRazorpayCheckoutFlow,
-} from '@/lib/razorpay-client';
+  parseParticipantsFromDeliverables,
+  PARTNER_CATEGORIES,
+  PARTNER_EXAMPLE_REQUESTS,
+  type PartnerCategory,
+} from './partner-data';
 import { checkActionRateLimit } from '@/lib/safety';
+import { usePopup } from '@/components/PopupProvider';
+import { startPayuCheckoutFlow } from '@/lib/payu-client';
 
 export type CreateActionMode =
   | 'post_task'
@@ -51,9 +53,17 @@ export type CreateActionMode =
   | 'offer_skills'
   | 'find_partner';
 
+export interface CreateDraftPrefill {
+  mode?: CreateActionMode;
+  title?: string;
+  description?: string;
+  budgetInr?: number;
+}
+
 interface CreateListingModalProps {
   adminFree?: boolean;
   draftText?: string;
+  draftPrefill?: CreateDraftPrefill | null;
   open: boolean;
   initialMode?: CreateActionMode;
   editItem?: OpportunityItem | null;
@@ -65,22 +75,22 @@ const CTA_BY_MODE: Record<CreateActionMode, string> = {
   post_task: 'Apply',
   offer_tutoring: 'Book Session',
   request_learn: 'Offer to Tutor',
-  find_partner: 'Join Team',
+  find_partner: 'Connect',
   offer_skills: 'Request Service',
 };
 
 export function CreateListingModal({
   open,
   initialMode = 'post_task',
-  adminFree=false, draftText='',
+  adminFree=false, draftText='', draftPrefill=null,
   editItem,
   onClose,
   onPublished,
 }: CreateListingModalProps) {
-  const { user, firstName, signInGoogle, isAdmin } = useFirebase();
+  const { user, firstName, signInGoogle, isAdmin, isStudentVerified } = useFirebase();
+  const { alert } = usePopup();
 
   const [mode, setMode] = useState<CreateActionMode>(initialMode);
-  const [view, setView] = useState<'form' | 'checkout'>('form');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [budgetInr, setBudgetInr] = useState('1000');
@@ -89,23 +99,26 @@ export function CreateListingModal({
   const [deadline, setDeadline] = useState('In 3 days');
   const [availability, setAvailability] = useState('');
   const [campusArea, setCampusArea] = useState('');
+  const [partnerCategory, setPartnerCategory] = useState<PartnerCategory>('Movies and Entertainment');
+  const [participantsNeeded, setParticipantsNeeded] = useState('1');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
   const [coverFileId, setCoverFileId] = useState('');
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
 
-  const [pendingListing, setPendingListing] = useState<OpportunityItem | null>(null);
   const [gatewayInfo, setGatewayInfo] = useState<{
     configured: boolean;
+    payuConfigured?: boolean;
+    payuMode?: string;
     upiGatewayConfigured: boolean;
-    razorpayConfigured: boolean;
     devMockEnabled: boolean;
     mode: string;
     message?: string;
     setupInstructions?: string[];
   }>({
     configured: false,
+    payuConfigured: false,
+    payuMode: 'disabled',
     upiGatewayConfigured: false,
-    razorpayConfigured: false,
     devMockEnabled: false,
     mode: 'disabled',
   });
@@ -113,65 +126,18 @@ export function CreateListingModal({
 
   const [errorMsg, setErrorMsg] = useState('');
   const [paymentStatusBanner, setPaymentStatusBanner] = useState<{
-    stage: RazorpayUxStage | 'idle';
+    stage: 'idle' | 'processing' | 'pending_verification' | 'succeeded' | 'failed';
     message: string;
   }>({ stage: 'idle', message: '' });
+  const [, setRecheck] = useState(0);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!open || view !== 'checkout' || !pendingListing || !user || !gatewayInfo.razorpayConfigured) {
-      return;
-    }
-    let active = true;
-    const runReconcile = async () => {
-      if (!active || submitting) return;
-      const rec = await reconcileRazorpayPayment({
-        recordId: pendingListing.id,
-        purpose: 'listing',
-        getIdToken: () => user.getIdToken(),
-      });
-      if (!active) return;
-      if (rec.status === 'verified') {
-        setPaymentStatusBanner({ stage: 'succeeded', message: rec.message });
-        onPublished(
-          {
-            ...pendingListing,
-            badgeLabel: rec.data.isTestMode ? 'Test Mode • ' + pendingListing.cat : 'Campus • ' + pendingListing.cat,
-            status: 'open',
-            isPublic: !rec.data.isTestMode,
-            fundingStatus: rec.data.fundingStatus,
-            fundingGateway: rec.data.mode,
-            fundingOrderId: rec.data.orderId,
-            fundingPaymentId: rec.data.paymentId,
-          },
-          false
-        );
-        onClose();
-      } else if (rec.status === 'pending_verification') {
-        setPaymentStatusBanner({ stage: 'pending_verification', message: rec.message });
-      }
-    };
-
-    const onFocusOrVisible = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void runReconcile();
-    };
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
-    return () => {
-      active = false;
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
-    };
-  }, [open, view, pendingListing, user, gatewayInfo.razorpayConfigured, submitting, onPublished, onClose]);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      setView('form');
-      setPendingListing(null);
+      setRecheck(0);
       setPriceDetailsOpen(false);
       setErrorMsg('');
       setPaymentStatusBanner({ stage: 'idle', message: '' });
@@ -194,8 +160,46 @@ export function CreateListingModal({
         setDeadline(editItem.deadline || 'In 3 days');
         setAvailability(editItem.avail || '');
         setCampusArea(editItem.campusArea || '');
+        const matchedPartnerCat = PARTNER_CATEGORIES.find(
+          (c) => c.toLowerCase() === (editItem.subTag || '').toLowerCase()
+        );
+        setPartnerCategory(
+          matchedPartnerCat ||
+            (editItem.cat === 'Partner' && editItem.listingMode === 'offer'
+              ? 'Skill Exchange'
+              : 'Other')
+        );
+        const parsedCount = parseParticipantsFromDeliverables(editItem.deliverables);
+        setParticipantsNeeded(String(parsedCount || 1));
         setAttachments(editItem.attachments || []);
         setCoverFileId(editItem.coverFileId || '');
+      } else if (draftPrefill) {
+        const targetMode = draftPrefill.mode || initialMode;
+        const defaultBudget =
+          targetMode === 'post_task'
+            ? 1000
+            : targetMode === 'offer_tutoring' || targetMode === 'request_learn'
+              ? 250
+              : 0;
+        const prefillBudget =
+          typeof draftPrefill.budgetInr === 'number' && Number.isFinite(draftPrefill.budgetInr)
+            ? Math.max(0, Math.round(draftPrefill.budgetInr))
+            : defaultBudget;
+        setMode(targetMode);
+        setTitle((draftPrefill.title || '').slice(0, 120));
+        setDescription((draftPrefill.description || '').slice(0, 1500));
+        setBudgetInr(targetMode === 'post_task' && !prefillBudget ? '' : String(prefillBudget));
+        setIsFreeCollab((targetMode === 'find_partner' || targetMode === 'offer_skills') && prefillBudget === 0);
+        setIsFreeLearn((targetMode === 'offer_tutoring' || targetMode === 'request_learn') && prefillBudget === 0);
+        setDeadline('In 3 days');
+        setAvailability('');
+        setCampusArea('');
+        setPartnerCategory(
+          targetMode === 'offer_skills' || (targetMode === 'find_partner' && prefillBudget > 0) ? 'Skill Exchange' : 'Movies and Entertainment'
+        );
+        setParticipantsNeeded('1');
+        setAttachments([]);
+        setCoverFileId('');
       } else {
         setMode(initialMode);
         setTitle(draftText.slice(0,70));
@@ -212,6 +216,10 @@ export function CreateListingModal({
         setDeadline('In 3 days');
         setAvailability('');
         setCampusArea('');
+        setPartnerCategory(
+          initialMode === 'offer_skills' ? 'Skill Exchange' : 'Movies and Entertainment'
+        );
+        setParticipantsNeeded('1');
         setAttachments([]);
         setCoverFileId('');
       }
@@ -222,8 +230,9 @@ export function CreateListingModal({
       .then(
         (data: {
           configured?: boolean;
+          payuConfigured?: boolean;
+          payuMode?: string;
           upiGatewayConfigured?: boolean;
-          razorpayConfigured?: boolean;
           devMockEnabled?: boolean;
           mode?: string;
           message?: string;
@@ -232,8 +241,9 @@ export function CreateListingModal({
           if (active) {
             setGatewayInfo({
               configured: Boolean(data.configured),
+              payuConfigured: Boolean(data.payuConfigured),
+              payuMode: data.payuMode || 'disabled',
               upiGatewayConfigured: Boolean(data.upiGatewayConfigured),
-              razorpayConfigured: Boolean(data.razorpayConfigured),
               devMockEnabled: Boolean(data.devMockEnabled),
               mode: data.mode || 'disabled',
               message: data.message,
@@ -252,7 +262,7 @@ export function CreateListingModal({
     return () => {
       active = false;
     };
-  }, [open, initialMode, editItem, draftText]);
+  }, [open, initialMode, editItem, draftText, draftPrefill]);
 
   if (!open) return null;
 
@@ -266,8 +276,12 @@ export function CreateListingModal({
   const listingMode: 'offer' | 'request' =
     mode === 'offer_tutoring' || mode === 'offer_skills' ? 'offer' : 'request';
 
+  const partnerAllowsPaid =
+    activeCategory !== 'Partner' ||
+    isPartnerPaidEligibleCategory(partnerCategory);
+
   const isFree = (adminFree && isAdmin && !editItem) ||
-    (activeCategory === 'Partner' && isFreeCollab) ||
+    (activeCategory === 'Partner' && (isFreeCollab || !partnerAllowsPaid)) ||
     (activeCategory === 'Learn' && isFreeLearn);
 
   const effectiveBasePaise = isFree
@@ -307,23 +321,32 @@ export function CreateListingModal({
     }
   };
 
+  const reportError = (msg: string, popup = false, titleLabel = 'Check Listing') => {
+    setErrorMsg(msg);
+    if (popup) void alert({ title: titleLabel, message: msg, tone: 'error' });
+  };
+
   const validateForm = (): boolean => {
     setErrorMsg('');
     if (title.trim().length < 2) {
-      setErrorMsg('Please enter a title.');
+      reportError('Please enter a title.', true);
       return false;
     }
     if (mode === 'offer_skills' && description.trim().length < 10) {
-      setErrorMsg('Describe the work you can deliver and what your price includes.');
+      reportError('Describe the work you can deliver and what your price includes.', true);
       return false;
     }
     if (!isFree && effectiveBasePaise < 1000) {
-      setErrorMsg('Minimum paid amount is ₹10.');
+      reportError('Minimum paid amount is ₹10.', true);
+      return false;
+    }
+    if (!isFree && effectiveBasePaise > 10000000) {
+      reportError('Maximum paid amount is ₹1,00,000.', true);
       return false;
     }
     const compliance = validateMarketplaceCompliance(`${title} ${description}`);
     if (!compliance.allowed) {
-      setErrorMsg(compliance.reason || 'This listing is not allowed on OUTS11.');
+      reportError(compliance.reason || 'This listing is not allowed on OUTS11.', true, 'Not Allowed');
       return false;
     }
     return true;
@@ -340,7 +363,16 @@ export function CreateListingModal({
 
     const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
     const ownerNameClean = (firstName || 'Student').slice(0, 60);
-    const inferred = inferListingMetadata(activeCategory, title, description);
+    if (mode === 'find_partner' && (!Number.isInteger(Number(participantsNeeded)) || Number(participantsNeeded) < 1 || Number(participantsNeeded) > 50)) {
+      setErrorMsg('Choose a whole number from 1 to 50 for participants.');
+      return null;
+    }
+    const inferred = inferListingMetadata(
+      activeCategory,
+      title,
+      description
+    );
+    if (activeCategory === 'Partner') inferred.subTag = partnerCategory;
 
     // Confirm quote via backend pricing route
     let finalQuote = quote;
@@ -403,11 +435,25 @@ export function CreateListingModal({
         : 'not_required';
     const fundingGateway = alreadyFunded ? editItem!.fundingGateway || 'dev_mock' : 'none';
 
+    const deliverablesValue =
+      activeCategory === 'Partner' && mode === 'find_partner'
+        ? formatParticipantsDeliverable(Number(participantsNeeded) || 1)
+        : editItem?.deliverables;
+
+    const previousDetails = editItem?.deliverables?.replace(/^Participants needed: (?:50|[1-4][0-9]|[1-9])(?:\r?\n|$)/i, '') || '';
+    const mergedDetails = mode === 'find_partner' && previousDetails
+      ? [deliverablesValue, previousDetails].join('\n')
+      : deliverablesValue;
+    if (mergedDetails && mergedDetails.length > 500) {
+      setErrorMsg('The participant count and existing details exceed the limit. Your original post is unchanged.');
+      return null;
+    }
     const updateFields = {
       subTag: inferred.subTag.slice(0, 50),
       title: title.trim().slice(0, 120),
       description: description.trim().slice(0, 1500),
       requiredSkills: inferred.requiredSkills,
+      ...(mergedDetails ? { deliverables: mergedDetails } : {}),
       deadline: deadline.trim().slice(0, 60),
       deliveryMethod: 'Hybrid' as const,
       baseAmountPaise: finalQuote.baseAmountPaise,
@@ -423,8 +469,6 @@ export function CreateListingModal({
       attachments: cleanAttachments,
       coverFileId: finalCover,
       ...(campusArea.trim() ? { campusArea: campusArea.trim().slice(0, 100) } : {}),
-      fundingStatus,
-      fundingGateway,
       isPublic,
       isPaused: false,
       status: nextStatus,
@@ -439,6 +483,8 @@ export function CreateListingModal({
     } else {
       const ref = await addDoc(collection(db, 'listings'), {
         ...updateFields,
+        fundingStatus,
+        fundingGateway,
         ownerId: uid,
         ownerName: ownerNameClean,
         category: activeCategory,
@@ -498,80 +544,19 @@ export function CreateListingModal({
     };
   };
 
-  const launchRazorpayCheckout = async (targetListing: OpportunityItem) => {
-    if (!user) return;
-    setErrorMsg('');
-    setPaymentStatusBanner({
-      stage: 'processing',
-      message: 'Payment processing — preparing Razorpay Test Mode checkout...',
-    });
-    try {
-      const outcome = await startRazorpayCheckoutFlow({
-        recordId: targetListing.id,
-        purpose: 'listing',
-        name: 'OUTS11',
-        description: targetListing.title,
-        prefill: { name: firstName, email: user.email || '' },
-        getIdToken: () => user.getIdToken(),
-        onAttemptFailed: (msg) => setErrorMsg(msg),
-        onStatusChange: (stage, message) => setPaymentStatusBanner({ stage, message }),
-      });
-
-      if (outcome.status !== 'verified') {
-        setErrorMsg(outcome.message);
-        return;
-      }
-
-      const uid = user.uid.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
-      await addDoc(collection(db, 'activities'), {
-        userId: uid,
-        listingId: targetListing.id,
-        title: targetListing.title.slice(0, 120),
-        category: targetListing.cat,
-        priceLabel: (targetListing.price || '₹0').slice(0, 30),
-        netLabel: (targetListing.net || targetListing.price || '₹0').slice(0, 30),
-        actionType: 'task_published',
-        status: 'active',
-        note: `Funded via ${outcome.data.mode} (${outcome.data.paymentId})${
-          outcome.data.isTestMode ? ' [TEST MODE]' : ''
-        }`.slice(0, 300),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-
-      onPublished(
-        {
-          ...targetListing,
-          badgeLabel: outcome.data.isTestMode ? 'Test Mode • ' + targetListing.cat : 'Campus • ' + targetListing.cat,
-          status: 'open',
-          isPublic: !outcome.data.isTestMode,
-          fundingStatus: outcome.data.fundingStatus,
-          fundingGateway: outcome.data.mode,
-          fundingOrderId: outcome.data.orderId,
-          fundingPaymentId: outcome.data.paymentId,
-        },
-        false
-      );
-      onClose();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `listings/${targetListing.id}`);
-      setErrorMsg('Could not publish task after payment. Your task is saved as a draft.');
-    }
-  };
-
   const handlePrimarySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     if (!validateForm()) return;
     if (!user || !user.emailVerified) {
-      setErrorMsg('Please sign in first.');
+      reportError('Please sign in with a verified student email first.', true, 'Sign In Required');
       return;
     }
 
     if (!editItem) {
       const rl = checkActionRateLimit(`listing_create_${user.uid}`, 60000, 4);
       if (!rl.allowed) {
-        setErrorMsg(`Too many listings submitted quickly. Please wait ${rl.waitSeconds}s before posting again.`);
+        reportError(`Too many listings submitted quickly. Please wait ${rl.waitSeconds}s before posting again.`, true, 'Slow Down');
         return;
       }
     }
@@ -579,24 +564,25 @@ export function CreateListingModal({
     setSubmitting(true);
     setErrorMsg('');
     try {
-      let activeGateway = gatewayInfo;
+      let checkoutReady = Boolean(gatewayInfo.payuConfigured);
       if (!gatewayLoaded || gatewayInfo.mode === 'disabled') {
         try {
           const cfgRes = await fetch('/api/payments/config', { cache: 'no-store' });
           if (cfgRes.ok) {
             const cfgData = (await cfgRes.json()) as Partial<typeof gatewayInfo>;
-            activeGateway = {
+            checkoutReady = Boolean(cfgData.payuConfigured);
+            setGatewayInfo({
               configured: Boolean(cfgData.configured),
+              payuConfigured: Boolean(cfgData.payuConfigured),
+              payuMode: cfgData.payuMode || 'disabled',
               upiGatewayConfigured: Boolean(cfgData.upiGatewayConfigured),
-              razorpayConfigured: Boolean(cfgData.razorpayConfigured),
               devMockEnabled: Boolean(cfgData.devMockEnabled),
               mode: cfgData.mode || 'disabled',
               message: cfgData.message,
               setupInstructions: Array.isArray(cfgData.setupInstructions)
                 ? cfgData.setupInstructions
                 : undefined,
-            };
-            setGatewayInfo(activeGateway);
+            });
             setGatewayLoaded(true);
           }
         } catch {
@@ -605,16 +591,26 @@ export function CreateListingModal({
       }
 
       const saved = await persistListingRecord({
-        asDraft: false,
-        awaitingPayment: requiresPrePublicationPayment,
+        asDraft: requiresPrePublicationPayment && !checkoutReady,
+        awaitingPayment: requiresPrePublicationPayment && checkoutReady,
       });
       if (!saved) return;
 
       if (requiresPrePublicationPayment) {
-        setPendingListing(saved);
-        setView('checkout');
-        if (activeGateway.razorpayConfigured) {
-          await launchRazorpayCheckout(saved);
+        if (!checkoutReady) {
+          onPublished(saved, true);
+          onClose();
+          return;
+        }
+        const result = await startPayuCheckoutFlow({
+          purpose: 'listing', recordId: saved.id,
+          getIdToken: () => user.getIdToken(),
+          onStatusChange: (stage, message) => setPaymentStatusBanner({ stage, message }),
+        });
+        if (!result.ok) {
+          onPublished(saved, true);
+          onClose();
+          void alert({ title: 'Checkout unavailable', message: result.message + ' Your post is private. Check Payments & History before retrying from My Posts.', tone: 'error' });
         }
       } else {
         onPublished(saved, false);
@@ -622,7 +618,7 @@ export function CreateListingModal({
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'listings');
-      setErrorMsg('Could not save your listing. Please try again.');
+      reportError('Could not save your listing. Please try again.', true, 'Save Failed');
     } finally {
       setSubmitting(false);
     }
@@ -631,11 +627,11 @@ export function CreateListingModal({
   const handleSaveDraft = async () => {
     if (submitting) return;
     if (title.trim().length < 2) {
-      setErrorMsg('Please enter a title before saving a draft.');
+      reportError('Please enter a title before saving a draft.', true);
       return;
     }
     if (!user || !user.emailVerified) {
-      setErrorMsg('Please sign in first.');
+      reportError('Please sign in with a verified student email first.', true, 'Sign In Required');
       return;
     }
 
@@ -651,17 +647,7 @@ export function CreateListingModal({
       onClose();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'listings');
-      setErrorMsg('Could not save draft. Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRazorpayRetryCheckout = async () => {
-    if (!pendingListing || !user || submitting || !gatewayInfo.razorpayConfigured) return;
-    setSubmitting(true);
-    try {
-      await launchRazorpayCheckout(pendingListing);
+      reportError('Could not save draft. Please try again.', true, 'Draft Failed');
     } finally {
       setSubmitting(false);
     }
@@ -672,38 +658,36 @@ export function CreateListingModal({
       ? 'Task Title'
       : activeCategory === 'Learn'
         ? 'What do you want to teach or learn?'
-          : mode === 'offer_skills' ? 'What skill or service do you offer?' : 'Title';
+          : mode === 'offer_skills' ? 'What skill or service do you offer?' : 'What do you want to do?';
 
   const titlePlaceholder =
     activeCategory === 'Tasks'
       ? 'e.g., Design fest poster & reel'
       : activeCategory === 'Learn'
         ? 'e.g., Python & DSA 1:1 prep'
-          : mode === 'offer_skills' ? 'e.g., I design posters for college events' : 'e.g., Hackathon Frontend Teammate';
+          : mode === 'offer_skills' ? 'e.g., I design posters for college events' : 'e.g., Looking for someone to watch a movie this weekend.';
 
   const attachmentLabel =
     'Add photos or files (Optional)';
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-brand-midnight/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#191522]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       onClick={onClose}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-5 sm:p-6 max-w-xl w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
+        className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] p-5 sm:p-6 max-w-xl w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <span className="text-xs font-bold text-brand-purple uppercase">
-              {view === 'checkout' ? 'Review & Pay' : editItem ? 'Edit Listing' : activeCategory}
+            <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#EDE2FF] border border-[#191522] text-[11px] font-extrabold text-[#191522] uppercase tracking-wider mb-1">
+              {editItem ? 'Edit Listing' : activeCategory}
             </span>
-            <h3 className="font-headline text-[22px] font-bold">
-              {view === 'checkout'
-                ? 'Confirm Payment'
-                : activeCategory === 'Tasks'
+            <h3 className="font-headline text-[22px] font-extrabold text-[#191522]">
+              {activeCategory === 'Tasks'
                   ? 'Post a Task'
                   : activeCategory === 'Learn'
                     ? 'Learn or Teach'
@@ -714,26 +698,32 @@ export function CreateListingModal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="min-w-[44px] min-h-[44px] rounded-full hover:bg-light-surface grid place-items-center cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-white border-2 border-[#191522] hover:bg-[#EDE2FF] text-[#191522] grid place-items-center cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Simple Module Selector */}
-        {!editItem && view === 'form' && (
-          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-light-surface border border-light-outline-variant">
+        {!editItem && (
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#EDE2FF] border-2 border-[#191522]">
             {(['Tasks', 'Learn', 'Partner'] as ModuleCategory[]).map((cat) => {
               const active = activeCategory === cat;
+              const activeClass =
+                cat === 'Tasks'
+                  ? 'bg-[#D6F64A] text-[#191522] border-2 border-[#191522] shadow-[2px_2px_0_#191522]'
+                  : cat === 'Learn'
+                    ? 'bg-[#75D5FF] text-[#191522] border-2 border-[#191522] shadow-[2px_2px_0_#191522]'
+                    : 'bg-[#FF91C8] text-[#191522] border-2 border-[#191522] shadow-[2px_2px_0_#191522]';
               return (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => selectCategoryTab(cat)}
-                  className={`min-h-[44px] px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
                     active
-                      ? 'bg-brand-purple text-on-brand-purple'
-                      : 'text-light-on-surface hover:bg-brand-lavender/40'
+                      ? activeClass
+                      : 'text-[#191522]/75 hover:text-[#191522] hover:bg-white/70 border-2 border-transparent'
                   }`}
                 >
                   {cat}
@@ -745,14 +735,14 @@ export function CreateListingModal({
 
         {paymentStatusBanner.stage !== 'idle' && (
           <div
-            className={`p-3 rounded-xl text-xs font-bold flex items-start gap-2 ${
+            className={`p-3 rounded-xl text-xs font-bold flex items-start gap-2 border-2 ${
               paymentStatusBanner.stage === 'succeeded'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
+                ? 'bg-[#DCFCE7] text-[#166534] border-[#16A34A]'
                 : paymentStatusBanner.stage === 'pending_verification'
-                  ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                  ? 'bg-[#FEF3C7] text-[#92400E] border-[#D97706]'
                   : paymentStatusBanner.stage === 'processing'
-                    ? 'bg-brand-lavender/60 text-on-brand-lavender border border-brand-purple/30'
-                    : 'bg-warning-soft text-on-warning-soft border border-warning/40'
+                    ? 'bg-[#EDE2FF] text-[#4F1CC4] border-[#6025E8]'
+                    : 'bg-[#FEE2E2] text-[#991B1B] border-[#DC2626]'
             }`}
           >
             {paymentStatusBanner.stage === 'processing' ? (
@@ -765,36 +755,35 @@ export function CreateListingModal({
         )}
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="p-3 rounded-xl bg-[#FEE2E2] border-2 border-[#DC2626] text-[#991B1B] text-xs font-bold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {view === 'form' ? (
           <form onSubmit={handlePrimarySubmit} className="flex flex-col gap-3.5">
             {activeCategory === 'Learn' && !editItem && (
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setMode('offer_tutoring')}
-                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                  className={`min-h-[44px] rounded-xl text-xs font-extrabold border-2 cursor-pointer transition-all ${
                     mode === 'offer_tutoring'
-                      ? 'bg-brand-orange text-on-brand-orange border-brand-orange'
-                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                      ? 'bg-[#75D5FF] text-[#191522] border-[#191522] shadow-[2px_2px_0_#191522]'
+                      : 'bg-white border-[#191522]/30 text-[#191522] hover:border-[#191522] hover:bg-[#DCF4FF]'
                   }`}
-                >
+                ><ActionIcon label={"I want to teach"}/>
                   I want to teach
                 </button>
                 <button
                   type="button"
                   onClick={() => setMode('request_learn')}
-                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                  className={`min-h-[44px] rounded-xl text-xs font-extrabold border-2 cursor-pointer transition-all ${
                     mode === 'request_learn'
-                      ? 'bg-brand-orange text-on-brand-orange border-brand-orange'
-                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                      ? 'bg-[#75D5FF] text-[#191522] border-[#191522] shadow-[2px_2px_0_#191522]'
+                      : 'bg-white border-[#191522]/30 text-[#191522] hover:border-[#191522] hover:bg-[#DCF4FF]'
                   }`}
-                >
+                ><ActionIcon label={"I want to learn"}/>
                   I want to learn
                 </button>
               </div>
@@ -803,15 +792,84 @@ export function CreateListingModal({
              {activeCategory === 'Partner' && !editItem && (
               <div className="grid grid-cols-2 gap-2" role="group" aria-label="Partner listing type">
                 {(['find_partner','offer_skills'] as const).map(option => (
-                  <button key={option} type="button" aria-pressed={mode === option}
-                    onClick={() => setMode(option)}
-                    className={`rounded-xl min-h-[44px] px-3 border text-sm font-bold ${mode === option ? 'bg-brand-purple text-white' : 'border-light-outline'}`}>
-                    {option === 'offer_skills' ? 'Offer My Skills' : 'Find Partner'}
+                  <button
+                    key={option}
+                    type="button"
+                    aria-pressed={mode === option}
+                    onClick={() => {
+                      setMode(option);
+                      if (option === 'offer_skills' && !isPartnerPaidEligibleCategory(partnerCategory)) {
+                        setPartnerCategory('Skill Exchange');
+                      }
+                      if (option === 'find_partner' && !isPartnerPaidEligibleCategory(partnerCategory)) {
+                        setIsFreeCollab(true);
+                        setBudgetInr('0');
+                      }
+                    }}
+                    className={`rounded-xl min-h-[44px] px-3 border-2 text-sm font-extrabold cursor-pointer transition-all ${mode === option ? 'bg-[#FF91C8] text-[#191522] border-[#191522] shadow-[2px_2px_0_#191522]' : 'bg-white border-[#191522]/30 text-[#191522] hover:border-[#191522] hover:bg-[#FFE0EF]'}`}
+                  ><ActionIcon label={'Find a Partner'}/>
+                    {option === 'offer_skills' ? 'Offer My Skills' : 'Find a Partner'}
                   </button>
                 ))}
               </div>
             )}
-            <label className="flex flex-col gap-1 text-xs font-bold">
+
+            {activeCategory === 'Partner' && (
+              <div className="flex flex-col gap-3">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
+                  <span>Category</span>
+                  <select
+                    value={partnerCategory}
+                    onChange={(e) => {
+                      const next = e.target.value as PartnerCategory;
+                      setPartnerCategory(next);
+                      if (!isPartnerPaidEligibleCategory(next)) {
+                        setIsFreeCollab(true);
+                        setBudgetInr('0');
+                      }
+                    }}
+                    className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-semibold text-[#191522] focus:border-[#6025E8] focus:outline-none"
+                  >
+                    {PARTNER_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {mode === 'find_partner' && !editItem && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#4E465F]">
+                      Quick examples
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PARTNER_EXAMPLE_REQUESTS.map((ex) => (
+                        <button
+                          key={ex.title}
+                          type="button"
+                          onClick={() => {
+                            setTitle(ex.title);
+                            setPartnerCategory(ex.category);
+                            setParticipantsNeeded(String(ex.participants));
+                            setAvailability(ex.availability);
+                            if (!isPartnerPaidEligibleCategory(ex.category)) {
+                              setIsFreeCollab(true);
+                              setBudgetInr('0');
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-[#191522]/25 hover:border-[#191522] hover:bg-[#FFE0EF] text-[11px] font-bold text-[#191522] text-left cursor-pointer transition-colors"
+                        >
+                          {ex.category}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
               <span>{titleLabel}</span>
               <input
                 type="text"
@@ -820,23 +878,77 @@ export function CreateListingModal({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={titlePlaceholder}
-                className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/45 focus:border-[#6025E8] focus:outline-none"
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold">
-              <span>{mode === 'offer_skills' ? 'Skills, deliverables and turnaround time' : 'Description'}</span>
+            <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
+              <span>{mode === 'offer_skills' ? 'Skills, deliverables and turnaround time' : 'Details'}</span>
               <textarea
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={1500}
-                placeholder={mode === 'offer_skills' ? 'Example: I use Canva and Illustrator. I will deliver one poster and two revisions within 48 hours.' : 'Include details, format, or campus location...'}
-                className="rounded-xl border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                placeholder={
+                  mode === 'offer_skills'
+                    ? 'Example: I use Canva and Illustrator. I will deliver one poster and two revisions within 48 hours.'
+                    : activeCategory === 'Partner'
+                      ? 'Share what you plan to do, preferences, and timing. Keep private phone numbers or addresses out of public posts.'
+                      : 'Include details, format, or campus location...'
+                }
+                className="rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2.5 text-sm font-medium text-[#191522] placeholder:text-[#191522]/45 focus:border-[#6025E8] focus:outline-none"
               />
             </label>
 
             {activeCategory === 'Partner' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
+                  <span>Availability</span>
+                  <input
+                    type="text"
+                    value={availability}
+                    onChange={(e) => setAvailability(e.target.value)}
+                    maxLength={100}
+                    placeholder="e.g., This weekend"
+                    className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/45 focus:border-[#6025E8] focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
+                  <span>General location</span>
+                  <input
+                    type="text"
+                    value={campusArea}
+                    onChange={(e) => setCampusArea(e.target.value)}
+                    maxLength={100}
+                    placeholder="e.g., Main Campus / Baner"
+                    className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/45 focus:border-[#6025E8] focus:outline-none"
+                  />
+                </label>
+                {mode === 'find_partner' && (
+                  <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
+                    <span>Participants needed</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={participantsNeeded}
+                      onChange={(e) => setParticipantsNeeded(e.target.value)}
+                      className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-mono font-bold text-[#191522] focus:border-[#6025E8] focus:outline-none tabular-nums"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+
+            {activeCategory === 'Partner' && (
+              <p className="text-[11px] font-semibold text-[#4E465F] bg-[#FFE0EF]/60 border border-[#191522]/20 rounded-xl px-3 py-2">
+                {partnerAllowsPaid
+                  ? 'Keep private addresses and phone numbers out of public listings. Ordinary social activities stay free; paid rates apply only to eligible skill services (5% customer + 5% provider fee).'
+                  : 'Social activities stay free (₹0). Paid companionship, dating, travel booking, ticket sales, and pooled money collection are not supported. Never post phone numbers or exact private locations publicly.'}
+              </p>
+            )}
+
+            {activeCategory === 'Partner' && partnerAllowsPaid && (
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -844,12 +956,12 @@ export function CreateListingModal({
                     setIsFreeCollab(true);
                     setBudgetInr('0');
                   }}
-                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                  className={`min-h-[44px] rounded-xl text-xs font-extrabold border-2 cursor-pointer transition-all ${
                     isFreeCollab
-                      ? 'bg-brand-midnight text-on-brand-midnight border-brand-midnight'
-                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                      ? 'bg-[#D6F64A] text-[#191522] border-[#191522] shadow-[2px_2px_0_#191522]'
+                      : 'bg-white border-[#191522]/30 text-[#191522] hover:border-[#191522]'
                   }`}
-                >
+                ><ActionIcon label={"Free collaboration"}/>
                   Free collaboration
                 </button>
                 <button
@@ -858,22 +970,22 @@ export function CreateListingModal({
                     setIsFreeCollab(false);
                     if (Number(budgetInr) <= 0) setBudgetInr('500');
                   }}
-                  className={`min-h-[44px] rounded-xl text-xs font-bold border cursor-pointer ${
+                  className={`min-h-[44px] rounded-xl text-xs font-extrabold border-2 cursor-pointer transition-all ${
                     !isFreeCollab
-                      ? 'bg-brand-purple text-on-brand-purple border-brand-purple'
-                      : 'bg-light-surface border-light-outline text-light-on-surface'
+                      ? 'bg-[#FF91C8] text-[#191522] border-[#191522] shadow-[2px_2px_0_#191522]'
+                      : 'bg-white border-[#191522]/30 text-[#191522] hover:border-[#191522]'
                   }`}
-                >
-                  Paid collaboration
+                ><ActionIcon label={"Paid skill service"}/>
+                  Paid skill service
                 </button>
               </div>
             )}
 
             {(activeCategory === 'Tasks' ||
               activeCategory === 'Learn' ||
-              (activeCategory === 'Partner' && !isFreeCollab)) && (
+              (activeCategory === 'Partner' && partnerAllowsPaid && !isFreeCollab)) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1 text-xs font-bold">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
                   <div className="flex items-center justify-between">
                     <span>
                       {activeCategory === 'Tasks'
@@ -891,7 +1003,7 @@ export function CreateListingModal({
                           if (next) setBudgetInr('0');
                           else if (Number(budgetInr) <= 0) setBudgetInr('250');
                         }}
-                        className="text-[11px] font-bold text-brand-purple hover:underline cursor-pointer"
+                        className="text-[11px] font-extrabold text-[#6025E8] hover:underline cursor-pointer"
                       >
                         {isFreeLearn ? 'Set a price' : 'Make free'}
                       </button>
@@ -904,12 +1016,12 @@ export function CreateListingModal({
                     disabled={isFree}
                     value={isFree ? '0' : budgetInr}
                     onChange={(e) => setBudgetInr(e.target.value)}
-                    className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-mono font-bold focus:border-brand-purple focus:outline-none disabled:opacity-50"
+                    className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-mono font-bold text-[#191522] focus:border-[#6025E8] focus:outline-none disabled:opacity-50 tabular-nums"
                   />
                 </label>
 
                 {activeCategory === 'Tasks' ? (
-                  <label className="flex flex-col gap-1 text-xs font-bold">
+                  <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
                     <span>Deadline</span>
                     <input
                       type="text"
@@ -917,11 +1029,11 @@ export function CreateListingModal({
                       onChange={(e) => setDeadline(e.target.value)}
                       maxLength={60}
                       placeholder="e.g., Friday 6 PM"
-                      className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                      className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/45 focus:border-[#6025E8] focus:outline-none"
                     />
                   </label>
-                ) : (
-                  <label className="flex flex-col gap-1 text-xs font-bold">
+                ) : activeCategory === 'Learn' ? (
+                  <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
                     <span>Availability</span>
                     <input
                       type="text"
@@ -929,10 +1041,10 @@ export function CreateListingModal({
                       onChange={(e) => setAvailability(e.target.value)}
                       maxLength={100}
                       placeholder="e.g., Evenings · Main Gate"
-                      className="min-h-[44px] rounded-xl border border-light-outline bg-light-surface px-3.5 py-2 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                      className="min-h-[44px] rounded-xl border-2 border-[#191522]/30 bg-white px-3.5 py-2 text-sm font-medium text-[#191522] placeholder:text-[#191522]/45 focus:border-[#6025E8] focus:outline-none"
                     />
                   </label>
-                )}
+                ) : null}
               </div>
             )}
 
@@ -954,27 +1066,28 @@ export function CreateListingModal({
               label={attachmentLabel}
             />
 
-            {adminFree && isAdmin && <p className="font-bold">Official free post · ₹0 · No paid work or payout</p>}
+            {adminFree && isAdmin && <p className="text-xs font-extrabold text-[#166534] bg-[#DCFCE7] border border-[#16A34A] rounded-xl px-3 py-2">Official free post · ₹0 · No paid work or payout</p>}
+            
             {!isFree && quote.baseAmountPaise > 0 && (
-              <p className="text-sm font-semibold" role="status">
+              <p className="text-xs font-semibold text-[#191522]/80" role="status">
                 {listingMode === 'offer'
                   ? mode === 'offer_skills' ? 'You pay nothing to post. After you accept a request, the customer pays in Orders. Post each service separately if prices differ.' : 'The learner pays in Orders after you accept their request. You pay nothing to post.'
                   : 'You pay the quoted total at checkout. Test payments stay private and cannot be assigned to another student.'}
               </p>
             )}
             {!isFree && quote.baseAmountPaise > 0 && (
-              <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex items-center justify-between text-xs">
-                <span className="font-bold text-light-on-surface">
+              <div className="p-3 rounded-2xl bg-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] flex items-center justify-between text-xs">
+                <span className="font-extrabold text-[#191522] tabular-nums">
                   {activeCategory === 'Tasks'
                     ? `Total to pay: ${formatInrFromPaise(quote.customerTotalPaise)}`
                     : mode === 'offer_tutoring' || mode === 'offer_skills'
-                      ? `You earn: ${formatInrFromPaise(quote.providerPayoutPaise)}${priceUnit}`
+                      ? `Customer pays ${formatInrFromPaise(quote.customerTotalPaise)}${priceUnit} · You receive ${formatInrFromPaise(quote.providerPayoutPaise)}${priceUnit} · Fee per person ${formatInrFromPaise(quote.customerFeePaise)}${priceUnit}`
                       : `Total: ${formatInrFromPaise(quote.customerTotalPaise)}${priceUnit}`}
                 </span>
                 <button
                   type="button"
                   onClick={() => setPriceDetailsOpen((v) => !v)}
-                  className="font-bold text-brand-purple inline-flex items-center gap-1 cursor-pointer"
+                  className="font-extrabold text-[#6025E8] inline-flex items-center gap-1 cursor-pointer hover:underline"
                 >
                   <span>Price details</span>
                   {priceDetailsOpen ? (
@@ -987,65 +1100,74 @@ export function CreateListingModal({
             )}
 
             {priceDetailsOpen && !isFree && (
-              <div className="p-3 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
+              <div className="p-3.5 rounded-2xl bg-[#EDE2FF] border-2 border-[#191522] flex flex-col gap-1 text-xs text-[#191522]">
                 <div className="flex justify-between">
                   <span>Base amount</span>
-                  <span className="font-mono font-bold text-light-on-surface">
+                  <span className="font-mono font-bold text-[#191522] tabular-nums">
                     {formatInrFromPaise(quote.baseAmountPaise)}
                     {priceUnit}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Customer service fee (5%)</span>
-                  <span className="font-mono">
+                  <span className="font-mono tabular-nums">
                     +{formatInrFromPaise(quote.customerFeePaise)}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Performer platform fee (5%)</span>
-                  <span className="font-mono">
+                  <span className="font-mono tabular-nums">
                     -{formatInrFromPaise(quote.providerFeePaise)}
                   </span>
                 </div>
-                <div className="flex justify-between font-bold text-brand-purple pt-1 border-t border-light-outline-variant">
+                <div className="flex justify-between font-extrabold text-[#166534] pt-1 border-t border-[#191522]/20">
                   <span>Performer earns</span>
-                  <span className="font-mono">
+                  <span className="font-mono tabular-nums">
                     {formatInrFromPaise(quote.providerPayoutPaise)}
                     {priceUnit}
                   </span>
                 </div>
-                <p className="text-[11px] pt-1">
+                <p className="text-[11px] pt-1 text-[#191522]/75">
                   Cancel before selecting a performer for a full refund (₹0 fee). Standard payment gateway charges &amp; applicable taxes, if any, are shown before final checkout.
                 </p>
               </div>
             )}
 
+            {user && <p className="text-xs font-bold rounded-xl bg-[#EDE2FF] p-3" role="note">
+              {isStudentVerified ? 'College ID verified.' : 'College ID not verified. Verify your ID to unlock full publishing and payouts.'}
+              {' '}
+              {gatewayInfo.payuConfigured
+                ? gatewayInfo.mode === 'payu_test'
+                  ? 'PayU Test Mode · No real charge. Test posts stay private.'
+                  : 'Paid requests publish after verified PayU payment.'
+                : 'Free listings publish normally. Paid listings save as private drafts until PayU checkout is configured.'}
+            </p>}
             {!user && (
-              <div className="p-3 rounded-xl bg-brand-lavender text-on-brand-lavender flex items-center justify-between gap-2 text-xs font-bold">
+              <div className="p-3 rounded-xl bg-[#EDE2FF] border-2 border-[#191522] text-[#191522] flex items-center justify-between gap-2 text-xs font-bold">
                 <span>Sign in to save and publish.</span>
                 <button
                   type="button"
                   onClick={() => signInGoogle().catch(() => {})}
-                  className="min-h-[44px] px-4 py-2 rounded-full bg-brand-purple text-on-brand-purple cursor-pointer"
-                >
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] font-extrabold cursor-pointer"
+                ><ActionIcon label={"Sign in"}/>
                   Sign in
                 </button>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-light-outline-variant">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t-2 border-[#191522]/15">
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSaveDraft()}
-                className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
+                className="min-h-[44px] px-4 py-2 rounded-full bg-white border-2 border-[#191522] text-[#191522] hover:bg-[#EDE2FF] text-xs font-extrabold cursor-pointer disabled:opacity-50 transition-colors"
+              ><ActionIcon label={"Save Draft"}/>
                 Save Draft
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#4F1CC4] active:translate-y-0.5 disabled:opacity-50 transition-all"
               >
                 {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -1055,157 +1177,42 @@ export function CreateListingModal({
                 <span>
                   {activeCategory === 'Tasks'
                     ? requiresPrePublicationPayment
-                      ? 'Pay & Post Task'
+                      ? gatewayInfo.payuConfigured
+                        ? gatewayInfo.mode === 'payu_test'
+                          ? 'Continue to PayU (Test Mode)'
+                          : 'Continue to PayU Checkout'
+                        : 'Save Private Draft'
                       : editItem
                         ? 'Save Changes'
                         : 'Post Task'
                     : activeCategory === 'Learn'
-                      ? requiresPrePublicationPayment ? 'Pay & Post Learn Request' : 'Post Learn Listing'
-                        : mode === 'offer_skills' ? 'List My Skills' : requiresPrePublicationPayment ? 'Pay & Post Partner Request' : 'Find Partner'}
+                      ? requiresPrePublicationPayment
+                        ? gatewayInfo.payuConfigured
+                          ? gatewayInfo.mode === 'payu_test'
+                            ? 'Continue to PayU (Test Mode)'
+                            : 'Continue to PayU Checkout'
+                          : 'Save Private Draft'
+                        : editItem
+                          ? 'Save Changes'
+                          : 'Post Learn Listing'
+                      : mode === 'offer_skills'
+                        ? editItem
+                          ? 'Save Changes'
+                          : 'Offer My Skills'
+                        : requiresPrePublicationPayment
+                          ? gatewayInfo.payuConfigured
+                            ? gatewayInfo.mode === 'payu_test'
+                              ? 'Continue to PayU (Test Mode)'
+                              : 'Continue to PayU Checkout'
+                            : 'Save Private Draft'
+                          : editItem
+                            ? 'Save Changes'
+                            : 'Post Partner Request'}
                 </span>
               </button>
             </div>
           </form>
-        ) : (
-          /* Conditional Checkout Step for Paid Tasks */
-          pendingListing && (
-            <div className="flex flex-col gap-4">
-              <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/30 flex flex-col gap-2">
-                <span className="text-xs font-bold text-brand-purple uppercase">
-                  {pendingListing.title}
-                </span>
-                <div className="flex items-baseline justify-between">
-                  <span className="text-sm font-bold text-light-on-surface">
-                    Total to pay:
-                  </span>
-                  <span className="font-mono text-2xl font-extrabold text-brand-midnight tabular-nums">
-                    {formatInrFromPaise(pendingListing.customerTotalPaise)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPriceDetailsOpen((v) => !v)}
-                  className="text-xs font-bold text-brand-purple inline-flex items-center gap-1 w-fit cursor-pointer"
-                >
-                  <span>Price details</span>
-                  {priceDetailsOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                </button>
 
-                {priceDetailsOpen && (
-                  <div className="mt-1 pt-2 border-t border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
-                    <div className="flex justify-between">
-                      <span>Task budget</span>
-                      <span className="font-mono font-bold text-light-on-surface">
-                        {formatInrFromPaise(pendingListing.baseAmountPaise)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Service fee (5%)</span>
-                      <span className="font-mono">
-                        +{formatInrFromPaise(pendingListing.customerFeePaise)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Performer earns (after 5% fee)</span>
-                      <span className="font-mono font-bold text-brand-purple">
-                        {formatInrFromPaise(pendingListing.providerPayoutPaise)}
-                      </span>
-                    </div>
-                    <p className="text-[11px] pt-1">
-                      Full refund (₹0 fee) if cancelled before selecting a performer. External gateway &amp; applicable tax rules are disclosed on checkout.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {gatewayInfo.razorpayConfigured ? (
-                <div className="flex flex-col gap-2.5">
-                  {gatewayInfo.mode === 'razorpay_test' && (
-                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-col gap-1">
-                      <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-wide">
-                        <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px]">
-                          TEST MODE
-                        </span>
-                        <span>Razorpay Test Mode Checkout</span>
-                      </span>
-                      <span className="text-[11px] font-medium">
-                        No real money is charged. Verified test tasks stay isolated from the public marketplace under My Posts.
-                      </span>
-                    </div>
-                  )}
-                  <p className="text-xs text-light-on-surface-variant">
-                    {gatewayInfo.mode === 'razorpay_test'
-                      ? 'Supports PhonePe, Google Pay, Paytm, BHIM UPI, cards & netbanking in Razorpay Test Mode.'
-                      : 'Complete checkout via Razorpay (supports PhonePe, Google Pay, Paytm, BHIM UPI, cards & netbanking).'}
-                  </p>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={submitting || paymentStatusBanner.stage === 'pending_verification'}
-                      onClick={() => void handleRazorpayRetryCheckout()}
-                      className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-purple-deep disabled:opacity-50"
-                    >
-                      {submitting || paymentStatusBanner.stage === 'pending_verification' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <CreditCard className="w-4 h-4" aria-hidden="true" />
-                      )}
-                      <span>
-                        {paymentStatusBanner.stage === 'pending_verification'
-                          ? 'Verification Pending...'
-                          : gatewayInfo.mode === 'razorpay_test'
-                            ? `Pay via Razorpay Test Mode (${formatInrFromPaise(pendingListing.customerTotalPaise)})`
-                            : `Pay via Razorpay (${formatInrFromPaise(pendingListing.customerTotalPaise)})`}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 rounded-2xl bg-warning-soft text-on-warning-soft text-xs flex flex-col gap-2 border border-warning/40">
-                  <span className="font-bold">
-                    {gatewayInfo.message ||
-                      'Payments are currently unavailable. Your task is saved as a draft.'}
-                  </span>
-                  {gatewayInfo.setupInstructions && (
-                    <div className="p-3 rounded-xl bg-light-surface-container text-light-on-surface border border-light-outline-variant flex flex-col gap-1">
-                      {gatewayInfo.setupInstructions.map((step) => (
-                        <span key={step} className="text-[11px] text-light-on-surface-variant">
-                          {step}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant">
-                <button
-                  type="button"
-                  onClick={() => setView('form')}
-                  className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Edit</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPublished(pendingListing, true);
-                    onClose();
-                  }}
-                  className="min-h-[44px] px-4 py-2 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
-                >
-                  Keep as Draft
-                </button>
-              </div>
-            </div>
-          )
-        )}
       </div>
     </div>
   );

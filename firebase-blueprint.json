@@ -1011,6 +1011,44 @@
         "receivedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["eventId", "event", "outcome", "receivedAt"]
+    },
+    "AiChatSession": {
+      "title": "AiChatSession",
+      "description": "Private Ask OUTS11 AI assistant conversation history scoped to the authenticated student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "language": { "type": "string", "enum": ["en", "mr", "hi", "mr-latn"] },
+        "messages": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "language", "messages", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Real-time notification record scoped strictly to recipientId with relational sender validation.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": {
+          "type": "string",
+          "enum": ["application", "order", "payment", "message", "support", "verification", "ad", "system"]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "linkTab": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "targetCollection": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "conversationId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "actorId", "actorName", "type", "title", "body", "read", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1081,6 +1119,14 @@
     "/serverRazorpayWebhookEvents/{eventId}": {
       "schema": { "$ref": "#/entities/ServerRazorpayWebhookEvent" },
       "description": "Server-only durable Razorpay webhook deduplication ledger (client access denied)."
+    },
+    "/users/{userId}/aiChats/{chatId}": {
+      "schema": { "$ref": "#/entities/AiChatSession" },
+      "description": "Owner-only Ask OUTS11 AI assistant conversation history."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Recipient-scoped activity notifications across applications, orders, payments, chats, support, verification, and ads."
     }
   }
 }

@@ -40,10 +40,10 @@ export default function RefundPolicyPage() {
                 Terms &amp; Conditions
               </Link>
               <Link
-                href="/contact"
+                href="/contact#support"
                 className="inline-flex items-center px-3.5 py-2 rounded-full bg-brand-lavender text-on-brand-lavender text-xs font-bold hover:bg-brand-purple hover:text-on-brand-purple transition-colors"
               >
-                Contact Us →
+                Support Desk →
               </Link>
             </div>
           </div>
@@ -149,6 +149,15 @@ export default function RefundPolicyPage() {
                   <span>
                     After work begins, buyers and performers can request revisions or open a
                     dispute with attached evidence inside the task workspace.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Paid drafts prepared via Ask OUTS11 AI remain private in{' '}
+                    <code className="font-mono text-xs">awaiting_payment</code> status with{' '}
+                    <strong>₹0 charged</strong> unless you complete verified checkout—and unpaid
+                    drafts can be deleted anytime before payment.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">

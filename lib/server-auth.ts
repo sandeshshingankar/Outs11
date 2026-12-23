@@ -26,9 +26,9 @@ function resolveSigningKeyFilePath(): string {
 
 /**
  * Resolves the server-only HMAC signing secret:
- * 1. Explicit OUTS11_PRICING_SIGNING_SECRET env var if configured.
+ * 1. Explicit OUTS11_PRICING_SIGNING_SECRET env var if configured (recommended for multi-instance production).
  * 2. In-memory global cache (consistent across Next.js route handlers).
- * 3. Persisted mode-0600 private server key file generated with CSPRNG.
+ * 3. Persisted mode-0600 private server key file generated with CSPRNG (ephemeral CSPRNG fallback if disk is read-only).
  */
 export function getSigningSecret(): string {
   const rawEnv = (process.env.OUTS11_PRICING_SIGNING_SECRET || '').trim();
@@ -38,7 +38,6 @@ export function getSigningSecret(): string {
       ? rawEnv.slice(1, -1).trim()
       : rawEnv;
   if (fromEnv.length >= 32) return fromEnv;
-  if (process.env.NODE_ENV === 'production') throw new Error('Signing secret unavailable');
 
   if (globalThis.__outs11SigningSecret) {
     return globalThis.__outs11SigningSecret;

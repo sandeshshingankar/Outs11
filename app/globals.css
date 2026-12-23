@@ -1,26 +1,36 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --color-brand-purple: #7138EF;
+  /* Core OUTS11 Brand Palette */
+  --color-brand-purple: #6025E8;
   --color-on-brand-purple: #FFFFFF;
-  --color-brand-purple-deep: #5B21D6;
+  --color-brand-purple-deep: #4A18C4;
   --color-on-brand-purple-deep: #FFFFFF;
   --color-brand-orange: #FF8500;
-  --color-on-brand-orange: #17131F;
-  --color-brand-lavender: #E8DCFF;
-  --color-on-brand-lavender: #17131F;
-  --color-brand-midnight: #17131F;
-  --color-on-brand-midnight: #FFF8ED;
-  --color-brand-cream: #FFF8ED;
-  --color-on-brand-cream: #17131F;
+  --color-on-brand-orange: #191522;
+  --color-brand-lime: #D6F64A;
+  --color-on-brand-lime: #191522;
+  --color-brand-sky: #75D5FF;
+  --color-on-brand-sky: #191522;
+  --color-brand-pink: #FF91C8;
+  --color-on-brand-pink: #191522;
+  --color-brand-lavender: #EDE2FF;
+  --color-on-brand-lavender: #191522;
+  --color-brand-cream: #FFF9EE;
+  --color-on-brand-cream: #191522;
+  --color-brand-midnight: #191522;
+  --color-on-brand-midnight: #FFF9EE;
+  --color-brand-white: #FFFFFF;
 
+  /* Semantic Status Colours (financial & trust clarity) */
   --color-success: #16A34A;
   --color-on-success: #FFFFFF;
   --color-success-soft: #DCFCE7;
   --color-on-success-soft: #14532D;
 
-  --color-warning: #F59E0B;
-  --color-on-warning: #17131F;
+  --color-warning: #D97706;
+  --color-on-warning: #FFFFFF;
   --color-warning-soft: #FEF3C7;
   --color-on-warning-soft: #78350F;
 
@@ -29,32 +39,55 @@
   --color-error-soft: #FEE2E2;
   --color-on-error-soft: #7F1D1D;
 
-  --color-light-primary: #7138EF;
+  /* Light Mode Default Surface System (60% cream / white / lavender) */
+  --color-light-primary: #6025E8;
   --color-light-on-primary: #FFFFFF;
-  --color-light-primary-container: #E8DCFF;
-  --color-light-on-primary-container: #17131F;
-  --color-light-surface: #FFF8ED;
+  --color-light-primary-container: #EDE2FF;
+  --color-light-on-primary-container: #191522;
+  --color-light-surface: #FFF9EE;
   --color-light-surface-container: #FFFFFF;
-  --color-light-surface-container-low: #E8DCFF;
-  --color-light-surface-container-high: #F3EADF;
-  --color-light-on-surface: #17131F;
-  --color-light-on-surface-variant: #574F6B;
-  --color-light-outline: #D8CEE8;
-  --color-light-outline-variant: #ECE4F6;
+  --color-light-surface-container-low: #EDE2FF;
+  --color-light-surface-container-high: #F5ECDC;
+  --color-light-on-surface: #191522;
+  --color-light-on-surface-variant: #4E465F;
+  --color-light-outline: #191522;
+  --color-light-outline-variant: #DDD2F0;
 
-  --color-dark-primary: #7138EF;
+  /* Module Tint Surfaces */
+  --color-task-soft: #F3FDB8;
+  --color-learn-soft: #DCF4FF;
+  --color-partner-soft: #FFE0EF;
+  --color-ads-soft: #FFE8CC;
+
+  /* Optional High-Contrast Dark Mode Tokens (only active when .dark is set) */
+  --color-dark-primary: #8B5CF6;
   --color-dark-on-primary: #FFFFFF;
-  --color-dark-primary-container: #5B21D6;
-  --color-dark-on-primary-container: #FFF8ED;
-  --color-dark-surface: #17131F;
-  --color-dark-surface-container: #211C2D;
-  --color-dark-surface-container-low: #2A2339;
-  --color-dark-surface-container-high: #372E4A;
-  --color-dark-on-surface: #FFF8ED;
-  --color-dark-on-surface-variant: #C9C0DC;
-  --color-dark-outline: #443A5C;
-  --color-dark-outline-variant: #312945;
+  --color-dark-primary-container: #4A18C4;
+  --color-dark-on-primary-container: #FFF9EE;
+  --color-dark-surface: #191522;
+  --color-dark-surface-container: #241E33;
+  --color-dark-surface-container-low: #2F2642;
+  --color-dark-surface-container-high: #3B3054;
+  --color-dark-on-surface: #FFF9EE;
+  --color-dark-on-surface-variant: #CFC6E3;
+  --color-dark-outline: #524570;
+  --color-dark-outline-variant: #372D4D;
 
+  /* Legacy alias tokens mapped onto the vibrant OUTS11 system */
+  --color-gz-bg: #FFF9EE;
+  --color-gz-surface: #FFFFFF;
+  --color-gz-surface-elevated: #EDE2FF;
+  --color-gz-border: #191522;
+  --color-gz-lime: #D6F64A;
+  --color-gz-lavender: #EDE2FF;
+  --color-gz-orange: #FF8500;
+  --color-gz-blue: #75D5FF;
+  --color-gz-pink: #FF91C8;
+  --color-gz-ink: #191522;
+  --color-gz-text: #191522;
+  --color-gz-muted: #4E465F;
+
+  /* Typography */
   --font-display: var(--font-outfit), sans-serif;
   --font-headline: var(--font-outfit), sans-serif;
   --font-title: var(--font-plus-jakarta), sans-serif;
@@ -63,12 +96,42 @@
   --font-mono: var(--font-spline-mono), monospace;
 }
 
+:root {
+  color-scheme: light;
+  --font-outfit: 'Outfit', sans-serif;
+  --font-plus-jakarta: 'Plus Jakarta Sans', sans-serif;
+  --font-spline-mono: 'Spline Sans Mono', monospace;
+  --outs-bg: #FFF9EE;
+  --outs-surface: #FFFFFF;
+  --outs-lavender: #EDE2FF;
+  --outs-ink: #191522;
+  --outs-muted: #4E465F;
+  --outs-border: #191522;
+  --outs-border-soft: #DDD2F0;
+  --outs-purple: #6025E8;
+  --outs-orange: #FF8500;
+  --outs-lime: #D6F64A;
+  --outs-sky: #75D5FF;
+  --outs-pink: #FF91C8;
+}
+
+.dark {
+  color-scheme: dark;
+  --outs-bg: #191522;
+  --outs-surface: #241E33;
+  --outs-lavender: #2F2642;
+  --outs-ink: #FFF9EE;
+  --outs-muted: #CFC6E3;
+  --outs-border: #524570;
+  --outs-border-soft: #372D4D;
+}
+
 @keyframes floatCard {
   0%, 100% {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-6px);
+    transform: translateY(-5px);
   }
 }
 
@@ -85,19 +148,156 @@
   .float-delay {
     animation: none;
   }
+  * {
+    scroll-behavior: auto !important;
+  }
 }
 
 html {
   scroll-behavior: smooth;
+  background-color: var(--outs-bg);
+  color: var(--outs-ink);
 }
 
-.outs-action,.outs-search {font-size:14px;line-height:1.3;border:1.5px solid #aa98dc;background:#fff;color:#39206c;min-height:44px;border-radius:14px;padding:10px 15px}
-.outs-action {display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:700;cursor:pointer;box-shadow:0 2px 0 #39206c22}
-.outs-action.outs-primary {color:white;background:#5621c7;border-color:#5621c7}
-.outs-action.outs-remove {color:#9e1839;border-color:#eb9aa8;background:#fff4f6}
-.outs-action.outs-tile {min-height:64px;justify-content:space-between;text-align:left}
-.outs-action:hover:not(:disabled){box-shadow:0 3px 10px #35117730;border-color:#4617ac;transform:translateY(-1px)}
-.outs-action:disabled{cursor:wait;opacity:.6}
-.outs-search {width:min(100%,19rem);min-width:0}
-.outs-ui button:focus-visible,.outs-admin button:focus-visible,.outs-search:focus{outline:3px solid #9264ed;outline-offset:2px}
-.outs-ui :is(header,aside nav) button,.outs-admin main button,.outs-admin button.rounded-full {box-shadow:inset 0 0 0 1px #7957c555;cursor:pointer;min-height:38px}
+/* Refined Neo-Brutalist Surfaces & Controls */
+.neo-card {
+  border: 2px solid #191522;
+  border-radius: 20px;
+  box-shadow: 4px 4px 0px #191522;
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease;
+}
+
+.neo-card-interactive:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0px #191522;
+}
+
+.neo-card-interactive:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px #191522;
+}
+
+.neo-card-sm {
+  border: 2px solid #191522;
+  border-radius: 16px;
+  box-shadow: 3px 3px 0px #191522;
+}
+
+.neo-btn {
+  border: 2px solid #191522;
+  box-shadow: 3px 3px 0px #191522;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, color 140ms ease;
+}
+
+.neo-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #191522;
+}
+
+.neo-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #191522;
+}
+
+.outs-action,
+.outs-search {
+  font-size: 14px;
+  line-height: 1.3;
+  border: 2px solid #191522;
+  background: #FFFFFF;
+  color: #191522;
+  min-height: 44px;
+  border-radius: 14px;
+  padding: 10px 15px;
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.outs-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 2px 2px 0px #191522;
+}
+
+.outs-action.outs-primary {
+  color: #FFFFFF;
+  background: #6025E8;
+  border-color: #191522;
+}
+
+.outs-action.outs-primary:hover:not(:disabled) {
+  background: #4A18C4;
+  box-shadow: 3px 3px 0px #191522;
+}
+
+.outs-action.outs-remove {
+  color: #7F1D1D;
+  border-color: #DC2626;
+  background: #FEE2E2;
+  box-shadow: 2px 2px 0px #DC2626;
+}
+
+.outs-action.outs-remove:hover:not(:disabled) {
+  border-color: #B91C1C;
+  background: #FECACA;
+}
+
+.outs-action:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0px #191522;
+}
+
+.outs-action:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px #191522;
+}
+
+.outs-action:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.outs-search {
+  width: min(100%, 20rem);
+  min-width: 0;
+}
+
+.outs-search::placeholder {
+  color: #6B6180;
+}
+
+.outs-ui button:focus-visible,
+.outs-ui a:focus-visible,
+.outs-admin button:focus-visible,
+.outs-search:focus,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2.5px solid #6025E8;
+  outline-offset: 2px;
+}
+
+.outs-admin main button,
+.outs-admin button.rounded-full {
+  cursor: pointer;
+  min-height: 38px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .neo-card,
+  .neo-card-interactive:hover,
+  .neo-card-interactive:active,
+  .neo-btn,
+  .neo-btn:hover:not(:disabled),
+  .neo-btn:active:not(:disabled),
+  .outs-action,
+  .outs-action:hover:not(:disabled) {
+    transition: none;
+    transform: none;
+  }
+}

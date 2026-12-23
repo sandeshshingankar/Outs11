@@ -133,31 +133,31 @@ export function ImageCropModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-brand-midnight/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[70] bg-[#191522]/55 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       onClick={onCancel}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-5 max-w-lg w-full flex flex-col gap-4"
+        className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] p-5 max-w-lg w-full flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Crop className="w-5 h-5 text-brand-purple" aria-hidden="true" />
-            <h3 className="font-headline text-lg font-bold">Crop &amp; Adjust Image</h3>
+            <Crop className="w-5 h-5 text-[#6025E8]" aria-hidden="true" />
+            <h3 className="font-headline text-lg font-extrabold text-[#191522]">Crop &amp; Adjust Image</h3>
           </div>
           <button
             type="button"
             onClick={onCancel}
             aria-label="Close cropper"
-            className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
+            className="p-2 rounded-full bg-white border-2 border-[#191522] hover:bg-[#EDE2FF] text-[#191522] cursor-pointer"
           >
-            <X className="w-5 h-5" aria-hidden="true" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="rounded-2xl overflow-hidden bg-brand-midnight flex items-center justify-center p-2 border border-light-outline">
+        <div className="rounded-2xl overflow-hidden bg-[#191522] flex items-center justify-center p-2 border-2 border-[#191522]">
           <canvas ref={canvasRef} className="max-w-full max-h-[300px] rounded-xl" />
         </div>
 

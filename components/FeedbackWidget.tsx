@@ -125,45 +125,45 @@ export function FeedbackWidget({
 
       {isOpen && (
         <div
-          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#191522]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="feedback-modal-title"
           onClick={() => setOpen(false)}
         >
           <div
-            className="rounded-3xl bg-light-surface-container text-light-on-surface border-2 border-light-outline shadow-xl p-6 max-w-lg w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
+            className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] p-6 max-w-lg w-full my-auto max-h-[92vh] overflow-y-auto flex flex-col gap-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 id="feedback-modal-title" className="font-headline text-[22px] font-bold">
+              <h3 id="feedback-modal-title" className="font-display text-[22px] font-extrabold text-[#191522]">
                 Share Feedback or Bug Report
               </h3>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Close feedback modal"
-                className="p-2 rounded-full hover:bg-light-surface text-light-on-surface-variant cursor-pointer"
+                className="min-w-[40px] min-h-[40px] rounded-full bg-white border-2 border-[#191522] hover:bg-[#EDE2FF] text-[#191522] grid place-items-center cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
             {submittedNotice ? (
-              <div className="p-4 rounded-xl bg-success-soft text-on-success-soft flex items-center gap-2.5 text-sm font-bold">
+              <div className="p-4 rounded-xl bg-[#DCFCE7] border-2 border-[#16A34A] text-[#166534] flex items-center gap-2.5 text-sm font-bold">
                 <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
                 <span>Feedback recorded. Thank you for helping improve OUTS11!</span>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-                <label className="flex flex-col gap-1 text-xs font-bold text-light-on-surface">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
                   <span>Topic</span>
                   <select
                     value={category}
                     onChange={(e) =>
                       setCategory(e.target.value as (typeof FEEDBACK_CATEGORIES)[number])
                     }
-                    className="rounded-lg border border-light-outline bg-light-surface p-2.5 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                    className="rounded-xl border-2 border-[#191522]/30 bg-white text-[#191522] p-2.5 text-sm font-medium focus:border-[#6025E8] focus:outline-none"
                   >
                     {FEEDBACK_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -173,7 +173,7 @@ export function FeedbackWidget({
                   </select>
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-bold text-light-on-surface">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[#191522]">
                   <span>Details</span>
                   <textarea
                     rows={3}
@@ -181,7 +181,7 @@ export function FeedbackWidget({
                     onChange={(e) => setMessage(e.target.value)}
                     placeholder="Tell us what happened or suggest an improvement..."
                     maxLength={800}
-                    className="rounded-lg border border-light-outline bg-light-surface p-2.5 text-sm font-medium focus:border-brand-purple focus:outline-none"
+                    className="rounded-xl border-2 border-[#191522]/30 bg-white text-[#191522] placeholder:text-[#191522]/45 p-2.5 text-sm font-medium focus:border-[#6025E8] focus:outline-none"
                   />
                 </label>
 
@@ -198,16 +198,16 @@ export function FeedbackWidget({
                   />
                 )}
 
-                {errorMsg && <p className="text-xs font-semibold text-error">{errorMsg}</p>}
+                {errorMsg && <p className="text-xs font-bold text-[#DC2626]">{errorMsg}</p>}
 
-                <p className="p-2.5 rounded-lg bg-warning-soft text-on-warning-soft text-xs font-bold">
+                <p className="p-2.5 rounded-xl bg-[#FEF3C7] border-2 border-[#D97706] text-[#92400E] text-xs font-bold">
                   Do not include passwords, OTPs, or card numbers.
                 </p>
 
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="py-3 px-5 rounded-full bg-brand-purple-deep text-on-brand-purple-deep font-bold text-sm hover:bg-brand-purple transition-colors disabled:opacity-60 cursor-pointer"
+                  className="py-3 px-5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] font-extrabold text-sm hover:bg-[#4F1CC4] transition-all disabled:opacity-60 cursor-pointer"
                 >
                   {submitting ? 'Submitting...' : 'Submit Feedback'}
                 </button>
@@ -237,14 +237,14 @@ export function ContextualFeedbackToast({
 }: ContextualFeedbackToastProps) {
   if (!visible) return null;
   return (
-    <div className="fixed top-5 right-5 z-50 w-80 rounded-3xl bg-light-surface-container border border-light-outline shadow-lg p-4 flex flex-col gap-3">
+    <div className="fixed top-20 right-5 z-50 w-80 rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[5px_5px_0_#191522] p-4 flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
-        <p className="text-sm font-bold">{label}</p>
+        <p className="text-sm font-extrabold text-[#191522]">{label}</p>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss feedback prompt"
-          className="text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+          className="text-[#191522]/65 hover:text-[#191522] cursor-pointer"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -253,14 +253,14 @@ export function ContextualFeedbackToast({
         <button
           type="button"
           onClick={onSmooth}
-          className="px-3 py-1.5 rounded-full bg-success-soft text-on-success-soft font-bold text-xs cursor-pointer"
+          className="px-3 py-1.5 rounded-full bg-[#D6F64A] text-[#191522] border-2 border-[#191522] font-extrabold text-xs cursor-pointer"
         >
           Everything was smooth
         </button>
         <button
           type="button"
           onClick={onReportProblem}
-          className="px-3 py-1.5 rounded-full bg-error-soft text-on-error-soft font-bold text-xs cursor-pointer"
+          className="px-3 py-1.5 rounded-full bg-white border-2 border-[#FF8500] text-[#191522] font-extrabold text-xs cursor-pointer hover:bg-[#FFE8CC]"
         >
           I faced a problem
         </button>

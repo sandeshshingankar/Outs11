@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPaymentGatewayConfig } from '@/lib/payment-config';
 import {
-  getRazorpayLedgerSnapshot,
-  inferOrderState,
-  RazorpayOrderState,
-} from '@/lib/razorpay-server';
+  getPaymentHistorySnapshot,
+  HistoricalOrderState,
+  inferHistoricalOrderState,
+} from '@/lib/payment-history';
 import { probeBackendFirestoreAccess, verifyBearerFirebaseUser } from '@/lib/server-auth';
 
 export const dynamic = 'force-dynamic';
 
-const ALL_STATES: RazorpayOrderState[] = [
+const ALL_STATES: HistoricalOrderState[] = [
   'CREATED',
   'PENDING',
   'PAID',
@@ -32,11 +32,11 @@ export async function GET(req: NextRequest) {
 
   const gw = getPaymentGatewayConfig();
   const [snapshot, backendDbAccess] = await Promise.all([
-    getRazorpayLedgerSnapshot(),
+    getPaymentHistorySnapshot(),
     probeBackendFirestoreAccess(),
   ]);
 
-  const countsByState: Record<RazorpayOrderState, number> = {
+  const countsByState: Record<HistoricalOrderState, number> = {
     CREATED: 0,
     PENDING: 0,
     PAID: 0,
@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
   let liveOrdersCount = 0;
 
   const orders = snapshot.orders.map((o) => {
-    const state = inferOrderState(o);
+    const state = inferHistoricalOrderState(o);
     if (ALL_STATES.includes(state)) {
       countsByState[state] += 1;
     }
@@ -69,7 +69,8 @@ export async function GET(req: NextRequest) {
       state === 'REFUNDED' ||
       state === 'REFUND_FAILED';
 
-    if (o.environment === 'razorpay_test') {
+    const isTestEnv = /test|sandbox|mock/i.test(o.environment);
+    if (isTestEnv) {
       testOrdersCount += 1;
       if (isPaidOrRefunded) testPaidVolumePaise += Number(o.expectedAmountPaise || 0);
       testRefundedPaise += Number(o.refundedAmountPaise || 0);
@@ -79,6 +80,15 @@ export async function GET(req: NextRequest) {
       liveRefundedPaise += Number(o.refundedAmountPaise || 0);
     }
 
+    const envLabel =
+      o.environment === 'payu_test'
+        ? 'payu_test'
+        : o.environment === 'payu_live'
+          ? 'payu_live'
+          : isTestEnv
+            ? 'historical_test'
+            : 'historical_live';
+
     return {
       orderId: o.orderId,
       purpose: o.purpose,
@@ -86,7 +96,7 @@ export async function GET(req: NextRequest) {
       payerUid: o.payerUid,
       expectedAmountPaise: o.expectedAmountPaise,
       currency: o.currency,
-      environment: o.environment,
+      environment: envLabel,
       orderState: state,
       status: o.status,
       paymentId: o.paymentId || null,
@@ -105,10 +115,11 @@ export async function GET(req: NextRequest) {
     {
       gateway: {
         mode: gw.mode,
-        configured: gw.configured,
-        razorpayConfigured: gw.razorpayConfigured,
-        razorpayMode: gw.mode,
+        configured: gw.payuConfigured,
+        payuConfigured: gw.payuConfigured,
+        payuMode: gw.payuMode,
         livePaymentsEnabled: gw.livePaymentsEnabled,
+        message: gw.message,
       },
       backendDbAccess,
       durableLedgerAvailable: snapshot.durableLedgerAvailable,

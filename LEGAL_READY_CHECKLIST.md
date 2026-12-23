@@ -15,11 +15,13 @@ This checklist outlines practical legal, tax, compliance, and banking requiremen
 ## 3. Policies & Statutory Disclosures (Published vs Pre-Live Updates)
 - [x] **Terms & Conditions (`/terms`)**, **Privacy Policy (`/privacy`)**, **Refund & Cancellation Policy (`/refund-policy`)**, and **Contact & Grievance Desk (`/contact#support`)** are live as standalone public routes.
 - [x] Grievance Officer named (`Sandesh Shinganakar`) with working support email (`sandesh.shingakar@nmiet.edu.in`) and customer care number (`+91 86689 16936`).
-- [x] Explicit **18+ age gate** and **anti-academic-cheating** prohibition enforced across onboarding, listing validation, `/api/pricing/quote`, and policies.
+- [x] Explicit **18+ age gate**, **anti-academic-cheating**, and **zero-AI-payment-bypass** rules enforced across onboarding, listing validation, `/api/pricing/quote`, `/api/ai/agent`, and public policies.
+- [x] **Ask OUTS11 AI Assistant**, **DPDP Act 2023 alignment notice**, **in-app notification scoping**, and **explicit user confirmation before Support Desk escalation** documented in `/terms`, `/privacy`, and `/refund-policy`.
 - [ ] Before live commercial launch, add the registered legal entity name, registered business/correspondence address, and official CIN/GSTIN (if applicable) into `/terms`, `/privacy`, `/refund-policy`, and `/contact`.
 
 ## 4. Data Protection & Security (DPDP Act 2023 Readiness)
-- [ ] Finalize clear user data retention, Student ID deletion schedule after verification, and formal DPDP Data Fiduciary grievance SLA timelines.
+- [x] Private user-owned AI chat threads (`users/{uid}/aiChats`), relationally scoped `notifications`, automated OTP/PAN/Aadhaar/card blocking in `/api/ai/agent`, and Support Desk callback phone clearing on `Resolved` are implemented in code and `firestore.rules`.
+- [ ] Finalize formal Student ID deletion schedule after verification and documented DPDP Data Fiduciary grievance SLA workflows for live commercial scale.
 - [ ] Enable automated Firestore backups and configure Firebase Admin SDK service account credentials in secret manager if server-side webhook-to-Firestore synchronization is desired in live production.
 - [ ] Ensure any uploaded Student IDs and private dispute/chat attachments are stored on encrypted persistent cloud storage with strict retention/access logging.
 

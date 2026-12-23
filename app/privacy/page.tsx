@@ -106,6 +106,19 @@ export default function PrivacyPage() {
                     documents, or bank details in support tickets.
                   </span>
                 </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>Ask OUTS11 AI Chats &amp; In-App Notifications:</strong> For signed-in
+                    users, Ask OUTS11 conversation messages are saved privately in your{' '}
+                    <code className="font-mono text-xs">users/{'{uid}'}/aiChats</code> workspace
+                    history so you can resume or clear threads anytime, and in-app activity
+                    notifications are scoped strictly to the relevant participant IDs. Optional AI
+                    chat attachments (PNG/JPEG/WebP/PDF/TXT) are processed only for campus listing
+                    or help context and must never contain OTPs, passwords, PAN, Aadhaar, or card
+                    numbers.
+                  </span>
+                </li>
               </ul>
             </section>
 
@@ -184,6 +197,16 @@ export default function PrivacyPage() {
                     <strong>Resolved</strong>.
                   </span>
                 </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>AI Chat History &amp; Notification Isolation:</strong> Your Ask OUTS11
+                    chat threads under <code className="font-mono text-xs">aiChats</code> are
+                    readable, editable, and deletable solely by your authenticated UID, while in-app
+                    notifications are validated relationally so users cannot push unsolicited
+                    alerts across unrelated accounts.
+                  </span>
+                </li>
               </ul>
             </section>
 
@@ -193,12 +216,15 @@ export default function PrivacyPage() {
                   <ShieldCheck className="w-5 h-5" aria-hidden="true" />
                 </span>
                 <h2 className="font-headline text-xl font-bold">
-                  4. Your Choices, Deletion &amp; Grievance Contact
+                  4. Your Choices, Deletion &amp; Grievance Contact (DPDP Act 2023 Aligned)
                 </h2>
               </div>
               <p className="text-sm text-light-on-surface-variant leading-relaxed">
-                You can update your profile details anytime in your dashboard or request access,
-                corrections, or deletion of your account and support data via college email at{' '}
+                In line with India&apos;s Digital Personal Data Protection (DPDP) Act 2023
+                principles of purpose limitation and minimal collection, you can update your profile
+                details anytime in your dashboard, clear your Ask OUTS11 chat history directly, or
+                request access, corrections, consent withdrawal, or deletion of your account and
+                support data via college email at{' '}
                 <a
                   href="mailto:sandesh.shingakar@nmiet.edu.in"
                   className="inline-flex items-center gap-1 font-bold text-brand-purple hover:underline break-all"

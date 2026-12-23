@@ -18,9 +18,11 @@ import {
 } from 'firebase/firestore';
 import { useFirebase } from '@/components/FirebaseProvider';
 import { db } from '@/lib/firebase';
+import { emitNotification } from '@/lib/notifications';
 
 type Ticket = {
   id: string;
+  owner?: string;
   kind: string;
   message: string;
   status: string;
@@ -180,9 +182,23 @@ function Desk({ uid, admin }: { uid: string; admin: boolean }) {
     const reply = String(f.get('reply')).trim();
     void run(async () => {
       if (reply.length < 2) throw Error();
+      const target = items.find((t) => t.id === id);
       const patch = { status, reply, ...(status === 'Resolved' ? { phone: '', slot: '' } : {}) };
       await updateDoc(doc(tickets, id), { ...patch, updatedAt: serverTimestamp() });
       setItems((old) => old.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+      if (target?.owner) {
+        void emitNotification({
+          recipientId: target.owner,
+          actorId: uid,
+          actorName: 'OUTS11 Support',
+          type: 'support',
+          title: `Ticket ${id} · ${status}`,
+          body: reply.slice(0, 180),
+          linkTab: 'Support Desk',
+          targetCollection: 'supportTickets',
+          targetId: id,
+        });
+      }
       setNotice('Updated ' + id);
     }, 'Could not update this ticket. Check the reply and reload the queue.');
   }

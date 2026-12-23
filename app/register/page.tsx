@@ -201,12 +201,12 @@ function RegisterFormContent() {
 
   return (
     <>
-      <div className="w-full max-w-md bg-light-surface-container border border-light-outline rounded-3xl shadow-lg p-7 lg:p-8 flex flex-col gap-5">
+      <div className="w-full max-w-md bg-white border-2 border-[#191522] rounded-3xl shadow-[6px_6px_0_#191522] p-7 lg:p-8 flex flex-col gap-5">
         <div className="flex flex-col gap-1">
-          <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
+          <h2 className="font-headline text-[24px] font-extrabold text-[#191522]">
             Create your student account
           </h2>
-          <p className="text-sm font-medium text-light-on-surface-variant">
+          <p className="text-sm font-medium text-[#191522]/75">
             Google sign-in authenticates your account. Separate college ID verification happens before transacting.
           </p>
         </div>
@@ -215,7 +215,7 @@ function RegisterFormContent() {
           type="button"
           onClick={handleGoogleSignup}
           disabled={googleLoading}
-          className="w-full py-3 px-5 rounded-full bg-light-surface border-2 border-light-outline text-light-on-surface font-bold text-sm hover:border-brand-purple hover:bg-brand-lavender/30 transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+          className="w-full py-3 px-5 rounded-full bg-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-[#191522] font-bold text-sm hover:bg-[#EDE2FF] transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
         >
           {googleLoading ? (
             <Loader2 className="w-4 h-4 animate-spin text-brand-purple" aria-hidden="true" />
@@ -386,7 +386,7 @@ function RegisterFormContent() {
           <button
             type="submit"
             disabled={loadingState === 'submitting'}
-            className="group mt-1 w-full py-3.5 px-5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-sm shadow-sm hover:bg-brand-purple hover:-translate-y-0.5 active:translate-y-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-brand-purple transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-80"
+            className="group mt-1 w-full py-3.5 px-5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] font-bold text-sm hover:-translate-y-0.5 hover:shadow-[4px_4px_0_#191522] active:translate-y-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#6025E8] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-80"
           >
             <span>
               {loadingState === 'submitting'
@@ -422,37 +422,43 @@ function RegisterFormContent() {
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
         </div>
+        <div className="text-center text-xs text-light-on-surface-variant">
+          Need help?{' '}
+          <Link href="/contact#support" className="font-bold text-brand-purple hover:underline">
+            Contact Support
+          </Link>
+        </div>
       </div>
 
       {policyModal && (
         <div
-          className="fixed inset-0 z-50 bg-brand-midnight/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#191522]/60 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => setPolicyModal(null)}
         >
           <div
-            className="rounded-3xl bg-light-surface-container text-light-on-surface border-2 border-light-outline shadow-xl p-6 max-w-md w-full flex flex-col gap-4"
+            className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] p-6 max-w-md w-full flex flex-col gap-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-headline text-xl font-bold">
+              <h3 className="font-headline text-xl font-extrabold">
                 {POLICY_SUMMARIES[policyModal].title}
               </h3>
               <button
                 type="button"
                 onClick={() => setPolicyModal(null)}
                 aria-label="Close"
-                className="p-1.5 rounded-full hover:bg-light-surface cursor-pointer"
+                className="p-1.5 rounded-xl border-2 border-[#191522] bg-white hover:bg-[#EDE2FF] cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
-            <ul className="flex flex-col gap-2.5 text-sm text-light-on-surface-variant">
+            <ul className="flex flex-col gap-2.5 text-sm text-[#191522]/85">
               {POLICY_SUMMARIES[policyModal].points.map((pt) => (
                 <li key={pt} className="flex items-start gap-2">
                   <CheckCircle2
-                    className="w-4 h-4 text-brand-purple shrink-0 mt-0.5"
+                    className="w-4 h-4 text-[#6025E8] shrink-0 mt-0.5"
                     aria-hidden="true"
                   />
                   <span>{pt}</span>
@@ -462,7 +468,7 @@ function RegisterFormContent() {
             <button
               type="button"
               onClick={() => setPolicyModal(null)}
-              className="py-2.5 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-sm cursor-pointer"
+              className="py-2.5 rounded-full bg-[#191522] text-white border-2 border-[#191522] font-bold text-sm cursor-pointer hover:bg-[#6025E8] transition-colors"
             >
               Close
             </button>
@@ -475,24 +481,24 @@ function RegisterFormContent() {
 
 export default function RegisterPage() {
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12">
-      <aside className="lg:col-span-6 bg-brand-purple text-on-brand-purple p-8 lg:p-12 flex flex-col justify-between gap-8 relative overflow-hidden">
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[#FFF9EE]">
+      <aside className="lg:col-span-6 bg-[#6025E8] text-white border-b-2 lg:border-b-0 lg:border-r-2 border-[#191522] p-8 lg:p-12 flex flex-col justify-between gap-8 relative overflow-hidden">
         <div className="flex items-center justify-between gap-4">
           <BrandLogo href="/" size="md" variant="register" />
-          <span className="px-3 py-1 rounded-full bg-brand-midnight text-on-brand-midnight font-bold text-xs whitespace-nowrap">
+          <span className="px-3 py-1 rounded-full bg-[#D6F64A] text-[#191522] border-2 border-[#191522] shadow-[2px_2px_0_#191522] font-extrabold text-xs whitespace-nowrap">
             Takes under 60s
           </span>
         </div>
 
         <div className="flex flex-col gap-6 max-w-xl">
           <div className="flex flex-col gap-2">
-            <span className="font-bold text-xs uppercase tracking-wider text-brand-lavender">
+            <span className="font-extrabold text-xs uppercase tracking-wider text-[#D6F64A]">
               Earn. Learn. Connect.
             </span>
             <h1 className="font-display text-3xl lg:text-[44px] leading-tight font-extrabold">
               Your campus era starts here.
             </h1>
-            <p className="text-sm font-medium text-brand-lavender text-balance">
+            <p className="text-sm font-semibold text-white/85 text-balance">
               Explore tasks, peer tutoring, and campus partners with one account.
               Verify your college ID before applying or tutoring.
             </p>
@@ -500,7 +506,7 @@ export default function RegisterPage() {
 
           <div className="grid grid-cols-12 gap-4 items-center pt-1">
             <div className="col-span-7 relative">
-              <div className="rounded-3xl overflow-hidden shadow-lg border border-brand-lavender/40">
+              <div className="rounded-3xl overflow-hidden border-2 border-[#191522] shadow-[4px_4px_0_#191522] bg-white">
                 <CampusImage
                   src={STITCH_IMAGES.campusCollab}
                   alt="Adult Indian college students collaborating on campus quad with camera and laptop"
@@ -508,27 +514,27 @@ export default function RegisterPage() {
                   priority
                 />
               </div>
-              <div className="float-slow absolute -bottom-3 -right-3 bg-brand-midnight text-on-brand-midnight rounded-2xl p-3 shadow-lg max-w-[200px]">
-                <span className="font-bold text-[11px] text-brand-orange uppercase">
+              <div className="float-slow absolute -bottom-3 -right-3 bg-[#75D5FF] text-[#191522] border-2 border-[#191522] shadow-[4px_4px_0_#191522] rounded-2xl p-3 max-w-[200px]">
+                <span className="font-extrabold text-[10px] bg-[#191522] text-[#75D5FF] px-2 py-0.5 rounded-md uppercase inline-block">
                   Sample • Learn
                 </span>
-                <p className="text-sm font-bold mt-0.5">Python tutoring</p>
-                <span className="font-mono text-sm font-bold tabular-nums text-brand-lavender">
+                <p className="text-sm font-extrabold mt-1">Python tutoring</p>
+                <span className="font-mono text-sm font-extrabold tabular-nums text-[#191522]">
                   ₹250/hr
                 </span>
               </div>
             </div>
 
             <div className="col-span-5 flex flex-col gap-3">
-              <div className="bg-light-surface-container text-light-on-surface rounded-2xl p-3.5 shadow-md">
-                <span className="font-bold text-[11px] text-brand-purple uppercase">
+              <div className="bg-[#FF91C8] text-[#191522] border-2 border-[#191522] shadow-[4px_4px_0_#191522] rounded-2xl p-3.5">
+                <span className="font-extrabold text-[10px] uppercase">
                   What happens next?
                 </span>
-                <p className="text-sm font-bold mt-1">
+                <p className="text-sm font-extrabold mt-1">
                   Pick your campus goals in 10 seconds.
                 </p>
               </div>
-              <div className="rounded-3xl overflow-hidden shadow-md border border-brand-lavender/40">
+              <div className="rounded-3xl overflow-hidden border-2 border-[#191522] shadow-[4px_4px_0_#191522] bg-white">
                 <CampusImage
                   src={STITCH_IMAGES.creativeStudio}
                   alt="Student designer working at campus studio"
@@ -539,13 +545,13 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 text-sm text-brand-lavender border-t border-brand-lavender/30 pt-4">
+        <div className="flex items-center justify-between gap-4 text-sm font-semibold text-white/85 border-t-2 border-white/25 pt-4">
           <span>Minimal data collected</span>
-          <span className="font-bold text-xs">Verified student access</span>
+          <span className="font-extrabold text-xs text-[#D6F64A]">Verified student access</span>
         </div>
       </aside>
 
-      <main className="lg:col-span-6 flex items-center justify-center p-6 lg:p-12 bg-light-surface">
+      <main className="lg:col-span-6 flex items-center justify-center p-6 lg:p-12 bg-[#FFF9EE]">
         <Suspense fallback={<div className="text-sm font-bold">Loading registration...</div>}>
           <RegisterFormContent />
         </Suspense>

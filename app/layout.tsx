@@ -1,26 +1,11 @@
 import type { Metadata } from 'next';
-import { Outfit, Plus_Jakarta_Sans, Spline_Sans_Mono } from 'next/font/google';
 import './globals.css';
 import { FirebaseProvider } from '@/components/FirebaseProvider';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { PopupProvider } from '@/components/PopupProvider';
 
-const outfit = Outfit({
-  subsets: ['latin'],
-  weight: ['600', '700', '800'],
-  variable: '--font-outfit',
-});
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-plus-jakarta',
-});
-
-const splineMono = Spline_Sans_Mono({
-  subsets: ['latin'],
-  weight: ['500', '700'],
-  variable: '--font-spline-mono',
-});
+const GOOGLE_FONTS_HREF =
+  'https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Spline+Sans+Mono:wght@500;700&display=swap';
 
 export const metadata: Metadata = {
   title: 'OUTS11 — COLLEGE LIFE. UPGRADED.',
@@ -42,16 +27,20 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html
-      lang="en"
-      className={`${outfit.variable} ${plusJakarta.variable} ${splineMono.variable}`}
-    >
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href={GOOGLE_FONTS_HREF} />
+      </head>
       <body
         suppressHydrationWarning
         className="bg-light-surface text-light-on-surface font-body antialiased selection:bg-brand-purple selection:text-on-brand-purple"
       >
         <ErrorBoundary>
-          <FirebaseProvider>{children}</FirebaseProvider>
+          <FirebaseProvider>
+            <PopupProvider>{children}</PopupProvider>
+          </FirebaseProvider>
         </ErrorBoundary>
       </body>
     </html>

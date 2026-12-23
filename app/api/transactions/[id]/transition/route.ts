@@ -9,7 +9,8 @@ import {
   fetchFirestoreDocAsUser,
   verifyBearerFirebaseUser,
 } from '@/lib/server-auth';
-import { findTrackedRazorpayOrdersForRecord, inferOrderState } from '@/lib/razorpay-server';
+import { findHistoricalPaymentsForRecord, inferHistoricalOrderState } from '@/lib/payment-history';
+import { findPayuOrdersForRecord, verifyPayuSettlementProof } from '@/lib/payu-server';
 import { verifySettlementProofToken } from '@/lib/upi-gateway';
 
 export async function POST(
@@ -70,12 +71,35 @@ export async function POST(
         })
       : null;
 
-    const isLiveProofValid = Boolean(
-      verifiedProof &&
-        verifiedProof.environment === 'live' &&
-        !verifiedProof.isTest &&
-        verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
+    const payuProof = body.settlementProofToken
+      ? verifyPayuSettlementProof(body.settlementProofToken, {
+          recordId: id,
+          purpose: 'transaction',
+          payerUid: customerId,
+        })
+      : null;
+
+    const isPayuLiveProofValid = Boolean(
+      payuProof &&
+        payuProof.environment === 'payu_live' &&
+        !payuProof.isTest &&
+        payuProof.amountPaise === Number(tx.customerTotalPaise || 0)
     );
+
+    const isPayuTestProofValid = Boolean(
+      payuProof &&
+        payuProof.environment === 'payu_test' &&
+        payuProof.isTest &&
+        payuProof.amountPaise === Number(tx.customerTotalPaise || 0)
+    );
+
+    const isLiveProofValid =
+      Boolean(
+        verifiedProof &&
+          verifiedProof.environment === 'live' &&
+          !verifiedProof.isTest &&
+          verifiedProof.amountPaise === Number(tx.customerTotalPaise || 0)
+      ) || isPayuLiveProofValid;
 
     const txGateway = String(tx.paymentGateway || '');
     const isPaymentOrRefundState =
@@ -84,36 +108,59 @@ export async function POST(
       nextState === 'Refund Processing' ||
       nextState === 'Refunded';
 
-    let hasVerifiedTestOrder = false;
-    let hasRefundedTestOrder = false;
+    let hasVerifiedHistoricalOrder = false;
+    let hasRefundedHistoricalOrder = false;
+    let hasVerifiedPayuTestOrder = isPayuTestProofValid;
+    let hasRefundedPayuOrder = false;
+    let hasVerifiedPayuLiveOrder = isPayuLiveProofValid;
 
-    if (isPaymentOrRefundState && txGateway === 'razorpay_test') {
-      const trackedRes = await findTrackedRazorpayOrdersForRecord('transaction', id);
-      if (!trackedRes.ok) {
-        return NextResponse.json(
-          { error: trackedRes.error || 'DURABLE_LEDGER_UNAVAILABLE' },
-          { status: trackedRes.status || 503 }
+    if (isPaymentOrRefundState && (txGateway === 'razorpay_test' || txGateway === 'payu_test' || txGateway === 'payu_live')) {
+      if (txGateway === 'razorpay_test') {
+        const trackedRes = await findHistoricalPaymentsForRecord('transaction', id);
+        if (!trackedRes.ok) {
+          return NextResponse.json(
+            { error: trackedRes.error || 'HISTORY_UNAVAILABLE' },
+            { status: trackedRes.status || 503 }
+          );
+        }
+        hasVerifiedHistoricalOrder = trackedRes.orders.some(
+          (o) => /test|sandbox/i.test(o.environment) && inferHistoricalOrderState(o) === 'PAID'
         );
+        hasRefundedHistoricalOrder = trackedRes.orders.some(
+          (o) => /test|sandbox/i.test(o.environment) && inferHistoricalOrderState(o) === 'REFUNDED'
+        );
+      } else {
+        const payuOrders = await findPayuOrdersForRecord('transaction', id);
+        hasVerifiedPayuTestOrder =
+          hasVerifiedPayuTestOrder ||
+          payuOrders.some((o) => o.environment === 'payu_test' && o.status === 'paid');
+        hasVerifiedPayuLiveOrder =
+          hasVerifiedPayuLiveOrder ||
+          payuOrders.some((o) => o.environment === 'payu_live' && o.status === 'paid');
+        hasRefundedPayuOrder = payuOrders.some((o) => o.status === 'refunded');
       }
-      hasVerifiedTestOrder = trackedRes.orders.some(
-        (o) => o.environment === 'razorpay_test' && inferOrderState(o) === 'PAID'
-      );
-      hasRefundedTestOrder = trackedRes.orders.some(
-        (o) => o.environment === 'razorpay_test' && inferOrderState(o) === 'REFUNDED'
-      );
     }
 
-    const isDevMockAllowed = txGateway === 'razorpay_test' &&
-      ((hasVerifiedTestOrder && currentState === 'Awaiting Payment' && nextState === 'In Progress') ||
-       (hasRefundedTestOrder && nextState === 'Refunded'));
+    const isHistoricalAllowed =
+      (txGateway === 'razorpay_test' &&
+        ((hasVerifiedHistoricalOrder && currentState === 'Awaiting Payment' && nextState === 'In Progress') ||
+          (hasRefundedHistoricalOrder && nextState === 'Refunded'))) ||
+      (txGateway === 'payu_test' &&
+        ((hasVerifiedPayuTestOrder && currentState === 'Awaiting Payment' && nextState === 'In Progress') ||
+          (hasRefundedPayuOrder && nextState === 'Refunded'))) ||
+      (txGateway === 'payu_live' && hasRefundedPayuOrder && nextState === 'Refunded');
 
     const verdict = canTransitionTransaction({
       from: currentState,
       to: nextState,
       role: actorRole,
       isFreePartner,
-      isDevMock: isDevMockAllowed,
-      hasVerifiedPaymentProof: isLiveProofValid || (txGateway === 'razorpay_test' && hasVerifiedTestOrder),
+      isDevMock: isHistoricalAllowed,
+      hasVerifiedPaymentProof:
+        isLiveProofValid ||
+        hasVerifiedPayuLiveOrder ||
+        (txGateway === 'payu_test' && hasVerifiedPayuTestOrder) ||
+        (txGateway === 'razorpay_test' && hasVerifiedHistoricalOrder),
     });
 
     if (!verdict.ok) {

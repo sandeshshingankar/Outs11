@@ -1,23 +1,28 @@
-export type PaymentGatewayMode =
-  | 'upi_gateway'
-  | 'upi_gateway_sandbox'
-  | 'razorpay_test'
-  | 'razorpay_live'
-  | 'dev_mock'
-  | 'disabled';
+export type PaymentGatewayMode = 'disabled' | 'payu_test' | 'payu_live';
 
 export interface PaymentGatewayStatus {
   configured: boolean;
   mode: PaymentGatewayMode;
+  payuConfigured: boolean;
+  payuMode: 'disabled' | 'test' | 'live';
+  payuActionUrl: string | null;
   testModeOnly: boolean;
   upiGatewayConfigured: boolean;
   upiGatewayBaseUrlConfigured: boolean;
   upiGatewayIsSandbox: boolean;
-  razorpayConfigured: boolean;
   devMockEnabled: boolean;
   livePaymentsEnabled: boolean;
   webhookConfigured: boolean;
   message: string;
+}
+
+export interface PayuServerCredentials {
+  key: string;
+  salt: string;
+  mode: 'test' | 'live';
+  isTest: boolean;
+  actionUrl: string;
+  verifyUrl: string;
 }
 
 export interface UpiGatewayServerCredentials {
@@ -29,13 +34,25 @@ export interface UpiGatewayServerCredentials {
   isSandbox: boolean;
 }
 
-export interface RazorpayServerCredentials {
-  keyId: string;
-  keySecret: string;
-  webhookSecret: string;
-  isLive: boolean;
-  isTest: boolean;
-}
+export const PAYU_TEST_ACTION_URL = 'https://test.payu.in/_payment';
+export const PAYU_LIVE_ACTION_URL = 'https://secure.payu.in/_payment';
+export const PAYU_TEST_VERIFY_URL = 'https://test.payu.in/merchant/postservice.php?form=2';
+export const PAYU_LIVE_VERIFY_URL = 'https://info.payu.in/merchant/postservice.php?form=2';
+
+export const ALLOWED_PAYU_ACTION_URLS = new Set<string>([
+  PAYU_TEST_ACTION_URL,
+  PAYU_LIVE_ACTION_URL,
+]);
+
+export const PAYMENTS_UNAVAILABLE_MESSAGE =
+  'Payments are not configured yet. Add PAYU_MERCHANT_KEY and PAYU_MERCHANT_SALT in Secrets to enable PayU checkout. Free features remain open.';
+
+export const PAYU_SETUP_INSTRUCTIONS: string[] = [
+  '1. Get your Merchant Key and Salt from the PayU Dashboard (Developers → Key & Salt).',
+  '2. Add PAYU_MERCHANT_KEY and PAYU_MERCHANT_SALT as server-side secrets in AI Studio Secrets.',
+  '3. Set PAYU_MODE="test" for sandbox testing (or "live" together with OUTS11_ALLOW_LIVE_PAYMENTS="true").',
+  '4. Optionally configure your PayU Webhook URL to /api/payments/payu/webhook.',
+];
 
 export function cleanEnvSecret(raw: string | undefined): string {
   const trimmed = (raw || '').trim();
@@ -49,7 +66,7 @@ export function cleanEnvSecret(raw: string | undefined): string {
 }
 
 /**
- * Validates and normalizes UPI_GATEWAY_BASE_URL on the server.
+ * Validates and normalizes an external HTTPS gateway base URL on the server.
  * Blocks metadata/link-local addresses and requires HTTPS in production.
  */
 export function resolveSafeUpiGatewayBaseUrl(rawUrl: string | undefined): string | null {
@@ -65,12 +82,14 @@ export function resolveSafeUpiGatewayBaseUrl(rawUrl: string | undefined): string
     }
 
     const host = parsed.hostname.toLowerCase();
-    // Always block cloud link-local metadata endpoints
-    if (host === '169.254.169.254' || host === 'metadata.google.internal' || host.startsWith('169.254.')) {
+    if (
+      host === '169.254.169.254' ||
+      host === 'metadata.google.internal' ||
+      host.startsWith('169.254.')
+    ) {
       return null;
     }
 
-    // In production, block loopback / RFC1918 private addresses
     if (
       isProduction &&
       (host === 'localhost' ||
@@ -94,69 +113,84 @@ export function getUpiGatewayCredentials(): UpiGatewayServerCredentials | null {
   return null;
 }
 
-export function getRazorpayCredentials(): RazorpayServerCredentials | null {
-  const keyId = cleanEnvSecret(process.env.RAZORPAY_KEY_ID);
-  const keySecret = cleanEnvSecret(process.env.RAZORPAY_KEY_SECRET);
-  const webhookSecret = cleanEnvSecret(process.env.RAZORPAY_WEBHOOK_SECRET);
-
-  if (!keyId || !keySecret) {
-    return null;
-  }
-
-  const isLive = keyId.startsWith('rzp_live_');
-  const isTest = keyId.startsWith('rzp_test_');
-  if (!isTest || isLive) {
-    return null;
-  }
-
-  return {
-    keyId,
-    keySecret,
-    webhookSecret,
-    isLive,
-    isTest,
-  };
+export function isLivePaymentsAllowed(): boolean {
+  return cleanEnvSecret(process.env.OUTS11_ALLOW_LIVE_PAYMENTS).toLowerCase() === 'true';
 }
 
-// This distribution accepts sandbox keys only, even if live flags are accidentally enabled.
-export function getPaymentGatewayConfig(): PaymentGatewayStatus {
-  const rzp = getRazorpayCredentials();
-  if (rzp?.isTest) {
+export function getPayuCredentials(): {
+  credentials: PayuServerCredentials | null;
+  blockedReason: string | null;
+} {
+  const key = cleanEnvSecret(process.env.PAYU_MERCHANT_KEY);
+  const salt = cleanEnvSecret(process.env.PAYU_MERCHANT_SALT);
+  const rawMode = cleanEnvSecret(process.env.PAYU_MODE).toLowerCase();
+
+  if (!key || !salt) {
     return {
-      configured: true,
-      mode: 'razorpay_test',
-      testModeOnly: true,
-      upiGatewayConfigured: false,
-      upiGatewayBaseUrlConfigured: false,
-      upiGatewayIsSandbox: false,
-      razorpayConfigured: true,
-      devMockEnabled: false,
-      livePaymentsEnabled: false,
-      webhookConfigured: Boolean(rzp.webhookSecret),
-      message:
-        'Razorpay Test Mode is active (rzp_test_*). Supports UPI apps, cards & netbanking in isolated sandbox without charging real money.',
+      credentials: null,
+      blockedReason: PAYMENTS_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  const mode: 'test' | 'live' = rawMode === 'live' ? 'live' : 'test';
+  if (mode === 'live' && !isLivePaymentsAllowed()) {
+    return {
+      credentials: null,
+      blockedReason:
+        'Live PayU payments are blocked until OUTS11_ALLOW_LIVE_PAYMENTS="true" is set. Use PAYU_MODE="test" for sandbox testing.',
     };
   }
 
   return {
-    configured: false,
-    mode: 'disabled',
-    testModeOnly: true,
-    upiGatewayConfigured: false,
-    upiGatewayBaseUrlConfigured: false,
-    upiGatewayIsSandbox: false,
-    razorpayConfigured: false,
-    devMockEnabled: false,
-    livePaymentsEnabled: false,
-    webhookConfigured: false,
-    message:
-      'Payments are disabled on this server until Razorpay Test Mode credentials are configured.',
+    credentials: {
+      key,
+      salt,
+      mode,
+      isTest: mode === 'test',
+      actionUrl: mode === 'live' ? PAYU_LIVE_ACTION_URL : PAYU_TEST_ACTION_URL,
+      verifyUrl: mode === 'live' ? PAYU_LIVE_VERIFY_URL : PAYU_TEST_VERIFY_URL,
+    },
+    blockedReason: null,
   };
 }
 
-export const RAZORPAY_SETUP_INSTRUCTIONS = [
-  '1. Set RAZORPAY_KEY_ID (starting with rzp_test_...) and RAZORPAY_KEY_SECRET in server Secrets.',
-  '2. Keep OUTS11_ALLOW_LIVE_PAYMENTS="false" to ensure real live transactions stay blocked.',
-  '3. Restart or redeploy the backend service after updating Secrets so the server loads the latest environment variables.',
-] as const;
+export function getPaymentGatewayConfig(): PaymentGatewayStatus {
+  const { credentials, blockedReason } = getPayuCredentials();
 
+  if (!credentials) {
+    return {
+      configured: false,
+      mode: 'disabled',
+      payuConfigured: false,
+      payuMode: 'disabled',
+      payuActionUrl: null,
+      testModeOnly: true,
+      upiGatewayConfigured: false,
+      upiGatewayBaseUrlConfigured: false,
+      upiGatewayIsSandbox: false,
+      devMockEnabled: false,
+      livePaymentsEnabled: false,
+      webhookConfigured: false,
+      message: blockedReason || PAYMENTS_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  const isTest = credentials.mode === 'test';
+  return {
+    configured: true,
+    mode: isTest ? 'payu_test' : 'payu_live',
+    payuConfigured: true,
+    payuMode: credentials.mode,
+    payuActionUrl: credentials.actionUrl,
+    testModeOnly: isTest,
+    upiGatewayConfigured: false,
+    upiGatewayBaseUrlConfigured: false,
+    upiGatewayIsSandbox: false,
+    devMockEnabled: false,
+    livePaymentsEnabled: !isTest,
+    webhookConfigured: true,
+    message: isTest
+      ? 'PayU Test Mode active (sandbox only — no real money charged).'
+      : 'PayU Live Payments active.',
+  };
+}

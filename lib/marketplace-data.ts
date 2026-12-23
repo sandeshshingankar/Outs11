@@ -27,6 +27,7 @@ export const STITCH_IMAGES = {
   premiereTimeline: '/images/unsplash_premiere_edit.jpg',
   videoTimeline: '/images/unsplash_video_timeline.jpg',
   creativeStudio: '/images/campus_design_creative.jpg',
+  rentGear: '/images/campus_gear_study_kit.jpg',
 } as const;
 
 export const IMAGE_BY_KEY: Record<ImageKey, { src: string; alt: string; attribution: string }> = {
@@ -275,7 +276,9 @@ export interface OpportunityItem {
     | 'upi_gateway'
     | 'upi_gateway_sandbox'
     | 'razorpay_test'
-    | 'razorpay_live';
+    | 'razorpay_live'
+    | 'payu_test'
+    | 'payu_live';
   fundingOrderId?: string;
   fundingPaymentId?: string;
   isPublic?: boolean;
@@ -333,9 +336,13 @@ export interface TransactionRecord {
     | 'upi_gateway'
     | 'upi_gateway_sandbox'
     | 'razorpay_test'
-    | 'razorpay_live';
+    | 'razorpay_live'
+    | 'payu_test'
+    | 'payu_live';
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
+  legacyOrderId?: string;
+  legacyPaymentId?: string;
   paymentStatus:
     | 'unpaid'
     | 'order_created'

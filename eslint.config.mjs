@@ -7,6 +7,7 @@ export default defineConfig([
     ignores: [
       "dist/**/*",
       ".next/**/*",
+      ".next-dev/**/*",
       "node_modules/**/*",
       ".aistudio/**/*",
       "public/assets/aistudio/**/*",

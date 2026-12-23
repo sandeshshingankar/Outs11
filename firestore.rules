@@ -136,7 +136,7 @@ service cloud.firestore {
         && (!('coverFileId' in data) || (data.coverFileId is string && data.coverFileId.size() <= 128))
         && (!('campusArea' in data) || (data.campusArea is string && data.campusArea.size() <= 100))
         && (!('fundingStatus' in data) || data.fundingStatus in ['not_required', 'unpaid', 'dev_mock_paid', 'sandbox_paid', 'under_review', 'expired', 'dev_mock_refunded', 'sandbox_refunded', 'verified', 'refund_processing', 'refunded'])
-        && (!('fundingGateway' in data) || data.fundingGateway in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live'])
+        && (!('fundingGateway' in data) || data.fundingGateway in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live', 'payu_test', 'payu_live'])
         && (!('fundingOrderId' in data) || (data.fundingOrderId is string && data.fundingOrderId.size() <= 128))
         && (!('fundingPaymentId' in data) || (data.fundingPaymentId is string && data.fundingPaymentId.size() <= 128))
         && data.isPublic is bool
@@ -149,14 +149,14 @@ service cloud.firestore {
 
     function isSandboxFunding(data) {
       return (
-        ('fundingGateway' in data && data.fundingGateway in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock']) ||
+        ('fundingGateway' in data && data.fundingGateway in ['razorpay_test', 'payu_test', 'upi_gateway_sandbox', 'dev_mock']) ||
         ('fundingStatus' in data && data.fundingStatus in ['sandbox_paid', 'sandbox_refunded', 'dev_mock_paid', 'dev_mock_refunded'])
       );
     }
 
     function isSandboxAd(data) {
       return (
-        ('paymentMode' in data && data.paymentMode in ['razorpay_test', 'upi_gateway_sandbox', 'dev_mock']) ||
+        ('paymentMode' in data && data.paymentMode in ['razorpay_test', 'payu_test', 'upi_gateway_sandbox', 'dev_mock']) ||
         ('paymentStatus' in data && data.paymentStatus in ['sandbox_paid', 'dev_mock_paid'])
       );
     }
@@ -257,7 +257,7 @@ service cloud.firestore {
         && data.customerTotalPaise is number && data.customerTotalPaise >= 0
         && data.providerPayoutPaise is number && data.providerPayoutPaise >= 0
         && data.platformRevenuePaise is number && data.platformRevenuePaise >= 0
-        && data.paymentGateway in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live']
+        && data.paymentGateway in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live', 'payu_test', 'payu_live']
         && (!('razorpayOrderId' in data) || (data.razorpayOrderId is string && data.razorpayOrderId.size() <= 128))
         && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128))
         && data.paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'dev_mock_paid', 'sandbox_paid', 'dev_mock_refunded', 'sandbox_refunded', 'verified', 'refund_processing', 'refunded', 'not_required']
@@ -373,7 +373,7 @@ service cloud.firestore {
         && data.aspectRatio in ['4:1', '1:1', '16:9', '9:16']
         && isValidAttachmentList(data.logoAttachment, 1)
         && isValidAttachmentList(data.mediaAttachments, 3)
-        && (!('paymentMode' in data) || data.paymentMode in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live'])
+        && (!('paymentMode' in data) || data.paymentMode in ['none', 'dev_mock', 'upi_gateway', 'upi_gateway_sandbox', 'razorpay_test', 'razorpay_live', 'payu_test', 'payu_live'])
         && (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'order_created', 'under_review', 'expired', 'dev_mock_paid', 'sandbox_paid', 'verified', 'refunded'])
         && data.moderationStatus in ['pending', 'approved', 'rejected']
         && (!('moderationNote' in data) || (data.moderationNote is string && data.moderationNote.size() <= 300))
@@ -538,6 +538,36 @@ service cloud.firestore {
           && isValidId(userId) && isValidId(listingId)
           && isOwner(userId);
       }
+
+      match /aiChats/{chatId} {
+        allow get: if isValidId(userId) && isValidId(chatId) && isOwner(userId) && isVerifiedUser();
+        allow list: if isValidId(userId) && isOwner(userId) && isVerifiedUser()
+          && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(chatId)
+          && isOwner(userId)
+          && request.resource.data.keys().hasAll(['userId', 'title', 'language', 'messages', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['userId', 'title', 'language', 'messages', 'createdAt', 'updatedAt'])
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 120
+          && request.resource.data.language in ['en', 'mr', 'hi', 'mr-latn']
+          && request.resource.data.messages is list && request.resource.data.messages.size() <= 60
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(chatId)
+          && isOwner(userId)
+          && request.resource.data.keys().hasOnly(['userId', 'title', 'language', 'messages', 'createdAt', 'updatedAt'])
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 120
+          && request.resource.data.language in ['en', 'mr', 'hi', 'mr-latn']
+          && request.resource.data.messages is list && request.resource.data.messages.size() <= 60
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId) && isValidId(chatId)
+          && isOwner(userId);
+      }
     }
 
     // Server-only durable Razorpay payment & webhook ledgers (server REST IAM only)
@@ -549,6 +579,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Server-only durable PayU payment & webhook ledgers (server REST IAM only)
+    match /serverPayuOrders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /serverPayuWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
     // Marketplace Listings
     match /listings/{listingId} {
       allow get: if isValidId(listingId) && (
@@ -557,7 +596,7 @@ service cloud.firestore {
         isAdmin()
       );
       allow list: if (resource.data.isPublic == true && resource.data.moderationStatus == 'approved'
-        && resource.data.category in ['Tasks','Learn','Partner'] && resource.data.fundingGateway in ['none','razorpay_live']
+        && resource.data.category in ['Tasks','Learn','Partner'] && resource.data.fundingGateway in ['none','razorpay_live','payu_live']
         && resource.data.fundingStatus in ['not_required','unpaid','verified'])
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
@@ -610,7 +649,13 @@ service cloud.firestore {
            && !exists(/databases/$(database)/documents/transactions/$(listingId))
            && getAfter(/databases/$(database)/documents/transactions/$(listingId)).data.listingId == listingId)
           : changeListing(resource.data,request.resource.data));
-      allow delete: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(listingId)
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.status in ['draft', 'awaiting_payment']
+        && resource.data.get('fundingGateway', 'none') == 'none'
+        && resource.data.get('fundingStatus', 'unpaid') in ['unpaid', 'not_required']
+        && !exists(/databases/$(database)/documents/transactions/$(listingId));
     }
 
     // Applications (applicant, listing owner, admin)
@@ -660,7 +705,7 @@ service cloud.firestore {
             (isServiceOffer(l) && t.paymentStatus == 'unpaid' && t.state == 'Awaiting Payment')))
           || (!free && !isServiceOffer(l) && t.state == 'In Progress'
             && l.fundingStatus == 'verified' && t.paymentStatus == l.fundingStatus
-            && t.paymentGateway == l.fundingGateway && l.fundingGateway == 'razorpay_live'
+            && t.paymentGateway == l.fundingGateway && l.fundingGateway in ['razorpay_live','payu_live']
             && t.razorpayOrderId == l.fundingOrderId && t.razorpayPaymentId == l.fundingPaymentId));
     }
     function validSelection(t, id, l) {
@@ -917,7 +962,7 @@ service cloud.firestore {
           && resource.data.status == 'active'
           && ('paymentStatus' in resource.data)
           && resource.data.paymentStatus == 'verified'
-          && resource.data.paymentMode == 'razorpay_live' && !isSandboxAd(resource.data)
+          && resource.data.paymentMode in ['razorpay_live','payu_live'] && !isSandboxAd(resource.data)
         ) ||
         (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
         isAdmin()
@@ -927,7 +972,7 @@ service cloud.firestore {
           && resource.data.status == 'active'
           && ('paymentStatus' in resource.data)
           && resource.data.paymentStatus == 'verified'
-          && resource.data.paymentMode == 'razorpay_live'
+          && resource.data.paymentMode in ['razorpay_live','payu_live']
         )
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || isAdmin();
@@ -955,7 +1000,7 @@ service cloud.firestore {
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentMode','paymentStatus','days','baseAmountPaise','gstPaise','totalPaise','dailyBudgetInr'])
         && (request.resource.data.status != 'active' || (
           request.resource.data.moderationStatus == 'approved' && request.resource.data.paymentStatus == 'verified' &&
-          request.resource.data.paymentMode in ['razorpay_live','upi_gateway']))
+          request.resource.data.paymentMode in ['razorpay_live','upi_gateway','payu_live']))
         && (!isSandboxAd(request.resource.data) || request.resource.data.paymentStatus != 'verified')
         && (
           isAdmin() ||
@@ -1134,6 +1179,91 @@ service cloud.firestore {
         && request.resource.data.reply is string && request.resource.data.reply.size() >= 2 && request.resource.data.reply.size() <= 500
         && ((request.resource.data.status == 'Resolved' && request.resource.data.phone == '' && request.resource.data.slot == '')
         || (request.resource.data.status == 'Reviewing' && request.resource.data.phone == resource.data.phone && request.resource.data.slot == resource.data.slot));
+    }
+
+    // Relationally validated in-app notifications (prevents cross-user notification spam)
+    match /notifications/{notificationId} {
+      function isValidNotificationData(d) {
+        return d.keys().hasAll([
+            'recipientId', 'actorId', 'actorName', 'type', 'title', 'body',
+            'read', 'createdAt', 'updatedAt'
+          ])
+          && d.keys().hasOnly([
+            'recipientId', 'actorId', 'actorName', 'type', 'title', 'body',
+            'linkTab', 'targetCollection', 'targetId', 'conversationId',
+            'read', 'createdAt', 'updatedAt'
+          ])
+          && isValidId(d.recipientId)
+          && isValidId(d.actorId)
+          && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 80
+          && d.type in ['application', 'order', 'payment', 'message', 'support', 'verification', 'ad', 'system']
+          && d.title is string && d.title.size() >= 1 && d.title.size() <= 120
+          && d.body is string && d.body.size() >= 1 && d.body.size() <= 360
+          && (!('linkTab' in d) || (d.linkTab is string && d.linkTab.size() <= 60))
+          && (!('targetCollection' in d) || (d.targetCollection is string && d.targetCollection.size() <= 60))
+          && (!('targetId' in d) || (d.targetId is string && d.targetId.size() <= 128))
+          && (!('conversationId' in d) || (d.conversationId is string && d.conversationId.size() <= 128))
+          && d.read is bool
+          && d.createdAt is timestamp
+          && d.updatedAt is timestamp;
+      }
+
+      function canSendNotification(d) {
+        return isAdmin()
+          || d.recipientId == request.auth.uid
+          || (
+            d.get('targetCollection', '') == 'listings' && isValidId(d.get('targetId', ''))
+            && (
+              get(/databases/$(database)/documents/listings/$(d.targetId)).data.ownerId == d.recipientId ||
+              get(/databases/$(database)/documents/listings/$(d.targetId)).data.ownerId == request.auth.uid
+            )
+          )
+          || (
+            d.get('targetCollection', '') == 'applications' && isValidId(d.get('targetId', ''))
+            && (
+              get(/databases/$(database)/documents/applications/$(d.targetId)).data.applicantId == request.auth.uid ||
+              get(/databases/$(database)/documents/applications/$(d.targetId)).data.listingOwnerId == request.auth.uid
+            )
+            && (
+              get(/databases/$(database)/documents/applications/$(d.targetId)).data.applicantId == d.recipientId ||
+              get(/databases/$(database)/documents/applications/$(d.targetId)).data.listingOwnerId == d.recipientId
+            )
+          )
+          || (
+            d.get('targetCollection', '') == 'transactions' && isValidId(d.get('targetId', ''))
+            && request.auth.uid in get(/databases/$(database)/documents/transactions/$(d.targetId)).data.participantIds
+            && d.recipientId in get(/databases/$(database)/documents/transactions/$(d.targetId)).data.participantIds
+          )
+          || (
+            d.get('targetCollection', '') == 'conversations' && isValidId(d.get('targetId', ''))
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(d.targetId)).data.participantIds
+            && d.recipientId in get(/databases/$(database)/documents/conversations/$(d.targetId)).data.participantIds
+          );
+      }
+
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        resource.data.recipientId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotificationData(request.resource.data)
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.read == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && canSendNotification(request.resource.data);
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && resource.data.recipientId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updatedAt'])
+        && request.resource.data.read is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isVerifiedUser()
+        && isValidId(notificationId)
+        && resource.data.recipientId == request.auth.uid;
     }
   }
 }

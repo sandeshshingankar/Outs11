@@ -350,6 +350,57 @@ export default function TermsPage() {
                 tickets or emails.
               </p>
             </section>
+
+            {/* 8. Ask OUTS11 AI Assistant & Payment Safeguards */}
+            <section className="rounded-3xl bg-light-surface-container border border-light-outline p-6 sm:p-7 flex flex-col gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-brand-lavender text-brand-purple-deep grid place-items-center shrink-0">
+                  <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <h2 className="font-headline text-xl font-bold">
+                  8. Ask OUTS11 AI Assistant &amp; No-Bypass Payment Rules
+                </h2>
+              </div>
+              <ul className="flex flex-col gap-2 text-sm text-light-on-surface-variant">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>Platform Scope &amp; Languages:</strong> Ask OUTS11 helps 18+ users
+                    search opportunities, estimate transparent 5% + 5% fees, prepare draft listings,
+                    manage applications or orders, and navigate OUTS11 across English, Marathi
+                    (मराठी), Hindi (हिन्दी), and Roman Marathi.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>Strict No-Bypass Payment Rule:</strong> Ask OUTS11 can never publish a
+                    paid Task, paid Learn request, or paid Partner request without checkout. Paid
+                    drafts created with AI assistance are saved privately as{' '}
+                    <code className="font-mono text-xs">awaiting_payment</code> and only become
+                    public after verified checkout and server-side confirmation
+                    confirm the fee-inclusive total.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>User Confirmation Before Escalation or Deletion:</strong> Ask OUTS11
+                    only prepares draft previews, cancellation cards, or Support Desk escalation
+                    cards—tickets, deletions, and checkout actions execute only after your explicit
+                    confirmation click.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-brand-purple shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>No Sensitive Credentials:</strong> Never submit OTPs, passwords, PINs,
+                    PAN, Aadhaar, or card numbers into Ask OUTS11 chat or file uploads; automated
+                    filters block sensitive credential patterns.
+                  </span>
+                </li>
+              </ul>
+            </section>
           </div>
         </div>
       </main>

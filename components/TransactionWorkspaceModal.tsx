@@ -1,4 +1,6 @@
 'use client';
+import {ActionIcon} from './ActionIcon';
+import PartnerPayment from './PartnerPayment';
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -34,15 +36,10 @@ import {
 import { markAttachmentsAttached, UploadedAttachment } from '@/lib/media-client';
 import { TransactionRecord } from '@/lib/marketplace-data';
 import {
-  getStateStepIndex,
-  TRANSACTION_STATES,
   TransactionState,
 } from '@/lib/transactions';
-import {
-  RazorpayUxStage,
-  reconcileRazorpayPayment,
-  startRazorpayCheckoutFlow,
-} from '@/lib/razorpay-client';
+import { usePopup } from '@/components/PopupProvider';
+import { startPayuCheckoutFlow } from '@/lib/payu-client';
 
 interface TransactionWorkspaceModalProps {
   transaction: TransactionRecord | null;
@@ -62,6 +59,7 @@ export function TransactionWorkspaceModal({
   onToast,
 }: TransactionWorkspaceModalProps) {
   const { user, firstName, isAdmin } = useFirebase();
+  const { confirm, alert } = usePopup();
 
   const [workFiles, setWorkFiles] = useState<UploadedAttachment[]>([]);
   const [sessionFiles, setSessionFiles] = useState<UploadedAttachment[]>([]);
@@ -80,8 +78,9 @@ export function TransactionWorkspaceModal({
 
   const [gatewayInfo, setGatewayInfo] = useState<{
     configured: boolean;
+    payuConfigured?: boolean;
+    payuMode?: string;
     upiGatewayConfigured: boolean;
-    razorpayConfigured: boolean;
     mode: string;
     devMockEnabled: boolean;
     message?: string;
@@ -90,7 +89,14 @@ export function TransactionWorkspaceModal({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [paymentStage, setPaymentStage] = useState<{
-    stage: RazorpayUxStage | 'refund_processing' | 'refund_completed' | 'idle';
+    stage:
+      | 'idle'
+      | 'processing'
+      | 'pending_verification'
+      | 'succeeded'
+      | 'failed'
+      | 'refund_processing'
+      | 'refund_completed';
     message: string;
   }>({ stage: 'idle', message: '' });
   const [priceDetailsOpen, setPriceDetailsOpen] = useState(false);
@@ -122,8 +128,9 @@ export function TransactionWorkspaceModal({
       .then(
         (data: {
           configured?: boolean;
+          payuConfigured?: boolean;
+          payuMode?: string;
           upiGatewayConfigured?: boolean;
-          razorpayConfigured?: boolean;
           mode?: string;
           devMockEnabled?: boolean;
           message?: string;
@@ -132,8 +139,9 @@ export function TransactionWorkspaceModal({
           if (active) {
             setGatewayInfo({
               configured: Boolean(data.configured),
+              payuConfigured: Boolean(data.payuConfigured),
+              payuMode: data.payuMode || 'disabled',
               upiGatewayConfigured: Boolean(data.upiGatewayConfigured),
-              razorpayConfigured: Boolean(data.razorpayConfigured),
               mode: data.mode || 'disabled',
               devMockEnabled: Boolean(data.devMockEnabled),
               message: data.message,
@@ -151,58 +159,6 @@ export function TransactionWorkspaceModal({
     };
   }, [transaction]);
 
-  useEffect(() => {
-    if (
-      !transaction ||
-      !user ||
-      transaction.state !== 'Awaiting Payment' ||
-      (transaction.baseAmountPaise === 0) ||
-      user.uid !== transaction.customerId ||
-      !gatewayInfo?.razorpayConfigured
-    ) {
-      return;
-    }
-
-    let active = true;
-    const runReconcile = async () => {
-      if (!active || busy) return;
-      const rec = await reconcileRazorpayPayment({
-        recordId: transaction.id,
-        purpose: 'transaction',
-        orderId: transaction.razorpayOrderId || undefined,
-        getIdToken: () => user.getIdToken(),
-      });
-      if (!active) return;
-      if (rec.status === 'verified') {
-        setPaymentStage({ stage: 'succeeded', message: rec.message });
-        onUpdated({
-          ...transaction,
-          state: 'In Progress',
-          paymentGateway: rec.data.mode,
-          razorpayOrderId: rec.data.orderId,
-          razorpayPaymentId: rec.data.paymentId,
-          paymentStatus: rec.data.fundingStatus,
-        });
-        onToast(rec.message);
-      } else if (rec.status === 'pending_verification') {
-        setPaymentStage({ stage: 'pending_verification', message: rec.message });
-      }
-    };
-
-    void runReconcile();
-    const onFocusOrVisible = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void runReconcile();
-    };
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
-    return () => {
-      active = false;
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
-    };
-  }, [transaction, user, gatewayInfo?.razorpayConfigured, busy, onUpdated, onToast]);
-
   if (!transaction || !user) return null;
 
   const isCustomer = user.uid === transaction.customerId;
@@ -213,7 +169,7 @@ export function TransactionWorkspaceModal({
     transaction.state === 'Cancelled';
   const isFreePartner =
     transaction.baseAmountPaise === 0;
-  const stepIdx = getStateStepIndex(transaction.state);
+
 
   const performStateTransition = async (
     nextState: TransactionState,
@@ -288,206 +244,19 @@ export function TransactionWorkspaceModal({
     }
   };
 
-  const handleRazorpayCheckout = async () => {
-    if (busy) return;
-    setBusy(true);
-    setErrorMsg('');
-    setPaymentStage({
-      stage: 'processing',
-      message: 'Payment processing — preparing Razorpay Test Mode checkout...',
-    });
-    try {
-      const outcome = await startRazorpayCheckoutFlow({
-        recordId: transaction.id,
-        purpose: 'transaction',
-        name: 'OUTS11 Student Marketplace',
-        description: transaction.title,
-        prefill: {
-          name: firstName,
-          email: user.email || '',
-        },
-        getIdToken: () => user.getIdToken(),
-        onAttemptFailed: (msg) => setErrorMsg(msg),
-        onStatusChange: (stage, message) => setPaymentStage({ stage, message }),
-      });
-
-      if (outcome.status !== 'verified') {
-        setErrorMsg(outcome.message);
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-      const nextHistory = [
-        ...(transaction.history || []),
-        {
-          state: 'Payment Verified' as TransactionState,
-          actorId: user.uid,
-          actorName: firstName,
-          note: `Razorpay payment verified (${outcome.data.paymentId})`,
-          timestamp: nowIso,
-        },
-        {
-          state: 'In Progress' as TransactionState,
-          actorId: user.uid,
-          actorName: firstName,
-          note: outcome.data.isTestMode
-            ? 'Razorpay Test Mode verified (isolated) — work started'
-            : 'Escrow verified — work started',
-          timestamp: nowIso,
-        },
-      ].slice(-32);
-
-      onUpdated({
-        ...transaction,
-        state: 'In Progress',
-        paymentGateway: outcome.data.mode,
-        razorpayOrderId: outcome.data.orderId,
-        razorpayPaymentId: outcome.data.paymentId,
-        paymentStatus: outcome.data.fundingStatus,
-        history: nextHistory,
-      });
-      onToast(
-        outcome.data.isTestMode
-          ? 'Test payment successful ✓ Order moved to In Progress (Test Mode).'
-          : 'Payment verified via Razorpay! Work is now In Progress ✓'
-      );
-    } catch {
-      setErrorMsg('Unexpected error updating payment checkout.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const isRazorpayTx =
+  const isLegacyGatewayTx =
     transaction.paymentGateway === 'razorpay_test' ||
     transaction.paymentGateway === 'razorpay_live' ||
-    Boolean(transaction.razorpayPaymentId?.startsWith('pay_')) ||
-    Boolean(transaction.razorpayOrderId?.startsWith('order_'));
+    Boolean(transaction.razorpayPaymentId) ||
+    Boolean(transaction.razorpayOrderId);
 
   const handleCompleteTestRefund = async () => {
-    setBusy(true);
-    setErrorMsg('');
+    setErrorMsg('Payments and refunds are temporarily unavailable. Historical records remain preserved.');
     setPaymentStage({
-      stage: 'refund_processing',
-      message: 'Refund processing — completing Razorpay refund...',
+      stage: 'failed',
+      message: 'Payments and refunds are temporarily unavailable.',
     });
-    try {
-      const idToken = await user.getIdToken();
-      const refundEndpoint = isRazorpayTx
-        ? '/api/payments/razorpay/refund'
-        : '/api/payments/upi-gateway/refund';
-      const res = await fetch(refundEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          recordId: transaction.id,
-          purpose: 'transaction',
-          reason: transaction.cancellationReason || 'Refund completed',
-        }),
-      });
-      const json = (await res.json()) as {
-        committedOnServer?: boolean;
-        refundStatus?: TransactionRecord['paymentStatus'];
-        refundId?: string;
-        message?: string;
-      };
-      if (!res.ok) {
-        setPaymentStage({ stage: 'failed', message: json.message || 'Refund failed.' });
-        setErrorMsg(json.message || 'Could not process refund.');
-        return;
-      }
-      const nextPayStatus: TransactionRecord['paymentStatus'] =
-        json.refundStatus ||
-        (transaction.paymentGateway === 'razorpay_test'
-          ? 'sandbox_refunded'
-          : transaction.paymentGateway === 'upi_gateway_sandbox'
-            ? 'sandbox_refunded'
-            : isRazorpayTx
-              ? 'refunded'
-              : 'dev_mock_refunded');
-
-      if (isRazorpayTx && json.committedOnServer) {
-        const nextHistory = [
-          ...(transaction.history || []),
-          {
-            state: 'Refunded' as TransactionState,
-            actorId: user.uid,
-            actorName: firstName || 'Student',
-            note: `Refund completed (${json.refundId || nextPayStatus})`,
-            timestamp: new Date().toISOString(),
-          },
-        ].slice(-32);
-        onUpdated({
-          ...transaction,
-          state: 'Refunded',
-          paymentStatus: nextPayStatus,
-          history: nextHistory,
-        });
-        setPaymentStage({
-          stage: 'refund_completed',
-          message: 'Refund completed ✓ Full ₹0-fee refund recorded.',
-        });
-        onToast(json.message || 'Refund completed ✓');
-        return;
-      }
-
-      const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          nextState: 'Refunded',
-          note: `Test refund completed (${json.refundId || nextPayStatus})`,
-          isDevMock: true,
-        }),
-      });
-      const checkJson = (await checkRes.json()) as {
-        allowed?: boolean;
-        message?: string;
-        historyEntry?: TransactionRecord['history'][number];
-      };
-      if (!checkRes.ok || !checkJson.allowed) {
-        setErrorMsg(checkJson.message || 'Could not complete refund.');
-        return;
-      }
-
-      const historyEntry = checkJson.historyEntry || {
-        state: 'Refunded' as TransactionState,
-        actorId: user.uid,
-        actorName: firstName || 'Student',
-        note: 'Test refund completed (non-financial)',
-        timestamp: new Date().toISOString(),
-      };
-      const nextHistory = [...(transaction.history || []), historyEntry].slice(-32);
-      await updateDoc(doc(db, 'transactions', transaction.id), {
-        state: 'Refunded',
-        paymentStatus: nextPayStatus,
-        history: nextHistory,
-        updatedAt: serverTimestamp(),
-      });
-      onUpdated({
-        ...transaction,
-        state: 'Refunded',
-        paymentStatus: nextPayStatus,
-        history: nextHistory,
-      });
-      setPaymentStage({
-        stage: 'refund_completed',
-        message: 'Refund completed ✓ Full ₹0-fee refund recorded.',
-      });
-      onToast(json.message || 'Refund completed ✓');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
-      setPaymentStage({ stage: 'failed', message: 'Could not complete refund.' });
-      setErrorMsg('Could not complete refund.');
-    } finally {
-      setBusy(false);
-    }
+    return;
   };
 
   const handleSaveLearnMaterials = async () => {
@@ -557,7 +326,9 @@ export function TransactionWorkspaceModal({
       !isFreePartner &&
       transaction.customerTotalPaise > 0;
     if (isPostAcceptancePaid && cancelReason.trim().length < 5) {
-      setErrorMsg('Please enter a short cancellation reason (at least 5 characters) before cancelling.');
+      const msg = 'Please enter a short cancellation reason (at least 5 characters) before cancelling.';
+      setErrorMsg(msg);
+      void alert({ title: 'Reason Required', message: msg, tone: 'warning' });
       return;
     }
     const reasonText = (cancelReason.trim() || 'Cancelled before work completion').slice(0, 300);
@@ -568,6 +339,17 @@ export function TransactionWorkspaceModal({
       !isFreePartner &&
       transaction.customerTotalPaise > 0;
 
+    const ok = await confirm({
+      title: needsRefund ? 'Cancel Order & Refund?' : 'Cancel Order?',
+      message: needsRefund
+        ? `Cancel "${transaction.title}" and initiate a full ${formatInrFromPaise(transaction.customerTotalPaise)} refund (₹0 cancellation fee)?`
+        : `Cancel "${transaction.title}" now with ₹0 fee?`,
+      confirmLabel: 'Confirm Cancellation',
+      cancelLabel: 'Keep Order',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
     if (!needsRefund) {
       await performStateTransition('Cancelled', reasonText, {
         cancellationReason: reasonText,
@@ -577,172 +359,65 @@ export function TransactionWorkspaceModal({
       return;
     }
 
-    setBusy(true);
-    setErrorMsg('');
-    setPaymentStage({
-      stage: 'refund_processing',
-      message: 'Refund processing — contacting Razorpay refund service...',
-    });
-    try {
-      const idToken = await user.getIdToken();
-      const refundEndpoint = isRazorpayTx
-        ? '/api/payments/razorpay/refund'
-        : '/api/payments/upi-gateway/refund';
-      const refundRes = await fetch(refundEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          recordId: transaction.id,
-          purpose: 'transaction',
-          reason: reasonText,
-        }),
-      });
-      const refundJson = (await refundRes.json()) as {
-        committedOnServer?: boolean;
-        refundStatus?: TransactionRecord['paymentStatus'];
-        refundId?: string;
-        message?: string;
-      };
-      if (!refundRes.ok) {
-        setPaymentStage({ stage: 'failed', message: refundJson.message || 'Refund failed.' });
-        setErrorMsg(refundJson.message || 'Could not process refund for cancellation.');
-        return;
-      }
-
-      const nextPayStatus: TransactionRecord['paymentStatus'] =
-        refundJson.refundStatus || 'refund_processing';
-
-      const immediateTestRefund =
-        nextPayStatus === 'dev_mock_refunded' || nextPayStatus === 'sandbox_refunded' || nextPayStatus === 'refunded';
-
-      const targetState: TransactionState = immediateTestRefund ? 'Refunded' : 'Refund Processing';
-      const firestorePayStatus: TransactionRecord['paymentStatus'] =
-        nextPayStatus === 'sandbox_refunded' ? 'sandbox_refunded' : nextPayStatus;
-
-      if (isRazorpayTx && refundJson.committedOnServer) {
-        const nowIso = new Date().toISOString();
-        const nextHistory = [
-          ...(transaction.history || []),
-          {
-            state: targetState,
-            actorId: user.uid,
-            actorName: firstName || 'Student',
-            note: refundJson.message || `${reasonText} (₹0 cancellation fee)`,
-            timestamp: nowIso,
-          },
-        ].slice(-32);
-        onUpdated({
-          ...transaction,
-          state: targetState,
-          paymentStatus: firestorePayStatus,
-          cancellationReason: reasonText,
-          cancellationFeePaise: 0,
-          history: nextHistory,
-        });
-        setPaymentStage({
-          stage: targetState === 'Refunded' ? 'refund_completed' : 'refund_processing',
-          message:
-            refundJson.message ||
-            (targetState === 'Refunded'
-              ? 'Refund completed ✓ Full ₹0-fee refund issued.'
-              : 'Refund processing — Razorpay will finalize shortly.'),
-        });
-        onToast(refundJson.message || 'Order cancelled & refund recorded ✓');
-        setCancelOpen(false);
-        return;
-      }
-
-      if (immediateTestRefund) {
-        const checkRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
+    const isPayuTx =
+      transaction.paymentGateway === 'payu_test' || transaction.paymentGateway === 'payu_live';
+    if (isPayuTx) {
+      setBusy(true);
+      setPaymentStage({ stage: 'refund_processing', message: 'Submitting PayU refund request...' });
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch('/api/payments/payu/refund', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${idToken}`,
           },
           body: JSON.stringify({
-            nextState: 'Refund Processing',
-            note: `${reasonText} — Initiating refund`,
+            purpose: 'transaction',
+            recordId: transaction.id,
+            reason: reasonText,
           }),
         });
-        if (!checkRes.ok) {
-          setErrorMsg('Cancellation is not permitted in the current state.');
-          return;
-        }
-        const checkRefundRes = await fetch(`/api/transactions/${transaction.id}/transition`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            nextState: 'Refunded',
-            note: refundJson.message || `Full ₹0-fee refund recorded (${refundJson.refundId || 'test'})`,
-            isDevMock: true,
-          }),
-        });
-        const checkRefundJson = (await checkRefundRes.json()) as {
-          allowed?: boolean;
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          refundStatus?: string;
           message?: string;
-          historyEntry?: TransactionRecord['history'][number];
         };
-        if (!checkRefundRes.ok || !checkRefundJson.allowed) {
-          setErrorMsg(checkRefundJson.message || 'Could not finalize refund.');
+        if (!res.ok) {
+          const msg = data.message || 'Could not initiate PayU refund.';
+          setErrorMsg(msg);
+          setPaymentStage({ stage: 'failed', message: msg });
           return;
         }
-
-        const nowIso = new Date().toISOString();
-        const nextHistory = [
-          ...(transaction.history || []),
-          {
-            state: 'Refund Processing' as TransactionState,
-            actorId: user.uid,
-            actorName: firstName || 'Student',
-            note: `${reasonText} (₹0 cancellation fee)`,
-            timestamp: nowIso,
-          },
-          checkRefundJson.historyEntry || {
-            state: 'Refunded' as TransactionState,
-            actorId: user.uid,
-            actorName: firstName || 'Student',
-            note: refundJson.message || 'Refund recorded',
-            timestamp: nowIso,
-          },
-        ].slice(-32);
-
-        await updateDoc(doc(db, 'transactions', transaction.id), {
-          state: 'Refunded',
-          paymentStatus: firestorePayStatus,
+        const isRefunded = data.refundStatus === 'sandbox_refunded' || data.refundStatus === 'refunded';
+        setPaymentStage({
+          stage: 'refund_completed',
+          message: data.message || 'PayU refund submitted.',
+        });
+        await performStateTransition(isRefunded ? 'Refunded' : 'Refund Processing', data.message || reasonText, {
           cancellationReason: reasonText,
           cancellationFeePaise: 0,
-          history: nextHistory,
-          updatedAt: serverTimestamp(),
         });
-        onUpdated({
-          ...transaction,
-          state: 'Refunded',
-          paymentStatus: firestorePayStatus,
-          cancellationReason: reasonText,
-          cancellationFeePaise: 0,
-          history: nextHistory,
-        });
-        onToast(refundJson.message || 'Order cancelled & full refund recorded ✓');
-      } else {
-        await performStateTransition(targetState, reasonText, {
-          cancellationReason: reasonText,
-          cancellationFeePaise: 0,
-          paymentStatus: firestorePayStatus,
-        });
+        setCancelOpen(false);
+      } catch {
+        setErrorMsg('Network error submitting PayU refund.');
+        setPaymentStage({ stage: 'failed', message: 'Network error submitting PayU refund.' });
+      } finally {
+        setBusy(false);
       }
-      setCancelOpen(false);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `transactions/${transaction.id}`);
-      setErrorMsg('Could not cancel transaction.');
-    } finally {
-      setBusy(false);
+      return;
     }
+
+    setErrorMsg(
+      isLegacyGatewayTx
+        ? 'This older payment needs manual review. Contact Support with the transaction ID. Allow up to 8 working hours for payment verification. Refund timing is separate.'
+        : 'Payments and refunds are temporarily unavailable.'
+    );
+    setPaymentStage({
+      stage: 'failed',
+      message: 'Payments and refunds are temporarily unavailable.',
+    });
+    return;
   };
 
   const handleRaiseDispute = async (e: React.FormEvent) => {
@@ -792,97 +467,75 @@ export function TransactionWorkspaceModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-brand-midnight/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#191522]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       onClick={onClose}
     >
       <div
-        className="rounded-3xl bg-light-surface-container text-light-on-surface border border-light-outline shadow-xl p-6 max-w-3xl w-full my-auto max-h-[94vh] overflow-y-auto flex flex-col gap-5"
+        className="rounded-3xl bg-[#FFF9EE] text-[#191522] border-2 border-[#191522] shadow-[6px_6px_0_#191522] p-5 sm:p-6 max-w-3xl w-full my-auto max-h-[94vh] overflow-y-auto flex flex-col gap-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#D6F64A] border border-[#191522] text-[#191522] text-xs font-extrabold">
                 {transaction.state}
               </span>
-              <span className="text-xs font-bold text-light-on-surface-variant">
+              <span className="text-xs font-bold text-[#191522]/70">
                 {transaction.category} · Payment:{' '}
                 {transaction.paymentGateway === 'dev_mock'
                   ? transaction.paymentStatus === 'dev_mock_refunded'
                     ? 'DEV MOCK REFUNDED (Not Real Money)'
                     : 'DEV MOCK PAID (Not Real Money)'
                   : transaction.paymentGateway === 'razorpay_test'
-                    ? `RAZORPAY TEST (${transaction.paymentStatus})`
+                    ? `LEGACY TEST (${transaction.paymentStatus})`
                     : transaction.paymentStatus}
               </span>
             </div>
-            <h3 className="font-headline text-[22px] font-bold mt-1">{transaction.title}</h3>
-            <p className="text-xs font-medium text-light-on-surface-variant">
-              Customer: <strong>{transaction.customerName}</strong> · Provider:{' '}
-              <strong>{transaction.providerName}</strong>
+            <h3 className="font-headline text-[22px] font-extrabold mt-1 text-[#191522]">{transaction.title}</h3>
+            <p className="text-xs font-medium text-[#191522]/75">
+              Customer: <strong className="text-[#191522]">{transaction.customerName}</strong> · Provider:{' '}
+              <strong className="text-[#191522]">{transaction.providerName}</strong>
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onOpenChatWith(transaction)}
-              className="px-3.5 py-2 rounded-full bg-brand-lavender text-on-brand-lavender text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 rounded-full bg-[#EDE2FF] border-2 border-[#191522] text-[#191522] hover:bg-[#6025E8] hover:text-white transition-colors text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>1:1 Chat</span>
+              <span>Message</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close workspace"
-              className="p-2 rounded-full hover:bg-light-surface cursor-pointer"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-white border-2 border-[#191522] hover:bg-[#EDE2FF] text-[#191522] grid place-items-center cursor-pointer"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* 16-State Lifecycle Strip */}
-        <div className="p-3.5 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs font-bold">
-            <span>16-State Transaction Lifecycle</span>
-            <span className="text-brand-purple">
-              {stepIdx >= 0 ? `Stage ${stepIdx + 1} of 11` : transaction.state}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {TRANSACTION_STATES.map((st) => {
-              const isCurrent = transaction.state === st;
-              return (
-                <span
-                  key={st}
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    isCurrent
-                      ? 'bg-brand-purple text-on-brand-purple'
-                      : 'bg-light-surface-container border border-light-outline-variant text-light-on-surface-variant'
-                  }`}
-                >
-                  {st}
-                </span>
-              );
-            })}
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#191522] bg-white p-3 text-sm font-bold">
+          <span>Order status</span>
+          <span className="rounded-full bg-[#6025E8] px-3 py-1 text-white">{transaction.state}</span>
         </div>
 
         {/* Simplified Role-Aware Price Summary + Expandable Details */}
-        <div className="p-4 rounded-2xl bg-light-surface border border-light-outline-variant flex flex-col gap-2">
+        <div className="p-4 rounded-2xl bg-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="text-xs font-bold text-light-on-surface-variant block">
+              <span className="text-xs font-bold text-[#191522]/65 block">
                 {isFreePartner
                   ? 'Free collaboration'
                   : isProvider && !isCustomer
                     ? 'You earn'
                     : 'Total to pay'}
               </span>
-              <span className="font-mono text-xl font-extrabold text-brand-purple tabular-nums">
+              <span className="font-mono text-xl font-extrabold text-[#191522] tabular-nums">
                 {isFreePartner
                   ? '₹0'
                   : isProvider && !isCustomer
@@ -895,7 +548,7 @@ export function TransactionWorkspaceModal({
               <button
                 type="button"
                 onClick={() => setPriceDetailsOpen((v) => !v)}
-                className="min-h-[36px] px-3 rounded-full bg-light-surface-container border border-light-outline text-xs font-bold text-brand-purple inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[36px] px-3.5 rounded-full bg-[#EDE2FF] border-2 border-[#191522] text-xs font-extrabold text-[#191522] inline-flex items-center gap-1 cursor-pointer hover:bg-[#6025E8] hover:text-white transition-colors"
               >
                 <span>Price details</span>
                 {priceDetailsOpen ? (
@@ -908,50 +561,57 @@ export function TransactionWorkspaceModal({
           </div>
 
           {priceDetailsOpen && !isFreePartner && (
-            <div className="pt-2 border-t border-light-outline-variant flex flex-col gap-1 text-xs text-light-on-surface-variant">
+            <div className="pt-2 border-t border-[#191522]/15 flex flex-col gap-1 text-xs text-[#191522]/85">
               <div className="flex justify-between">
                 <span>Base amount</span>
-                <span className="font-mono font-bold text-light-on-surface">
+                <span className="font-mono font-bold text-[#191522] tabular-nums">
                   {formatInrFromPaise(transaction.baseAmountPaise)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Customer fee (5%)</span>
-                <span className="font-mono">
+                <span className="font-mono tabular-nums">
                   +{formatInrFromPaise(transaction.customerFeePaise)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Total to pay</span>
-                <span className="font-mono font-bold text-light-on-surface">
+                <span className="font-mono font-bold text-[#191522] tabular-nums">
                   {formatInrFromPaise(transaction.customerTotalPaise)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Performer fee (5%)</span>
-                <span className="font-mono">
+                <span className="font-mono tabular-nums">
                   -{formatInrFromPaise(transaction.providerFeePaise)}
                 </span>
               </div>
-              <div className="flex justify-between font-bold text-brand-purple">
+              <div className="flex justify-between font-extrabold text-[#166534]">
                 <span>Performer earns</span>
-                <span className="font-mono">
+                <span className="font-mono tabular-nums">
                   {formatInrFromPaise(transaction.providerPayoutPaise)}
                 </span>
               </div>
-              <p className="text-[11px] pt-1">
+              <p className="text-[11px] pt-1 text-[#191522]/65">
                 Cancel before work starts for a full refund (₹0 fee). Standard payment gateway charges &amp; applicable taxes, if any, are separate from OUTS11&apos;s 5% platform fee.
               </p>
-              {(transaction.razorpayOrderId || transaction.razorpayPaymentId) && (
-                <div className="mt-1 pt-1.5 border-t border-light-outline-variant flex flex-wrap gap-3 text-[11px] font-mono">
-                  {transaction.razorpayOrderId && <span>Order: {transaction.razorpayOrderId}</span>}
-                  {transaction.razorpayPaymentId && <span>Payment: {transaction.razorpayPaymentId}</span>}
+              {(transaction.legacyOrderId ||
+                transaction.legacyPaymentId ||
+                transaction.razorpayOrderId ||
+                transaction.razorpayPaymentId) && (
+                <div className="mt-1 pt-1.5 border-t border-[#191522]/15 flex flex-wrap gap-3 text-[11px] font-mono text-[#191522]/75">
+                  {(transaction.legacyOrderId || transaction.razorpayOrderId) && (
+                    <span>Order: {transaction.legacyOrderId || transaction.razorpayOrderId}</span>
+                  )}
+                  {(transaction.legacyPaymentId || transaction.razorpayPaymentId) && (
+                    <span>Payment: {transaction.legacyPaymentId || transaction.razorpayPaymentId}</span>
+                  )}
                 </div>
               )}
               <button
                 type="button"
                 onClick={() => setSimOpen((v) => !v)}
-                className="text-[11px] font-bold text-brand-purple underline w-fit pt-1 cursor-pointer"
+                className="text-[11px] font-extrabold text-[#6025E8] underline w-fit pt-1 cursor-pointer"
               >
                 {simOpen
                   ? 'Hide TEST-ONLY Cancellation Fee Simulator'
@@ -964,9 +624,9 @@ export function TransactionWorkspaceModal({
                   scenario: simScenario,
                 });
                 return (
-                  <div className="mt-1 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-col gap-2">
+                  <div className="mt-1 p-3 rounded-xl bg-[#FEF3C7] border-2 border-[#D97706] text-[#92400E] flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-extrabold uppercase text-[10px] px-2 py-0.5 rounded bg-amber-200">
+                      <span className="font-extrabold uppercase text-[10px] px-2 py-0.5 rounded bg-[#D97706] text-white">
                         TEST-ONLY SIMULATOR — REAL FEES REMAIN ₹0
                       </span>
                       <span className="text-[10px] font-bold">Rule: 2% of base, max ₹30</span>
@@ -975,7 +635,7 @@ export function TransactionWorkspaceModal({
                       aria-label="Cancellation simulator scenario"
                       value={simScenario}
                       onChange={(e) => setSimScenario(e.target.value as CancellationScenario)}
-                      className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-950"
+                      className="rounded-lg border-2 border-[#191522]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#191522]"
                     >
                       <option value="customer_unilateral_post_acceptance">
                         Customer unilateral cancellation (after acceptance)
@@ -989,7 +649,7 @@ export function TransactionWorkspaceModal({
                       <option value="technical_failure">Technical failure (Exempt ₹0)</option>
                       <option value="dispute_resolution">Dispute resolution (Exempt ₹0)</option>
                     </select>
-                    <div className="flex flex-wrap justify-between gap-2 text-[11px] font-mono">
+                    <div className="flex flex-wrap justify-between gap-2 text-[11px] font-mono tabular-nums">
                       <span>Simulated fee: {formatInrFromPaise(sim.simulatedFeePaise)}</span>
                       <span>Simulated refund: {formatInrFromPaise(sim.simulatedRefundPaise)}</span>
                       <span>Real active fee: ₹0</span>
@@ -1003,113 +663,94 @@ export function TransactionWorkspaceModal({
         </div>
 
         {paymentStage.stage !== 'idle' && (
-          <div className="p-3 rounded-xl bg-brand-lavender/50 border border-brand-purple/30 text-xs font-bold text-light-on-surface flex items-center gap-2">
+          <div className="p-3 rounded-xl bg-[#EDE2FF] border-2 border-[#6025E8] text-xs font-bold text-[#191522] flex items-center gap-2">
             {(paymentStage.stage === 'processing' ||
               paymentStage.stage === 'pending_verification' ||
               paymentStage.stage === 'refund_processing') && (
-              <Loader2 className="w-4 h-4 animate-spin text-brand-purple shrink-0" aria-hidden="true" />
+              <Loader2 className="w-4 h-4 animate-spin text-[#6025E8] shrink-0" aria-hidden="true" />
             )}
             <span>{paymentStage.message}</span>
           </div>
         )}
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-error-soft text-on-error-soft text-xs font-bold flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="p-3 rounded-xl bg-[#FEE2E2] border-2 border-[#DC2626] text-[#991B1B] text-xs font-bold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
 
+        {transaction.category === 'Partner' && isFreePartner && transaction.state === 'In Progress' && (isCustomer || isProvider) && (
+          <PartnerPayment id={transaction.id} key={transaction.id} user={user} payer={isCustomer}/>
+        )}
+
         {/* Payment Checkout Box (Awaiting Payment) */}
         {transaction.state === 'Awaiting Payment' && !isFreePartner && (
-          <div className="p-4 rounded-2xl bg-brand-lavender/50 border border-brand-purple/30 flex flex-col gap-3">
-            {gatewayInfo?.mode === 'razorpay_test' && (
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
-                <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] uppercase">
-                  TEST MODE
-                </span>
-                <span>Razorpay Sandbox active — non-financial test transaction.</span>
-              </div>
-            )}
-            <div>
-              <h4 className="text-sm font-bold flex items-center gap-1.5">
-                <CreditCard className="w-4 h-4 text-brand-purple" aria-hidden="true" />
-                <span>Total to pay: {formatInrFromPaise(transaction.customerTotalPaise)}</span>
-              </h4>
-              <p className="text-xs text-light-on-surface-variant mt-0.5">
-                {gatewayInfo?.razorpayConfigured
-                  ? gatewayInfo.mode === 'razorpay_test'
-                    ? 'Pay via Razorpay Test Mode (supports UPI apps, cards & netbanking). Cancel before completion if needed per refund rules.'
-                    : 'Complete payment via Razorpay to begin work. Cancel before completion if needed per refund rules.'
-                  : 'Payment currently unavailable. Please check again later.'}
-              </p>
-            </div>
-
-            {isCustomer && gatewayInfo?.razorpayConfigured ? (
-              <button
-                type="button"
-                disabled={busy || paymentStage.stage === 'pending_verification'}
-                onClick={() => void handleRazorpayCheckout()}
-                className="min-h-[44px] px-6 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit cursor-pointer disabled:opacity-50"
-              >
-                {paymentStage.stage === 'pending_verification'
-                  ? 'Verification Pending...'
-                  : busy
-                    ? 'Opening Checkout...'
-                    : gatewayInfo.mode === 'razorpay_test'
-                      ? `Pay via Razorpay Test Mode (${formatInrFromPaise(transaction.customerTotalPaise)})`
-                      : `Pay ${formatInrFromPaise(transaction.customerTotalPaise)}`}
-              </button>
-            ) : isCustomer && gatewayInfo ? (
-              <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium flex flex-col gap-1.5">
-                <div className="flex items-start gap-2">
-                  <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="p-4 rounded-2xl bg-[#FEF3C7] border-2 border-[#D97706] text-[#92400E] flex flex-col gap-2">
+            <h4 className="text-sm font-extrabold flex items-center gap-1.5 tabular-nums">
+              <CreditCard className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Total payable: {formatInrFromPaise(transaction.customerTotalPaise)}</span>
+            </h4>
+            <p className="text-xs font-medium">
+              {gatewayInfo?.message ||
+                'Complete checkout via PayU to verify payment and start work.'}
+            </p>
+            {gatewayInfo?.payuConfigured && isCustomer && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  disabled={paymentStage.stage === 'processing' || busy}
+                  onClick={() => {
+                    void startPayuCheckoutFlow({
+                      purpose: 'transaction',
+                      recordId: transaction.id,
+                      getIdToken: () => user.getIdToken(),
+                      onStatusChange: (stage, message) => setPaymentStage({ stage, message }),
+                    });
+                  }}
+                  className="min-h-[42px] px-5 py-2 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-xs font-extrabold inline-flex items-center gap-2 hover:bg-[#4F1CC7] disabled:opacity-60 cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>
-                    {gatewayInfo.message ||
-                      'Payments are currently unavailable on this server.'}
+                    {paymentStage.stage === 'processing'
+                      ? 'Redirecting to PayU...'
+                      : gatewayInfo.mode === 'payu_test'
+                        ? 'Pay via PayU (Test Mode)'
+                        : 'Pay via PayU'}
                   </span>
-                </div>
-                {gatewayInfo.setupInstructions?.map((step) => (
-                  <span key={step} className="text-[11px] pl-6">
-                    {step}
-                  </span>
-                ))}
+                </button>
               </div>
-            ) : (
-              <p className="text-xs font-medium text-light-on-surface-variant">
-                Waiting for customer ({transaction.customerName}) to complete payment.
-              </p>
             )}
           </div>
         )}
 
         {(transaction.paymentGateway === 'dev_mock' ||
           transaction.paymentGateway === 'upi_gateway_sandbox' ||
-          transaction.paymentGateway === 'razorpay_test') &&
+          transaction.paymentGateway === 'razorpay_test' ||
+          transaction.paymentGateway === 'payu_test') &&
           transaction.state !== 'Awaiting Payment' && (
-            <div className="p-3 rounded-2xl bg-warning-soft/70 border border-warning/40 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3 rounded-2xl bg-[#FEF3C7] border-2 border-[#D97706] text-[#92400E] text-xs flex flex-wrap items-center justify-between gap-2">
               <span>
                 <strong>
-                  {transaction.paymentGateway === 'razorpay_test'
-                    ? 'RAZORPAY TEST MODE RECORD:'
-                    : transaction.paymentGateway === 'upi_gateway_sandbox'
-                      ? 'UPI SANDBOX RECORD:'
-                      : 'DEV UPI SIMULATION RECORD:'}
+                  {transaction.paymentGateway === 'payu_test'
+                    ? 'PAYU TEST MODE:'
+                    : transaction.paymentGateway === 'razorpay_test'
+                      ? 'HISTORICAL TEST RECORD:'
+                      : transaction.paymentGateway === 'upi_gateway_sandbox'
+                        ? 'SANDBOX RECORD:'
+                        : 'DEV SIMULATION RECORD:'}
                 </strong>{' '}
-                Non-financial test transaction (<code>{transaction.razorpayPaymentId || 'test'}</code>).
+                Non-financial test transaction (<code>{transaction.legacyPaymentId || transaction.razorpayPaymentId || 'test'}</code>).
               </span>
               {transaction.state === 'Refund Processing' &&
-                (gatewayInfo?.devMockEnabled ||
-                  gatewayInfo?.upiGatewayConfigured ||
-                  gatewayInfo?.razorpayConfigured) &&
                 (isCustomer || isAdmin) && (
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled
                     onClick={() => void handleCompleteTestRefund()}
-                    className="px-3.5 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold cursor-pointer"
-                  >
-                    Complete Test Refund
+                    className="px-3.5 py-1.5 rounded-full bg-[#FF8500]/50 text-[#191522] border-2 border-[#191522]/40 font-extrabold cursor-not-allowed"
+                  ><ActionIcon label={"Refunds Unavailable"}/>
+                    Refunds Unavailable
                   </button>
                 )}
             </div>
@@ -1117,19 +758,19 @@ export function TransactionWorkspaceModal({
 
         {/* Learn Module: Session-Specific Private Materials */}
         {transaction.category === 'Learn' && (
-          <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-3">
+          <div className="p-4 rounded-2xl bg-white border-2 border-[#191522] flex flex-col gap-3">
             {!isTerminal && transaction.state === 'In Progress' && (
-             <section className="rounded-2xl bg-brand-lavender p-4 text-on-brand-lavender">
-               <h4 className="font-bold">Online peer learning</h4>
-               <p className="text-sm my-2">Start a meeting in Google Meet. Copy its link and paste it into your chat. Google may require sign-in.</p>
-               <div className="flex gap-3 flex-wrap">
-                 <a className="rounded-full bg-brand-purple text-white font-bold px-4 py-2 text-sm" href="https://meet.google.com/new" target="_blank" rel="noreferrer noopener">Start Google Meet ↗</a>
-                 <button type="button" className="font-bold text-sm underline" onClick={()=>onOpenChatWith(transaction)}>Open chat</button>
-               </div>
-             </section>
+              <section className="rounded-2xl bg-[#DCF4FF] border-2 border-[#191522] p-4 text-[#191522]">
+                <h4 className="font-extrabold text-[#191522]">Online peer learning</h4>
+                <p className="text-sm my-2 text-[#191522]/85">Start a meeting in Google Meet. Copy its link and paste it into your chat. Google may require sign-in.</p>
+                <div className="flex gap-3 flex-wrap items-center">
+                  <a className="rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] font-extrabold px-4 py-2 text-xs" href="https://meet.google.com/new" target="_blank" rel="noreferrer noopener">Start Google Meet ↗</a>
+                  <button type="button" className="font-extrabold text-xs text-[#6025E8] underline cursor-pointer" onClick={() => onOpenChatWith(transaction)}><ActionIcon label={"Open chat"}/>Open chat</button>
+                </div>
+              </section>
             )}
-            <h4 className="text-sm font-bold">Private Session Study Materials</h4>
-            <p className="text-xs text-light-on-surface-variant">
+            <h4 className="text-sm font-extrabold text-[#191522]">Private Session Study Materials</h4>
+            <p className="text-xs text-[#191522]/70">
               Accessible only to the enrolled student, tutor, and OUTS11 admins.
             </p>
             <AttachmentGallery attachments={transaction.sessionMaterials || []} contextId={transaction.id} />
@@ -1151,8 +792,8 @@ export function TransactionWorkspaceModal({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSaveLearnMaterials()}
-                  className="px-4 py-2 rounded-full bg-brand-midnight text-on-brand-midnight text-xs font-bold w-fit cursor-pointer"
-                >
+                  className="px-4 py-2 rounded-full bg-[#75D5FF] text-[#191522] border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-xs font-extrabold w-fit cursor-pointer"
+                ><ActionIcon label={"Save Session Materials"}/>
                   Save Session Materials
                 </button>
               </>
@@ -1166,17 +807,17 @@ export function TransactionWorkspaceModal({
           transaction.state === 'Work Submitted' ||
           transaction.state === 'Under Review' ||
           (transaction.workAttachments && transaction.workAttachments.length > 0)) && (
-          <div className="p-4 rounded-2xl bg-light-surface border border-light-outline flex flex-col gap-3">
-            <h4 className="text-sm font-bold">Deliverables &amp; Completed Work</h4>
+          <div className="p-4 rounded-2xl bg-white border-2 border-[#191522] flex flex-col gap-3">
+            <h4 className="text-sm font-extrabold text-[#191522]">Deliverables &amp; Completed Work</h4>
             {transaction.revisionNotes && (
-              <div className="p-3 rounded-xl bg-warning-soft text-on-warning-soft text-xs font-medium">
+              <div className="p-3 rounded-xl bg-[#FEF3C7] border-2 border-[#D97706] text-[#92400E] text-xs font-medium">
                 <strong>Latest Revision Request:</strong> {transaction.revisionNotes}
               </div>
             )}
             <AttachmentGallery attachments={transaction.workAttachments || []} contextId={transaction.id} />
             {transaction.revisionAttachments && transaction.revisionAttachments.length > 0 && (
               <div>
-                <p className="text-xs font-bold mb-1">Revision Reference Files:</p>
+                <p className="text-xs font-bold mb-1 text-[#191522]">Revision Reference Files:</p>
                 <AttachmentGallery attachments={transaction.revisionAttachments} contextId={transaction.id} compact />
               </div>
             )}
@@ -1184,7 +825,7 @@ export function TransactionWorkspaceModal({
             {isProvider &&
               (transaction.state === 'In Progress' ||
                 transaction.state === 'Revision Requested') && (
-                <div className="flex flex-col gap-2.5 pt-2 border-t border-light-outline-variant">
+                <div className="flex flex-col gap-2.5 pt-2 border-t border-[#191522]/15">
                   <MediaUploader
                     module={transaction.category.toLowerCase() as 'tasks' | 'learn' | 'partner'}
                     attachments={workFiles}
@@ -1200,7 +841,7 @@ export function TransactionWorkspaceModal({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleSubmitWork()}
-                    className="px-5 py-2.5 rounded-full bg-brand-purple text-on-brand-purple text-xs font-bold w-fit inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-5 py-2.5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-xs font-extrabold w-fit inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {busy ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1214,7 +855,7 @@ export function TransactionWorkspaceModal({
 
             {isCustomer &&
               (transaction.state === 'Work Submitted' || transaction.state === 'Under Review') && (
-                <div className="flex flex-col gap-3 pt-2 border-t border-light-outline-variant">
+                <div className="flex flex-col gap-3 pt-2 border-t border-[#191522]/15">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -1225,16 +866,16 @@ export function TransactionWorkspaceModal({
                           'Customer reviewed deliverables and approved completion'
                         )
                       }
-                      className="px-5 py-2.5 rounded-full bg-success text-on-success text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-5 py-2.5 rounded-full bg-[#16A34A] text-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Approve &amp; Mark Completed</span>
                     </button>
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-light-surface-container border border-light-outline-variant flex flex-col gap-2">
-                    <span className="text-xs font-bold flex items-center gap-1">
-                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <div className="p-3 rounded-2xl bg-[#FFF9EE] border-2 border-[#191522]/30 flex flex-col gap-2">
+                    <span className="text-xs font-extrabold flex items-center gap-1 text-[#191522]">
+                      <RotateCcw className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
                       <span>Or Request Revision</span>
                     </span>
                     <textarea
@@ -1242,7 +883,7 @@ export function TransactionWorkspaceModal({
                       value={revisionNotes}
                       onChange={(e) => setRevisionNotes(e.target.value)}
                       placeholder="Specify changes needed..."
-                      className="rounded-lg border border-light-outline bg-light-surface p-2 text-xs"
+                      className="rounded-lg border-2 border-[#191522]/30 bg-white text-[#191522] placeholder:text-[#191522]/45 p-2 text-xs focus:border-[#6025E8] focus:outline-none"
                     />
                     <MediaUploader
                       module="tasks"
@@ -1260,8 +901,8 @@ export function TransactionWorkspaceModal({
                       type="button"
                       disabled={busy}
                       onClick={() => void handleRequestRevision()}
-                      className="px-4 py-1.5 rounded-full border border-light-outline text-xs font-bold w-fit cursor-pointer"
-                    >
+                      className="px-4 py-1.5 rounded-full bg-white border-2 border-[#191522] text-[#191522] hover:bg-[#EDE2FF] text-xs font-extrabold w-fit cursor-pointer"
+                    ><ActionIcon label={"Send Revision Request"}/>
                       Send Revision Request
                     </button>
                   </div>
@@ -1272,8 +913,8 @@ export function TransactionWorkspaceModal({
 
         {/* Admin Operations Transitions */}
         {isAdmin && !isTerminal && (
-          <div className="p-3.5 rounded-2xl bg-brand-midnight text-on-brand-midnight flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-bold text-brand-orange mr-2">Admin Ops:</span>
+          <div className="p-3.5 rounded-2xl bg-[#FFE8CC] border-2 border-[#191522] text-[#191522] flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-extrabold text-[#191522] mr-2">Admin Ops:</span>
             {transaction.state === 'Completed' && (
               <button
                 type="button"
@@ -1281,8 +922,8 @@ export function TransactionWorkspaceModal({
                 onClick={() =>
                   void performStateTransition('Payout Processing', 'Admin initiated payout')
                 }
-                className="px-3 py-1.5 rounded-full bg-brand-purple font-bold cursor-pointer"
-              >
+                className="px-3 py-1.5 rounded-full bg-[#EDE2FF] border-2 border-[#191522] text-[#191522] font-extrabold cursor-pointer"
+              ><ActionIcon label={"Start Payout Processing"}/>
                 Start Payout Processing
               </button>
             )}
@@ -1293,8 +934,8 @@ export function TransactionWorkspaceModal({
                 onClick={() =>
                   void performStateTransition('Settled', 'Admin confirmed payout settlement')
                 }
-                className="px-3 py-1.5 rounded-full bg-success text-on-success font-bold cursor-pointer"
-              >
+                className="px-3 py-1.5 rounded-full bg-[#D6F64A] border-2 border-[#191522] text-[#191522] font-extrabold cursor-pointer"
+              ><ActionIcon label={"Mark Settled"}/>
                 Mark Settled
               </button>
             )}
@@ -1303,12 +944,12 @@ export function TransactionWorkspaceModal({
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  void performStateTransition('Refunded', 'Admin confirmed Razorpay refund', {
+                  void performStateTransition('Refunded', 'Admin confirmed refund', {
                     paymentStatus: 'refunded',
                   })
                 }
-                className="px-3 py-1.5 rounded-full bg-brand-orange text-on-brand-orange font-bold cursor-pointer"
-              >
+                className="px-3 py-1.5 rounded-full bg-[#FF8500] border-2 border-[#191522] text-[#191522] font-extrabold cursor-pointer"
+              ><ActionIcon label={"Mark Refunded"}/>
                 Mark Refunded
               </button>
             )}
@@ -1317,17 +958,17 @@ export function TransactionWorkspaceModal({
 
         {/* History Log */}
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-bold text-light-on-surface-variant">State Audit Trail</span>
+          <span className="text-xs font-extrabold text-[#191522]/75">State Audit Trail</span>
           <div className="flex flex-col gap-1 max-h-36 overflow-y-auto text-xs">
             {(transaction.history || []).map((h, i) => (
               <div
                 key={`${h.timestamp}-${i}`}
-                className="px-3 py-1.5 rounded-xl bg-light-surface border border-light-outline-variant flex items-center justify-between gap-2"
+                className="px-3 py-1.5 rounded-xl bg-white border border-[#191522]/25 text-[#191522]/85 flex items-center justify-between gap-2"
               >
                 <span>
-                  <strong>{h.state}</strong> — {h.note} ({h.actorName})
+                  <strong className="text-[#191522]">{h.state}</strong> — {h.note} ({h.actorName})
                 </span>
-                <span className="text-[10px] text-light-on-surface-variant shrink-0">
+                <span className="text-[10px] text-[#191522]/55 shrink-0">
                   {new Date(h.timestamp).toLocaleString()}
                 </span>
               </div>
@@ -1337,7 +978,7 @@ export function TransactionWorkspaceModal({
 
         {/* Cancel / Dispute Footer Actions */}
         {!isTerminal && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t-2 border-[#191522]/15">
             <div className="flex flex-wrap gap-2">
               {(transaction.state === 'Awaiting Payment' ||
                 transaction.state === 'Performer Selected' ||
@@ -1347,8 +988,8 @@ export function TransactionWorkspaceModal({
                 <button
                   type="button"
                   onClick={() => setCancelOpen((v) => !v)}
-                  className="min-h-[40px] px-3.5 py-2 rounded-full border border-light-outline text-xs font-bold text-error cursor-pointer hover:bg-error-soft/40"
-                >
+                  className="min-h-[40px] px-3.5 py-2 rounded-full bg-white border-2 border-[#DC2626] text-xs font-extrabold text-[#991B1B] cursor-pointer hover:bg-[#FEE2E2]"
+                ><ActionIcon label={'Cancel Order (₹0 fee)'}/>
                   {transaction.state === 'In Progress'
                     ? 'Cancel Before Work / Refund'
                     : 'Cancel Order (₹0 fee)'}
@@ -1358,7 +999,7 @@ export function TransactionWorkspaceModal({
                 <button
                   type="button"
                   onClick={() => setDisputeOpen((v) => !v)}
-                  className="min-h-[40px] px-3.5 py-2 rounded-full bg-error-soft text-on-error-soft text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[40px] px-3.5 py-2 rounded-full bg-[#FEE2E2] border-2 border-[#DC2626] text-[#991B1B] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FECACA]"
                 >
                   <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Raise Private Dispute</span>
@@ -1369,11 +1010,11 @@ export function TransactionWorkspaceModal({
         )}
 
         {cancelOpen && (
-          <div className="p-4 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-2.5">
-            <span className="text-xs font-bold text-error">
+          <div className="p-4 rounded-2xl bg-[#FEE2E2] border-2 border-[#DC2626] flex flex-col gap-2.5">
+            <span className="text-xs font-extrabold text-[#991B1B]">
               Confirm Order Cancellation (₹0 fee)
             </span>
-            <p className="text-xs text-light-on-surface-variant">
+            <p className="text-xs text-[#7F1D1D]">
               {(transaction.paymentStatus === 'verified' ||
                 transaction.paymentStatus === 'sandbox_paid' ||
                 transaction.paymentStatus === 'dev_mock_paid') &&
@@ -1390,22 +1031,22 @@ export function TransactionWorkspaceModal({
                   ? 'Required reason for cancellation (at least 5 characters)...'
                   : 'Optional cancellation note...'
               }
-              className="min-h-[40px] rounded-xl border border-light-outline bg-light-surface px-3 py-2 text-xs"
+              className="min-h-[40px] rounded-xl border-2 border-[#191522]/30 bg-white text-[#191522] placeholder:text-[#191522]/45 px-3 py-2 text-xs focus:border-[#6025E8] focus:outline-none"
             />
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleCancelTransaction()}
-                className="min-h-[40px] px-4 py-1.5 rounded-full bg-error text-on-error text-xs font-bold w-fit cursor-pointer"
-              >
+                className="min-h-[40px] px-4 py-1.5 rounded-full bg-[#DC2626] text-white border-2 border-[#191522] text-xs font-extrabold w-fit cursor-pointer"
+              ><ActionIcon label={"Confirm Cancellation"}/>
                 Confirm Cancellation
               </button>
               <button
                 type="button"
                 onClick={() => setCancelOpen(false)}
-                className="min-h-[40px] px-4 py-1.5 rounded-full border border-light-outline text-xs font-bold cursor-pointer"
-              >
+                className="min-h-[40px] px-4 py-1.5 rounded-full bg-white border-2 border-[#191522] text-[#191522] text-xs font-bold cursor-pointer"
+              ><ActionIcon label={"Keep Order"}/>
                 Keep Order
               </button>
             </div>
@@ -1415,21 +1056,21 @@ export function TransactionWorkspaceModal({
         {disputeOpen && (
           <form
             onSubmit={handleRaiseDispute}
-            className="p-4 rounded-2xl bg-error-soft/40 border border-error/40 flex flex-col gap-3"
+            className="p-4 rounded-2xl bg-[#FEE2E2] border-2 border-[#DC2626] flex flex-col gap-3"
           >
             <div>
-              <h4 className="text-xs font-bold text-error flex items-center gap-1">
+              <h4 className="text-xs font-extrabold text-[#991B1B] flex items-center gap-1">
                 <ShieldAlert className="w-4 h-4" aria-hidden="true" />
                 <span>Private Dispute &amp; Evidence Submission</span>
               </h4>
-              <p className="text-[11px] text-light-on-surface-variant">
+              <p className="text-[11px] text-[#7F1D1D]">
                 Evidence is private and accessible only to you, the counterparty, and OUTS11 admins.
               </p>
             </div>
             <select
               value={disputeCat}
               onChange={(e) => setDisputeCat(e.target.value as typeof disputeCat)}
-              className="rounded-lg border border-light-outline bg-light-surface p-2 text-xs font-bold"
+              className="rounded-lg border-2 border-[#191522]/30 bg-white text-[#191522] p-2 text-xs font-bold focus:border-[#6025E8] focus:outline-none"
             >
               <option value="Quality">Quality / Incomplete Work</option>
               <option value="Non-delivery">Non-delivery / No-show</option>
@@ -1443,7 +1084,7 @@ export function TransactionWorkspaceModal({
               value={disputeDesc}
               onChange={(e) => setDisputeDesc(e.target.value)}
               placeholder="Explain what happened clearly..."
-              className="rounded-lg border border-light-outline bg-light-surface p-2 text-xs"
+              className="rounded-lg border-2 border-[#191522]/30 bg-white text-[#191522] placeholder:text-[#191522]/45 p-2 text-xs focus:border-[#6025E8] focus:outline-none"
             />
             <MediaUploader
               module="disputes"
@@ -1460,8 +1101,8 @@ export function TransactionWorkspaceModal({
             <button
               type="submit"
               disabled={busy}
-              className="px-5 py-2 rounded-full bg-error text-on-error text-xs font-bold w-fit cursor-pointer"
-            >
+              className="px-5 py-2 rounded-full bg-[#DC2626] text-white border-2 border-[#191522] text-xs font-extrabold w-fit cursor-pointer"
+            ><ActionIcon label={"Submit Private Dispute"}/>
               Submit Private Dispute
             </button>
           </form>

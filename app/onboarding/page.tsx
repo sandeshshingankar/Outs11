@@ -62,7 +62,7 @@ const ONBOARDING_CARDS: {
     key: 'partner',
     pill: 'Partner',
     title: 'I want to find my people.',
-    desc: 'Team up for hackathons, study sprints, and public campus clubs.',
+    desc: 'Find people who share your interests — movies, trips, sports, study, or projects.',
     cta: 'Find My People',
     image: STITCH_IMAGES.partnerMeetup,
     imageAlt: 'Students collaborating at a campus event',

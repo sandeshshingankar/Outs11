@@ -109,7 +109,7 @@ export function calculateCommissionQuote(params: {
 
 const PROHIBITED_CONTENT_PATTERNS: { pattern: RegExp; reason: string }[] = [
   {
-    pattern: /\b(take my exam|write my exam|exam impersonation|proxy exam|cheat in exam|leak exam paper)\b/i,
+    pattern: /\b(take my (?:online |final |college |semester )?exam|write my (?:online |final |college |semester )?exam|exam impersonation|proxy exam|cheat in exam|leak exam paper)\b/i,
     reason: 'Academic exam cheating and exam impersonation are prohibited on OUTS11.',
   },
   {

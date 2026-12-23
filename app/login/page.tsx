@@ -222,7 +222,7 @@ function LoginFormContent() {
 
   if (mode === 'forgot') {
     return (
-      <div className="w-full max-w-md bg-light-surface-container border border-light-outline rounded-3xl shadow-lg p-7 lg:p-8 flex flex-col gap-5">
+      <div className="w-full max-w-md bg-white border-2 border-[#191522] rounded-3xl shadow-[6px_6px_0_#191522] p-7 lg:p-8 flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
@@ -273,7 +273,7 @@ function LoginFormContent() {
           <button
             type="submit"
             disabled={resetLoading || (resetSent && resendCooldown > 0)}
-            className="w-full min-h-[44px] py-3 px-5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            className="w-full min-h-[44px] py-3 px-5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] font-bold text-sm hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
             {resetLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -300,10 +300,10 @@ function LoginFormContent() {
           type="button"
           onClick={handleGoogleLogin}
           disabled={googleLoading}
-          className="w-full min-h-[44px] py-3 px-5 rounded-full bg-light-surface border-2 border-light-outline text-light-on-surface font-bold text-sm hover:border-brand-purple hover:bg-brand-lavender/30 transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+          className="w-full min-h-[44px] py-3 px-5 rounded-full bg-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-[#191522] font-bold text-sm hover:bg-[#EDE2FF] transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
         >
           {googleLoading ? (
-            <Loader2 className="w-4 h-4 animate-spin text-brand-purple" aria-hidden="true" />
+            <Loader2 className="w-4 h-4 animate-spin text-[#6025E8]" aria-hidden="true" />
           ) : (
             <GoogleMark />
           )}
@@ -314,12 +314,12 @@ function LoginFormContent() {
   }
 
   return (
-    <div className="w-full max-w-md bg-light-surface-container border border-light-outline rounded-3xl shadow-lg p-7 lg:p-8 flex flex-col gap-5">
+    <div className="w-full max-w-md bg-white border-2 border-[#191522] rounded-3xl shadow-[6px_6px_0_#191522] p-7 lg:p-8 flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <h2 className="font-headline text-[22px] font-bold text-light-on-surface">
+        <h2 className="font-headline text-[24px] font-extrabold text-[#191522]">
           Log in to your account
         </h2>
-        <p className="text-sm font-medium text-light-on-surface-variant text-balance">
+        <p className="text-sm font-medium text-[#191522]/75 text-balance">
           Access your campus tasks, bookings, and messages.
         </p>
       </div>
@@ -328,7 +328,7 @@ function LoginFormContent() {
         type="button"
         onClick={handleGoogleLogin}
         disabled={googleLoading}
-        className="w-full min-h-[44px] py-3 px-5 rounded-full bg-light-surface border-2 border-light-outline text-light-on-surface font-bold text-sm hover:border-brand-purple hover:bg-brand-lavender/30 transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+        className="w-full min-h-[44px] py-3 px-5 rounded-full bg-white border-2 border-[#191522] shadow-[2px_2px_0_#191522] text-[#191522] font-bold text-sm hover:bg-[#EDE2FF] transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
       >
         {googleLoading ? (
           <Loader2 className="w-4 h-4 animate-spin text-brand-purple" aria-hidden="true" />
@@ -403,9 +403,9 @@ function LoginFormContent() {
           )}
         </label>
 
-        <label className="flex flex-col gap-1.5 text-xs font-bold text-light-on-surface">
+        <div className="flex flex-col gap-1.5 text-xs font-bold text-light-on-surface">
           <span className="flex items-center justify-between">
-            <span>Password</span>
+            <label htmlFor="login-password">Password</label>
             <button
               type="button"
               onClick={() => {
@@ -415,14 +415,14 @@ function LoginFormContent() {
                 setEmailError(false);
                 setResetSent(false);
               }}
-              className="py-1 text-brand-purple hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded cursor-pointer"
+              className="min-h-[44px] px-3 text-[#5020B0] bg-[#F0E9FF] rounded-xl underline font-bold hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple rounded cursor-pointer"
             >
               Forgot password?
             </button>
           </span>
           <div className="relative flex items-center">
             <input
-              type={showPwd ? 'text' : 'password'}
+              id="login-password" type={showPwd ? 'text' : 'password'}
               required
               minLength={6}
               value={password}
@@ -448,12 +448,12 @@ function LoginFormContent() {
               Password must be at least 6 characters.
             </span>
           )}
-        </label>
+        </div>
 
         <button
           type="submit"
           disabled={loadingState !== 'idle'}
-          className="group mt-1 w-full min-h-[44px] py-3.5 px-5 rounded-full bg-brand-purple text-on-brand-purple font-bold text-sm shadow-sm hover:bg-brand-purple-deep transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-80"
+          className="group mt-1 w-full min-h-[44px] py-3.5 px-5 rounded-full bg-[#6025E8] text-white border-2 border-[#191522] shadow-[3px_3px_0_#191522] font-bold text-sm hover:-translate-y-0.5 hover:shadow-[4px_4px_0_#191522] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-80"
         >
           <span>
             {loadingState === 'submitting'
@@ -496,38 +496,44 @@ function LoginFormContent() {
           <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
         </Link>
       </div>
+      <div className="text-center text-xs text-light-on-surface-variant">
+        Need help?{' '}
+        <Link href="/contact#support" className="font-bold text-brand-purple hover:underline">
+          Contact Support
+        </Link>
+      </div>
     </div>
   );
 }
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12">
-      <aside className="lg:col-span-6 bg-brand-midnight text-on-brand-midnight p-8 lg:p-12 flex flex-col justify-between gap-8 relative overflow-hidden">
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[#FFF9EE]">
+      <aside className="lg:col-span-6 bg-[#EDE2FF] text-[#191522] border-b-2 lg:border-b-0 lg:border-r-2 border-[#191522] p-8 lg:p-12 flex flex-col justify-between gap-8 relative overflow-hidden">
         <div className="flex items-center justify-between gap-4">
-          <BrandLogo href="/" size="md" variant="dark" />
-          <span className="px-3 py-1 rounded-full bg-dark-surface-container border border-dark-outline font-bold text-xs text-brand-lavender whitespace-nowrap">
+          <BrandLogo href="/" size="md" />
+          <span className="px-3 py-1 rounded-full bg-[#FF8500] border-2 border-[#191522] shadow-[2px_2px_0_#191522] font-extrabold text-xs text-[#191522] whitespace-nowrap">
             Campus Economy
           </span>
         </div>
 
         <div className="flex flex-col gap-6 max-w-xl">
           <div className="flex flex-col gap-2">
-            <span className="font-bold text-xs uppercase tracking-wider text-brand-orange">
+            <span className="font-extrabold text-xs uppercase tracking-wider text-[#6025E8]">
               Earn. Learn. Connect.
             </span>
-            <h1 className="font-display text-3xl lg:text-[44px] leading-tight font-extrabold">
+            <h1 className="font-display text-3xl lg:text-[44px] leading-tight font-extrabold text-[#191522]">
               Your campus is waiting.
             </h1>
-            <p className="text-sm font-medium text-dark-on-surface-variant text-balance">
-              Pick up where you left off across student tasks, peer tutoring, 
+            <p className="text-sm font-semibold text-[#191522]/75 text-balance">
+              Pick up where you left off across student tasks, peer tutoring,
               and campus meetups.
             </p>
           </div>
 
           <div className="grid grid-cols-12 gap-4 items-end pt-2">
             <div className="col-span-7 relative">
-              <div className="rounded-3xl overflow-hidden border border-dark-outline shadow-lg">
+              <div className="rounded-3xl overflow-hidden border-2 border-[#191522] shadow-[4px_4px_0_#191522] bg-white">
                 <CampusImage
                   src={STITCH_IMAGES.figmaWireframe}
                   alt="Student designers reviewing UI wireframe sprints on laptop and paper"
@@ -535,28 +541,28 @@ export default function LoginPage() {
                   priority
                 />
               </div>
-              <div className="float-slow absolute -bottom-3 -right-3 bg-light-surface-container text-light-on-surface rounded-2xl p-3 shadow-lg border border-light-outline max-w-[210px]">
+              <div className="float-slow absolute -bottom-3 -right-3 bg-[#D6F64A] text-[#191522] rounded-2xl p-3 border-2 border-[#191522] shadow-[4px_4px_0_#191522] max-w-[210px]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="px-2 py-0.5 rounded-full bg-brand-lavender text-on-brand-lavender font-bold text-[11px]">
+                  <span className="px-2 py-0.5 rounded-md bg-[#191522] text-[#D6F64A] font-extrabold text-[10px] uppercase">
                     Sample • Tasks
                   </span>
-                  <span className="font-mono text-sm font-bold tabular-nums text-brand-purple">
+                  <span className="font-mono text-sm font-extrabold tabular-nums text-[#191522]">
                     ₹1,000
                   </span>
                 </div>
-                <p className="text-sm font-bold mt-1.5">UI Wireframe Sprint</p>
+                <p className="text-sm font-extrabold mt-1.5">UI Wireframe Sprint</p>
               </div>
             </div>
 
             <div className="col-span-5 flex flex-col gap-3">
-              <div className="float-delay bg-brand-purple text-on-brand-purple rounded-2xl p-3.5 shadow-md">
+              <div className="float-delay bg-[#75D5FF] text-[#191522] border-2 border-[#191522] shadow-[4px_4px_0_#191522] rounded-2xl p-3.5">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="font-bold text-[11px] uppercase">Sample • Learn</span>
-                  <span className="font-mono text-xs font-bold tabular-nums">₹250/hr</span>
+                  <span className="font-extrabold text-[10px] uppercase">Sample • Learn</span>
+                  <span className="font-mono text-xs font-extrabold tabular-nums">₹250/hr</span>
                 </div>
-                <p className="text-sm sm:text-base font-bold mt-1">Python 1:1 Peer Help</p>
+                <p className="text-sm sm:text-base font-extrabold mt-1">Python 1:1 Peer Help</p>
               </div>
-              <div className="rounded-3xl overflow-hidden border border-dark-outline shadow-md">
+              <div className="rounded-3xl overflow-hidden border-2 border-[#191522] shadow-[4px_4px_0_#191522] bg-white">
                 <CampusImage
                   src={STITCH_IMAGES.pythonStudy}
                   alt="Student studying Python algorithms with laptop and spiral notebook"
@@ -567,13 +573,13 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 text-sm text-dark-on-surface-variant border-t border-dark-outline pt-4">
+        <div className="flex items-center justify-between gap-4 text-sm font-semibold text-[#191522]/75 border-t-2 border-[#191522]/15 pt-4">
           <span>18+ verified student community</span>
-          <span className="font-bold text-xs text-brand-lavender">Minimal data practices</span>
+          <span className="font-extrabold text-xs text-[#6025E8]">Minimal data practices</span>
         </div>
       </aside>
 
-      <main className="lg:col-span-6 flex items-center justify-center p-6 lg:p-12 bg-light-surface">
+      <main className="lg:col-span-6 flex items-center justify-center p-6 lg:p-12 bg-[#FFF9EE]">
         <Suspense fallback={<div className="text-sm font-bold">Loading sign-in...</div>}>
           <LoginFormContent />
         </Suspense>
